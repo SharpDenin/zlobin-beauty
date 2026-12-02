@@ -101,3 +101,31 @@ type AuthActionToken struct {
 	UsedAt    *time.Time
 	CreatedAt time.Time
 }
+
+const (
+	MigrationStatusPaid          = "paid"
+	MigrationStatusInProgress    = "in_progress"
+	MigrationStatusReadyForClaim = "ready_for_claim"
+	MigrationStatusClaimed       = "claimed"
+	MigrationStatusCancelled     = "cancelled"
+	MigrationPendingPrefKey      = "account.migration_pending"
+	MigrationAmountRub           = 500
+)
+
+type AccountMigration struct {
+	ID                  uuid.UUID
+	Status              string
+	SourceURL           string
+	Comment             string
+	AmountRub           int
+	DraftUserID         uuid.UUID
+	ClaimTokenHash      *string
+	ClaimTokenExpiresAt *time.Time
+	ClaimURL            *string
+	AdminNotes          string
+	StartedBy           *uuid.UUID
+	HandedOffBy         *uuid.UUID
+	ClaimedAt           *time.Time
+	CreatedAt           time.Time
+	UpdatedAt           time.Time
+}

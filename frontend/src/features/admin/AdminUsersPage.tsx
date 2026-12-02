@@ -1,7 +1,7 @@
 import { useState } from 'react'
-import { Link, useParams, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useAuth } from '@/features/auth/AuthProvider'
+import { useAuth, type AuthTokensResponse } from '@/features/auth/AuthProvider'
 import { adminApi } from './api'
 import { formatAdminDate, primaryRole, statusLabel } from './helpers'
 import { AdminFilterBar, AdminPagination, AdminSkeleton, AdminTable, ConfirmAction, SearchField, SelectFilter } from './ui'
@@ -81,7 +81,8 @@ export function AdminUsersPage() {
 
 export function AdminUserDetailPage() {
   const { id = '' } = useParams()
-  const { accessToken, user } = useAuth()
+  const { accessToken, user, acceptSession } = useAuth()
+  const navigate = useNavigate()
   const qc = useQueryClient()
   const [action, setAction] = useState<'block' | 'unblock' | null>(null)
   const [reason, setReason] = useState('')
@@ -116,6 +117,7 @@ export function AdminUserDetailPage() {
   const u = q.data
   if (!u) return null
   const canModerate = u.id !== user?.id && !u.roles.includes('system_admin')
+  const canImpersonate = canModerate && u.status === 'active'
   return (
     <div className="page stack admin-page">
       <Link to="/admin/users">← Пользователи</Link>
@@ -128,6 +130,27 @@ export function AdminUserDetailPage() {
         <p><span className="muted">Создан</span> {formatAdminDate(u.created_at)}</p>
         {u.subscription ? <p><span className="muted">Подписка</span> {u.subscription.plan} · {u.subscription.status}</p> : null}
       </section>
+      {canImpersonate ? (
+        <div className="row gap">
+          <button
+            type="button"
+            className="btn"
+            onClick={() => {
+              void (async () => {
+                try {
+                  const res = await adminApi.impersonate(accessToken, u.id) as AuthTokensResponse
+                  acceptSession(res)
+                  navigate('/', { replace: true })
+                } catch (e) {
+                  setError(e)
+                }
+              })()
+            }}
+          >
+            Открыть как пользователь
+          </button>
+        </div>
+      ) : null}
       {orgs.data?.items?.length ? (
         <section className="card stack">
           <h2>Организации</h2>

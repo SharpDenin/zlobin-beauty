@@ -39,6 +39,7 @@ export function AdminDashboardPage() {
       <NotificationFeed className="card stack" />
       <section className="kpi-grid kpi-desktop-only admin-kpi" aria-label="Сводка">
         <Kpi to="/admin/users" label="Пользователи" value={users.data?.users_total} />
+        <Kpi to="/admin/migrations" label="Переносы" value={undefined} />
         <Kpi to="/admin/organizations" label="Активные организации" value={orgs.data?.organizations_active} />
         <Kpi to="/admin/masters" label="Мастера" value={market.data?.masters_total} />
         <Kpi to="/admin/organizations?type=supplier" label="Поставщики" value={orgs.data?.suppliers} />

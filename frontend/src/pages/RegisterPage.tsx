@@ -16,6 +16,7 @@ import { primaryWorkType, uniqueCanonicalWorkTypes } from '@/shared/lib/work-typ
 import { moderationError } from '@/shared/lib/moderation'
 import { useFormDraft } from '@/shared/lib/useFormDraft'
 import { PageLoading } from '@/shared/ui/PageLoading'
+import { Modal } from '@/shared/ui/Modal'
 
 const ONBOARD_TYPES_KEY = 'sx.onboard.profession_types'
 const ONBOARD_WORK_KEY = 'sx.onboard.work_type'
@@ -48,6 +49,11 @@ export function RegisterPage() {
   const [params] = useSearchParams()
   const invite = params.get('invite')?.trim() || ''
   const [error, setError] = useState<string | null>(null)
+  const [migrateOpen, setMigrateOpen] = useState(false)
+  const [migrateUrl, setMigrateUrl] = useState('')
+  const [migrateComment, setMigrateComment] = useState('')
+  const [migratePending, setMigratePending] = useState(false)
+  const [migrateDone, setMigrateDone] = useState(false)
   const [step, setStep] = useState<Step>('contacts')
   const [salonPending, setSalonPending] = useState(false)
   const [salonCreated, setSalonCreated] = useState(false)
@@ -244,6 +250,39 @@ export function RegisterPage() {
 
   const stepIndex = ['contacts', 'role', 'formats', 'salon'].indexOf(step)
 
+  async function submitMigration() {
+    setError(null)
+    setMigratePending(true)
+    try {
+      await apiRequest('/v1/account-migrations', {
+        method: 'POST',
+        body: { source_url: migrateUrl.trim(), comment: migrateComment.trim() },
+        skipAuthRefresh: true,
+      })
+      setMigrateOpen(false)
+      setMigrateDone(true)
+    } catch (err) {
+      setError(formatUserError(userError(err)))
+    } finally {
+      setMigratePending(false)
+    }
+  }
+
+  if (migrateDone) {
+    return (
+      <div className="app-shell app-shell--auth">
+        <div className="page page-narrow stack auth-screen">
+          <BrandLogo size="lg" />
+          <h1>Заявка принята</h1>
+          <div className="card stack">
+            <p>Мы получили заявку на перенос аккаунта. Когда всё будет готово, вам придёт уведомление — останется указать email и пароль.</p>
+            <Link className="btn btn-primary btn-block" to="/login">На страницу входа</Link>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
   return (
     <div className="app-shell app-shell--auth">
       <div className="page page-narrow stack auth-screen">
@@ -254,6 +293,15 @@ export function RegisterPage() {
         ) : (
           <p className="auth-lead">Создайте аккаунт за минуту. Салон можно добавить сразу или позже.</p>
         )}
+
+        {!invite && step === 'contacts' ? (
+          <div className="stack-xs">
+            <button type="button" className="btn btn-secondary btn-block" onClick={() => setMigrateOpen(true)}>
+              Требуется перенос аккаунта
+            </button>
+            <p className="muted">Поможем перенести профиль из другой соцсети или сервиса (500 ₽).</p>
+          </div>
+        ) : null}
 
         {!invite && step !== 'done' && (
           <ol className="wizard-steps register-steps" aria-label="Шаги регистрации">
@@ -269,6 +317,50 @@ export function RegisterPage() {
         )}
 
         {error && <ErrorBanner error={error} />}
+
+        <Modal
+          open={migrateOpen}
+          onClose={() => setMigrateOpen(false)}
+          title="Перенос аккаунта"
+          footer={
+            <div className="row gap wrap">
+              <button type="button" className="btn btn-secondary" onClick={() => setMigrateOpen(false)}>Отмена</button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={migratePending || !migrateUrl.trim()}
+                onClick={() => void submitMigration()}
+              >
+                {migratePending ? 'Оплата…' : 'Оплатить 500 ₽'}
+              </button>
+            </div>
+          }
+        >
+          <div className="stack">
+            <p className="muted">Укажите ссылку на профиль в другой сети. После оплаты создадим заявку и подготовим аккаунт.</p>
+            <div className="field">
+              <label htmlFor="migrate_url">Ссылка на профиль</label>
+              <input
+                id="migrate_url"
+                type="url"
+                required
+                placeholder="https://…"
+                value={migrateUrl}
+                onChange={(e) => setMigrateUrl(e.target.value)}
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="migrate_comment">Комментарий</label>
+              <textarea
+                id="migrate_comment"
+                rows={3}
+                placeholder="Что перенести: портфолио, услуги, контакты…"
+                value={migrateComment}
+                onChange={(e) => setMigrateComment(e.target.value)}
+              />
+            </div>
+          </div>
+        </Modal>
 
         {step === 'contacts' && (
           <form

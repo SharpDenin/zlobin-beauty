@@ -1,10 +1,12 @@
 import { apiRequest } from '@/shared/api/client'
+import type { AuthTokensResponse } from '@/features/auth/AuthProvider'
 import type {
   AdminAppointment,
   AdminArticle,
   AdminAudit,
   AdminDispute,
   AdminMaster,
+  AdminMigration,
   AdminOrder,
   AdminOrg,
   AdminProduct,
@@ -37,6 +39,20 @@ export const adminApi = {
   blockUser: (token: Token, id: string, reason: string) =>
     apiRequest<AdminUser>(`/v1/admin/users/${id}/block`, { token, method: 'POST', body: { reason } }),
   unblockUser: (token: Token, id: string) => apiRequest<AdminUser>(`/v1/admin/users/${id}/unblock`, { token, method: 'POST', body: {} }),
+  impersonate: (token: Token, id: string) =>
+    apiRequest<AuthTokensResponse>(`/v1/admin/users/${id}/impersonate`, {
+      token,
+      method: 'POST',
+      body: {},
+    }),
+
+  migrations: (token: Token, params: URLSearchParams) =>
+    apiRequest<Page<AdminMigration>>(`/v1/admin/account-migrations?${params}`, { token }),
+  migration: (token: Token, id: string) => apiRequest<AdminMigration>(`/v1/admin/account-migrations/${id}`, { token }),
+  startMigration: (token: Token, id: string) =>
+    apiRequest<AdminMigration>(`/v1/admin/account-migrations/${id}/start`, { token, method: 'POST', body: {} }),
+  handoffMigration: (token: Token, id: string) =>
+    apiRequest<AdminMigration>(`/v1/admin/account-migrations/${id}/handoff`, { token, method: 'POST', body: {} }),
 
   orgs: (token: Token, params: URLSearchParams) => apiRequest<Page<AdminOrg>>(`/v1/admin/organizations?${params}`, { token }),
   org: (token: Token, id: string) => apiRequest<AdminOrg>(`/v1/admin/organizations/${id}`, { token }),

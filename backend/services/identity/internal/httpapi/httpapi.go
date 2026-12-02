@@ -50,6 +50,7 @@ func (a *API) Routes(mux *http.ServeMux, jwtSecret string) {
 	mux.Handle("PATCH /v1/me/hints", authMW(http.HandlerFunc(a.patchHints)))
 	a.registerPreferenceRoutes(mux, authMW)
 	a.registerAdminRoutes(mux, authMW)
+	a.registerMigrationRoutes(mux, authMW)
 }
 
 func (a *API) InternalRoutes(mux *http.ServeMux, internalToken string) {

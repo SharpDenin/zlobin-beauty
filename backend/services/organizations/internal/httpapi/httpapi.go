@@ -80,6 +80,7 @@ func (a *API) Routes(mux *http.ServeMux, jwtSecret string) {
 	mux.HandleFunc("GET /v1/internal/users/{userID}/owned-organizations", a.internalOwnedOrganizations)
 	mux.HandleFunc("POST /v1/internal/users/{userID}/deactivate-memberships", a.internalDeactivateMemberships)
 	mux.HandleFunc("GET /v1/internal/branches/{branchID}/publication", a.branchPublication)
+	mux.HandleFunc("GET /v1/internal/branches/{branchID}/coworking", a.internalBranchCoworking)
 	mux.HandleFunc("GET /v1/internal/organizations/{orgID}/contact-policy", a.internalContactPolicy)
 	mux.HandleFunc("GET /v1/internal/organizations/{orgID}/members", a.internalOrgMembers)
 	mux.HandleFunc("GET /v1/internal/organizations/{orgID}", a.internalOrg)
@@ -199,6 +200,38 @@ func (a *API) branchPublication(w http.ResponseWriter, r *http.Request) {
 		"branch_published": b.Published,
 		"org_published":    org.Published,
 		"branch_active":    b.Active,
+	})
+}
+
+func (a *API) internalBranchCoworking(w http.ResponseWriter, r *http.Request) {
+	expected := a.internalToken
+	if expected == "" || r.Header.Get("X-Internal-Token") != expected {
+		httpx.WriteError(w, r, a.log, apperr.Unauthorized("invalid internal token"))
+		return
+	}
+	branchID, err := uuid.Parse(r.PathValue("branchID"))
+	if err != nil {
+		httpx.WriteError(w, r, a.log, apperr.Validation("invalid branch id"))
+		return
+	}
+	b, err := a.svc.GetBranch(r.Context(), branchID)
+	if err != nil {
+		httpx.WriteError(w, r, a.log, err)
+		return
+	}
+	ready, err := a.svc.BranchCoworkingReady(r.Context(), branchID)
+	if err != nil {
+		httpx.WriteError(w, r, a.log, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, map[string]any{
+		"offers_coworking": b.OffersCoworking,
+		"ready":            ready,
+		"chair_count":      b.ChairCount,
+		"cabinet_count":    b.CabinetCount,
+		"facilities":       b.Facilities,
+		"facilities_other": b.FacilitiesOther,
+		"consumables":      b.Consumables,
 	})
 }
 
@@ -368,6 +401,12 @@ type patchBranchReq struct {
 	Longitude        *float64 `json:"longitude"`
 	WorkingHoursNote *string  `json:"working_hours_note"`
 	PhotoMediaID     *string  `json:"photo_media_id"`
+	OffersCoworking  *bool    `json:"offers_coworking"`
+	ChairCount       *int     `json:"chair_count"`
+	CabinetCount     *int     `json:"cabinet_count"`
+	Facilities       map[string]bool `json:"facilities"`
+	FacilitiesOther  *string  `json:"facilities_other"`
+	Consumables      *domain.BranchConsumables `json:"consumables"`
 }
 
 func (a *API) updateBranch(w http.ResponseWriter, r *http.Request) {
@@ -388,6 +427,16 @@ func (a *API) updateBranch(w http.ResponseWriter, r *http.Request) {
 		Phone: req.Phone, Timezone: req.Timezone, Published: req.Published,
 		PickupEnabled: req.PickupEnabled, Latitude: req.Latitude, Longitude: req.Longitude,
 		WorkingHoursNote: req.WorkingHoursNote,
+		OffersCoworking: req.OffersCoworking, ChairCount: req.ChairCount, CabinetCount: req.CabinetCount,
+		FacilitiesOther: req.FacilitiesOther,
+	}
+	if req.Facilities != nil {
+		in.Facilities = req.Facilities
+		in.SetFacilities = true
+	}
+	if req.Consumables != nil {
+		in.Consumables = req.Consumables
+		in.SetConsumables = true
 	}
 	if req.PhotoMediaID != nil {
 		if *req.PhotoMediaID == "" {
@@ -726,12 +775,18 @@ func branchDTO(b domain.Branch) map[string]any {
 	if b.Longitude != nil {
 		lng = *b.Longitude
 	}
+	fac := b.Facilities
+	if fac == nil {
+		fac = map[string]bool{}
+	}
 	return map[string]any{
 		"id": b.ID.String(), "organization_id": b.OrganizationID.String(), "name": b.Name,
 		"city": b.City, "address_line": b.AddressLine, "phone": b.Phone, "timezone": b.Timezone,
 		"cancel_window_hours": b.CancelWindowHours, "auto_confirm": b.AutoConfirm, "published": b.Published,
 		"pickup_enabled": b.PickupEnabled, "latitude": lat, "longitude": lng,
 		"working_hours_note": b.WorkingHoursNote, "photo_media_id": photo,
+		"offers_coworking": b.OffersCoworking, "chair_count": b.ChairCount, "cabinet_count": b.CabinetCount,
+		"facilities": fac, "facilities_other": b.FacilitiesOther, "consumables": b.Consumables,
 		"active": b.Active,
 	}
 }

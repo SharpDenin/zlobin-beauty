@@ -2,6 +2,10 @@ package service
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
 	"strings"
 	"time"
 
@@ -245,19 +249,60 @@ func (s *Service) DeleteWorkModeInterval(ctx context.Context, actor, id uuid.UUI
 	return nil
 }
 
-func (s *Service) CreateChair(ctx context.Context, actor, orgID, branchID uuid.UUID, name, description string, listed bool, rentNote string) (*domain.SalonChair, error) {
-	if err := s.requireMembership(ctx, orgID, actor, "owner", "admin"); err != nil {
+type CreateChairInput struct {
+	Actor          uuid.UUID
+	OrgID          uuid.UUID
+	BranchID       uuid.UUID
+	Name           string
+	Description    string
+	ListedForRent  bool
+	RentNote       string
+	SpaceKind      string
+	PhotoMediaIDs  []uuid.UUID
+}
+
+type UpdateChairInput struct {
+	Actor          uuid.UUID
+	ChairID        uuid.UUID
+	Name           *string
+	Description    *string
+	Status         *string
+	ListedForRent  *bool
+	RentNote       *string
+	SpaceKind      *string
+	PhotoMediaIDs  *[]uuid.UUID
+}
+
+func (s *Service) CreateChair(ctx context.Context, in CreateChairInput) (*domain.SalonChair, error) {
+	if err := s.requireMembership(ctx, in.OrgID, in.Actor, "owner", "admin"); err != nil {
 		return nil, err
 	}
-	name = strings.TrimSpace(name)
+	name := strings.TrimSpace(in.Name)
 	if name == "" {
 		return nil, apperr.Validation("name is required")
 	}
+	kind := domain.NormalizeSpaceKind(in.SpaceKind)
+	if !domain.ValidSpaceKind(kind) {
+		return nil, apperr.Validation("space_kind must be chair or cabinet")
+	}
+	photos := in.PhotoMediaIDs
+	if photos == nil {
+		photos = []uuid.UUID{}
+	}
+	if in.ListedForRent {
+		if len(photos) < 1 {
+			return nil, apperr.Validation("добавьте фото рабочего места для публикации")
+		}
+		if err := s.requireBranchCoworkingReady(ctx, in.BranchID); err != nil {
+			return nil, err
+		}
+	}
 	now := s.now().UTC()
 	c := domain.SalonChair{
-		ID: ids.New(), OrganizationID: orgID, BranchID: branchID, Name: name,
-		Description: strings.TrimSpace(description), Status: domain.ChairStatusActive,
-		ListedForRent: listed, RentNote: strings.TrimSpace(rentNote), CreatedAt: now, UpdatedAt: now,
+		ID: ids.New(), OrganizationID: in.OrgID, BranchID: in.BranchID, Name: name,
+		Description: strings.TrimSpace(in.Description), Status: domain.ChairStatusActive,
+		ListedForRent: in.ListedForRent, RentNote: strings.TrimSpace(in.RentNote),
+		SpaceKind: kind, PhotoMediaIDs: photos, CreatedAt: now, UpdatedAt: now,
 	}
 	if err := s.store.CreateChair(ctx, c); err != nil {
 		return nil, apperr.Internal(err)
@@ -265,39 +310,57 @@ func (s *Service) CreateChair(ctx context.Context, actor, orgID, branchID uuid.U
 	return &c, nil
 }
 
-func (s *Service) UpdateChair(ctx context.Context, actor, chairID uuid.UUID, name, description, status *string, listed *bool, rentNote *string) (*domain.SalonChair, error) {
-	c, err := s.store.GetChair(ctx, chairID)
+func (s *Service) UpdateChair(ctx context.Context, in UpdateChairInput) (*domain.SalonChair, error) {
+	c, err := s.store.GetChair(ctx, in.ChairID)
 	if err != nil {
 		return nil, apperr.Internal(err)
 	}
 	if c == nil {
 		return nil, apperr.NotFound("chair not found")
 	}
-	if err := s.requireMembership(ctx, c.OrganizationID, actor, "owner", "admin"); err != nil {
+	if err := s.requireMembership(ctx, c.OrganizationID, in.Actor, "owner", "admin"); err != nil {
 		return nil, err
 	}
-	if name != nil {
-		n := strings.TrimSpace(*name)
+	if in.Name != nil {
+		n := strings.TrimSpace(*in.Name)
 		if n == "" {
 			return nil, apperr.Validation("name is required")
 		}
 		c.Name = n
 	}
-	if description != nil {
-		c.Description = strings.TrimSpace(*description)
+	if in.Description != nil {
+		c.Description = strings.TrimSpace(*in.Description)
 	}
-	if status != nil {
-		st := strings.TrimSpace(*status)
+	if in.Status != nil {
+		st := strings.TrimSpace(*in.Status)
 		if st != domain.ChairStatusActive && st != domain.ChairStatusInactive {
 			return nil, apperr.Validation("status must be active or inactive")
 		}
 		c.Status = st
 	}
-	if listed != nil {
-		c.ListedForRent = *listed
+	if in.ListedForRent != nil {
+		c.ListedForRent = *in.ListedForRent
 	}
-	if rentNote != nil {
-		c.RentNote = strings.TrimSpace(*rentNote)
+	if in.RentNote != nil {
+		c.RentNote = strings.TrimSpace(*in.RentNote)
+	}
+	if in.SpaceKind != nil {
+		kind := domain.NormalizeSpaceKind(*in.SpaceKind)
+		if !domain.ValidSpaceKind(kind) {
+			return nil, apperr.Validation("space_kind must be chair or cabinet")
+		}
+		c.SpaceKind = kind
+	}
+	if in.PhotoMediaIDs != nil {
+		c.PhotoMediaIDs = *in.PhotoMediaIDs
+	}
+	if c.ListedForRent {
+		if len(c.PhotoMediaIDs) < 1 {
+			return nil, apperr.Validation("добавьте фото рабочего места для публикации")
+		}
+		if err := s.requireBranchCoworkingReady(ctx, c.BranchID); err != nil {
+			return nil, err
+		}
 	}
 	c.UpdatedAt = s.now().UTC()
 	if err := s.store.UpdateChair(ctx, *c); err != nil {
@@ -307,6 +370,38 @@ func (s *Service) UpdateChair(ctx context.Context, actor, chairID uuid.UUID, nam
 		return nil, apperr.Internal(err)
 	}
 	return c, nil
+}
+
+func (s *Service) requireBranchCoworkingReady(ctx context.Context, branchID uuid.UUID) error {
+	if s.organizationsURL == "" || s.internalToken == "" {
+		return nil
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
+		s.organizationsURL+"/v1/internal/branches/"+branchID.String()+"/coworking", nil)
+	if err != nil {
+		return apperr.Internal(err)
+	}
+	req.Header.Set("X-Internal-Token", s.internalToken)
+	resp, err := s.httpClient.Do(req)
+	if err != nil {
+		return apperr.Internal(err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
+	if resp.StatusCode >= 300 {
+		return apperr.Internal(fmt.Errorf("branch coworking status %d", resp.StatusCode))
+	}
+	var payload struct {
+		Offers bool `json:"offers_coworking"`
+		Ready  bool `json:"ready"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return apperr.Internal(err)
+	}
+	if !payload.Offers || !payload.Ready {
+		return apperr.Validation("заполните описание филиала для коворкинга (фото, состав, кресла/кабинеты)")
+	}
+	return nil
 }
 
 func (s *Service) ListOrgChairs(ctx context.Context, actor, orgID uuid.UUID) ([]domain.SalonChair, error) {
@@ -320,9 +415,13 @@ func (s *Service) ListOrgChairs(ctx context.Context, actor, orgID uuid.UUID) ([]
 	return items, nil
 }
 
-func (s *Service) ListMarketplaceChairs(ctx context.Context, actor uuid.UUID) ([]domain.SalonChair, error) {
+func (s *Service) ListMarketplaceChairs(ctx context.Context, actor uuid.UUID, spaceKind string) ([]domain.SalonChair, error) {
 	_ = s.store.ExpireLeases(ctx, s.now().UTC())
-	items, err := s.store.ListMarketplaceChairs(ctx)
+	kind := strings.TrimSpace(spaceKind)
+	if kind != "" {
+		kind = domain.NormalizeSpaceKind(kind)
+	}
+	items, err := s.store.ListMarketplaceChairs(ctx, kind)
 	if err != nil {
 		return nil, apperr.Internal(err)
 	}

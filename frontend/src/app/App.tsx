@@ -39,6 +39,8 @@ import { RepPage } from '@/pages/RepPage'
 import { AdminCatalogsPage } from '@/pages/AdminCatalogsPage'
 import { AdminDashboardPage } from '@/features/admin/AdminDashboardPage'
 import { AdminUserDetailPage, AdminUsersPage } from '@/features/admin/AdminUsersPage'
+import { AdminMigrationDetailPage, AdminMigrationsPage } from '@/features/admin/AdminMigrationsPage'
+import { MigrateClaimPage } from '@/pages/MigrateClaimPage'
 import {
   AdminAppointmentDetailPage,
   AdminAppointmentsPage,
@@ -125,6 +127,7 @@ export function App() {
           <Routes>
             <Route path="/login" element={<LoginRoute />} />
             <Route path="/register" element={<RegisterPage />} />
+            <Route path="/migrate/claim/:token" element={<MigrateClaimPage />} />
             <Route path="/forgot-password" element={<ForgotPasswordPage />} />
             <Route path="/reset-password" element={<ResetPasswordPage />} />
             <Route path="/verify-email" element={<VerifyEmailPage />} />
@@ -180,6 +183,8 @@ export function App() {
                   <Route path="/admin" element={<AdminDashboardPage />} />
                   <Route path="/admin/users" element={<AdminUsersPage />} />
                   <Route path="/admin/users/:id" element={<AdminUserDetailPage />} />
+                  <Route path="/admin/migrations" element={<AdminMigrationsPage />} />
+                  <Route path="/admin/migrations/:id" element={<AdminMigrationDetailPage />} />
                   <Route path="/admin/organizations" element={<AdminOrganizationsPage />} />
                   <Route path="/admin/organizations/:id" element={<AdminOrganizationDetailPage />} />
                   <Route path="/admin/masters" element={<AdminMastersPage />} />

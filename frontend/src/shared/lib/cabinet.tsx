@@ -374,6 +374,7 @@ export function navForCabinet(
     const primary: NavLink[] = [
       { to: '/admin', label: 'Сводка', end: true },
       { to: '/admin/users', label: 'Пользователи' },
+      { to: '/admin/migrations', label: 'Переносы' },
       { to: '/admin/organizations', label: 'Организации' },
       { to: '/more', label: 'Ещё' },
     ]

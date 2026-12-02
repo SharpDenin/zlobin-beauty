@@ -35,6 +35,11 @@ type GeoDistrict struct {
 	Name   string
 }
 
+const (
+	SpaceKindChair   = "chair"
+	SpaceKindCabinet = "cabinet"
+)
+
 type SalonChair struct {
 	ID             uuid.UUID
 	OrganizationID uuid.UUID
@@ -44,8 +49,26 @@ type SalonChair struct {
 	Status         string
 	ListedForRent  bool
 	RentNote       string
+	SpaceKind      string
+	PhotoMediaIDs  []uuid.UUID
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
+}
+
+func ValidSpaceKind(kind string) bool {
+	switch kind {
+	case SpaceKindChair, SpaceKindCabinet, "":
+		return true
+	default:
+		return false
+	}
+}
+
+func NormalizeSpaceKind(kind string) string {
+	if kind == SpaceKindCabinet {
+		return SpaceKindCabinet
+	}
+	return SpaceKindChair
 }
 
 type ChairLease struct {

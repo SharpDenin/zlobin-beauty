@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -13,6 +14,8 @@ import (
 	"github.com/zlobin/zlobin-beauty/backend/shared/apperr"
 	"github.com/zlobin/zlobin-beauty/backend/shared/ids"
 )
+
+const chairSelectCols = `id, organization_id, branch_id, name, description, status, listed_for_rent, rent_terms, space_kind, photo_media_ids, created_at, updated_at`
 
 const (
 	intervalOverlapMsg = "Интервалы режимов работы не должны пересекаться"
@@ -95,19 +98,58 @@ func (s *Store) GetGeoDistrict(ctx context.Context, id uuid.UUID) (*domain.GeoDi
 	return &d, nil
 }
 
+func encodePhotoIDs(ids []uuid.UUID) ([]byte, error) {
+	if ids == nil {
+		ids = []uuid.UUID{}
+	}
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		out = append(out, id.String())
+	}
+	return json.Marshal(out)
+}
+
+func decodePhotoIDs(raw []byte) []uuid.UUID {
+	if len(raw) == 0 {
+		return []uuid.UUID{}
+	}
+	var strs []string
+	if err := json.Unmarshal(raw, &strs); err != nil {
+		return []uuid.UUID{}
+	}
+	out := make([]uuid.UUID, 0, len(strs))
+	for _, s := range strs {
+		id, err := uuid.Parse(s)
+		if err == nil {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
 func (s *Store) CreateChair(ctx context.Context, c domain.SalonChair) error {
-	_, err := s.pool.Exec(ctx, `
-INSERT INTO salon_chairs(id, organization_id, branch_id, name, description, status, listed_for_rent, rent_terms, created_at, updated_at)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-		c.ID, c.OrganizationID, c.BranchID, c.Name, c.Description, c.Status, c.ListedForRent, c.RentNote, c.CreatedAt, c.UpdatedAt)
+	photos, err := encodePhotoIDs(c.PhotoMediaIDs)
+	if err != nil {
+		return err
+	}
+	kind := domain.NormalizeSpaceKind(c.SpaceKind)
+	_, err = s.pool.Exec(ctx, `
+INSERT INTO salon_chairs(id, organization_id, branch_id, name, description, status, listed_for_rent, rent_terms, space_kind, photo_media_ids, created_at, updated_at)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+		c.ID, c.OrganizationID, c.BranchID, c.Name, c.Description, c.Status, c.ListedForRent, c.RentNote, kind, photos, c.CreatedAt, c.UpdatedAt)
 	return err
 }
 
 func (s *Store) UpdateChair(ctx context.Context, c domain.SalonChair) error {
+	photos, err := encodePhotoIDs(c.PhotoMediaIDs)
+	if err != nil {
+		return err
+	}
+	kind := domain.NormalizeSpaceKind(c.SpaceKind)
 	tag, err := s.pool.Exec(ctx, `
 UPDATE salon_chairs
-SET name=$2, description=$3, status=$4, listed_for_rent=$5, rent_terms=$6, updated_at=$7
-WHERE id=$1`, c.ID, c.Name, c.Description, c.Status, c.ListedForRent, c.RentNote, c.UpdatedAt)
+SET name=$2, description=$3, status=$4, listed_for_rent=$5, rent_terms=$6, space_kind=$7, photo_media_ids=$8, updated_at=$9
+WHERE id=$1`, c.ID, c.Name, c.Description, c.Status, c.ListedForRent, c.RentNote, kind, photos, c.UpdatedAt)
 	if err != nil {
 		return err
 	}
@@ -118,16 +160,13 @@ WHERE id=$1`, c.ID, c.Name, c.Description, c.Status, c.ListedForRent, c.RentNote
 }
 
 func (s *Store) GetChair(ctx context.Context, id uuid.UUID) (*domain.SalonChair, error) {
-	row := s.pool.QueryRow(ctx, `
-SELECT id, organization_id, branch_id, name, description, status, listed_for_rent, rent_terms, created_at, updated_at
-FROM salon_chairs WHERE id=$1`, id)
+	row := s.pool.QueryRow(ctx, `SELECT `+chairSelectCols+` FROM salon_chairs WHERE id=$1`, id)
 	return scanChair(row)
 }
 
 func (s *Store) ListOrgChairs(ctx context.Context, orgID uuid.UUID) ([]domain.SalonChair, error) {
 	rows, err := s.pool.Query(ctx, `
-SELECT id, organization_id, branch_id, name, description, status, listed_for_rent, rent_terms, created_at, updated_at
-FROM salon_chairs WHERE organization_id=$1 ORDER BY name`, orgID)
+SELECT `+chairSelectCols+` FROM salon_chairs WHERE organization_id=$1 ORDER BY name`, orgID)
 	if err != nil {
 		return nil, err
 	}
@@ -135,12 +174,13 @@ FROM salon_chairs WHERE organization_id=$1 ORDER BY name`, orgID)
 	return scanChairs(rows)
 }
 
-func (s *Store) ListMarketplaceChairs(ctx context.Context) ([]domain.SalonChair, error) {
+func (s *Store) ListMarketplaceChairs(ctx context.Context, spaceKind string) ([]domain.SalonChair, error) {
 	rows, err := s.pool.Query(ctx, `
-SELECT id, organization_id, branch_id, name, description, status, listed_for_rent, rent_terms, created_at, updated_at
+SELECT `+chairSelectCols+`
 FROM salon_chairs
 WHERE listed_for_rent AND status='active'
-ORDER BY updated_at DESC`)
+  AND ($1 = '' OR space_kind = $1)
+ORDER BY updated_at DESC`, spaceKind)
 	if err != nil {
 		return nil, err
 	}
@@ -153,8 +193,7 @@ func (s *Store) ListChairsByIDs(ctx context.Context, ids []uuid.UUID) ([]domain.
 		return []domain.SalonChair{}, nil
 	}
 	rows, err := s.pool.Query(ctx, `
-SELECT id, organization_id, branch_id, name, description, status, listed_for_rent, rent_terms, created_at, updated_at
-FROM salon_chairs WHERE id = ANY($1)
+SELECT `+chairSelectCols+` FROM salon_chairs WHERE id = ANY($1)
 ORDER BY name`, ids)
 	if err != nil {
 		return nil, err
@@ -165,13 +204,16 @@ ORDER BY name`, ids)
 
 func scanChair(row pgx.Row) (*domain.SalonChair, error) {
 	var c domain.SalonChair
-	err := row.Scan(&c.ID, &c.OrganizationID, &c.BranchID, &c.Name, &c.Description, &c.Status, &c.ListedForRent, &c.RentNote, &c.CreatedAt, &c.UpdatedAt)
+	var photosRaw []byte
+	err := row.Scan(&c.ID, &c.OrganizationID, &c.BranchID, &c.Name, &c.Description, &c.Status, &c.ListedForRent, &c.RentNote, &c.SpaceKind, &photosRaw, &c.CreatedAt, &c.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
+	c.PhotoMediaIDs = decodePhotoIDs(photosRaw)
+	c.SpaceKind = domain.NormalizeSpaceKind(c.SpaceKind)
 	return &c, nil
 }
 

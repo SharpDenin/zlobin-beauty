@@ -10,6 +10,8 @@ type Props = {
   disabled?: boolean
 }
 
+const MAX_CUSTOM_SPEC_LEN = 48
+
 export function SpecializationPicker({
   professionSlugs,
   value,
@@ -20,6 +22,7 @@ export function SpecializationPicker({
   const listId = useId()
   const rootRef = useRef<HTMLDivElement>(null)
   const [open, setOpen] = useState(false)
+  const [custom, setCustom] = useState('')
   const selected = useMemo(() => uniqueSpecializationTags(value), [value])
   const selectedKeys = useMemo(
     () => new Set(selected.map((t) => t.toLocaleLowerCase('ru'))),
@@ -57,8 +60,15 @@ export function SpecializationPicker({
     onChange(selected.filter((t) => t.toLocaleLowerCase('ru') !== key))
   }
 
+  function addCustom() {
+    const tag = custom.trim().replace(/\s+/g, ' ')
+    if (!tag || tag.length > MAX_CUSTOM_SPEC_LEN) return
+    const key = tag.toLocaleLowerCase('ru')
+    if (!selectedKeys.has(key)) onChange([...selected, tag])
+    setCustom('')
+  }
+
   const noTypes = professionSlugs.length === 0
-  const emptyCatalog = !noTypes && options.length === 0
 
   return (
     <div className="field specialization-picker" ref={rootRef} data-testid="specialization-picker">
@@ -66,7 +76,7 @@ export function SpecializationPicker({
         Специализации
       </span>
       <p className="muted">
-        Выберите теги из списка для вашего типа мастера. Можно отметить несколько.
+        Выберите теги из списка или добавьте свой вариант. Можно отметить несколько.
       </p>
 
       {selected.length > 0 && (
@@ -97,16 +107,14 @@ export function SpecializationPicker({
           aria-haspopup="listbox"
           aria-expanded={open}
           aria-labelledby={`${listId}-label`}
-          disabled={disabled || noTypes || emptyCatalog}
+          disabled={disabled || noTypes}
           onClick={() => setOpen((v) => !v)}
         >
           {noTypes
             ? 'Сначала выберите тип мастера'
-            : emptyCatalog
-              ? 'Нет доступных специализаций'
-              : open
-                ? 'Скрыть список'
-                : 'Добавить специализацию'}
+            : open
+              ? 'Скрыть список'
+              : 'Добавить специализацию'}
         </button>
 
         {open && options.length > 0 && (
@@ -137,6 +145,39 @@ export function SpecializationPicker({
           </ul>
         )}
       </div>
+
+      {!noTypes && (
+        <div className="row gap wrap" style={{ marginTop: 8 }}>
+          <div className="field" style={{ flex: 1, minWidth: 160 }}>
+            <label htmlFor={`${listId}-custom`}>Свой вариант</label>
+            <input
+              id={`${listId}-custom`}
+              data-testid="specialization-custom-input"
+              value={custom}
+              maxLength={MAX_CUSTOM_SPEC_LEN}
+              disabled={disabled}
+              placeholder="Например: AirTouch + тонирование"
+              onChange={(e) => setCustom(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault()
+                  addCustom()
+                }
+              }}
+            />
+          </div>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            data-testid="specialization-custom-add"
+            disabled={disabled || !custom.trim()}
+            onClick={addCustom}
+            style={{ alignSelf: 'flex-end' }}
+          >
+            Добавить
+          </button>
+        </div>
+      )}
 
       {error && <span className="error">{error}</span>}
     </div>

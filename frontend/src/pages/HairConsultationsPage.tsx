@@ -13,8 +13,6 @@ import { Modal } from '@/shared/ui/Modal'
 import { useMessenger } from '@/features/messenger/MessengerProvider'
 import { openConversation } from '@/features/messenger/api'
 import { toast } from '@/shared/ui/Toast'
-import { BackButton } from '@/shared/ui/BackButton'
-
 type MediaRow = { id: string; media_id: string; slot: string; uploaded_by: string; created_at: string }
 
 type Version = {
@@ -387,7 +385,6 @@ export function HairConsultationsPage() {
 
   return (
     <div className="page stack-gap" data-testid="hair-consultations-page">
-      <BackButton />
       <header className="page-header">
         <h1>Консультации</h1>
         <p className="muted">Анкета, профессиональная оценка и согласование плана услуги</p>
@@ -737,7 +734,6 @@ export function HairConsultationDetailPage() {
 
   return (
     <div className="page stack-gap consult-detail" data-testid="hair-consultation-detail">
-      <BackButton />
       <header className="page-header row between">
         <div>
           <h1>Диагностика услуги</h1>

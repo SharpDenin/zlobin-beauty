@@ -28,6 +28,7 @@ import { Modal } from '@/shared/ui/Modal'
 import { ErrorBanner } from '@/shared/ui/ErrorBanner'
 import { EmptyState } from '@/shared/ui/EmptyState'
 import { toast } from '@/shared/ui/Toast'
+import { TitleSuggestInput } from '@/shared/ui/TitleSuggestInput'
 import {
   appointmentToneClass,
   calendarColorClass,
@@ -1783,6 +1784,21 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
     })
   }, [loading, showMobileDayList, showOwnerBoard, salonTimezone])
 
+  const titleSuggestions = useMemo(() => {
+    const fromCats = palette.map((c) => c.label)
+    const fromHistory = (blocks.data?.items ?? []).map((b) => String(b.title || '').trim()).filter(Boolean)
+    const defaults = ['Личное время', 'Перерыв', 'Задача', 'Доставка', 'Встреча']
+    const seen = new Set<string>()
+    const out: string[] = []
+    for (const t of [...defaults, ...fromCats, ...fromHistory]) {
+      const key = t.toLocaleLowerCase('ru')
+      if (!t || seen.has(key)) continue
+      seen.add(key)
+      out.push(t)
+    }
+    return out
+  }, [palette, blocks.data?.items])
+
   const colorTokenPicker = (value: string, onPick: (token: string) => void) => (
     <div className="calendar-color-token-grid" role="listbox" aria-label="Цвет">
       {CALENDAR_COLOR_TOKENS.map((token) => (
@@ -1801,7 +1817,15 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
 
   const editorForm = (
     <>
-      <div className="field"><label htmlFor="cal-block-title">Название</label><input id="cal-block-title" value={blockTitle} onChange={(e) => setBlockTitle(e.target.value)} autoFocus aria-required="true" /></div>
+      <TitleSuggestInput
+        id="cal-block-title"
+        label="Название"
+        value={blockTitle}
+        onChange={setBlockTitle}
+        suggestions={titleSuggestions}
+        autoFocus
+        required
+      />
       <div className="field">
         <label htmlFor="cal-block-cat">{isRepPlanner ? 'Категория' : 'Услуга / тип'}</label>
         <select id="cal-block-cat" value={blockCat} onChange={(e) => { setBlockCat(e.target.value); setBlockColor(normalizeCalendarColor(category(e.target.value).color, e.target.value)) }}>
@@ -1893,7 +1917,13 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
         <p className="muted">Событие только для просмотра.</p>
       ) : (
         <>
-          <div className="field"><label htmlFor="cal-edit-title">Название</label><input id="cal-edit-title" value={blockTitle} onChange={(e) => setBlockTitle(e.target.value)} /></div>
+          <TitleSuggestInput
+            id="cal-edit-title"
+            label="Название"
+            value={blockTitle}
+            onChange={setBlockTitle}
+            suggestions={titleSuggestions}
+          />
           <div className="field">
             <label htmlFor="cal-edit-cat">{isRepPlanner ? 'Категория' : 'Услуга / тип'}</label>
             <select id="cal-edit-cat" value={blockCat} onChange={(e) => setBlockCat(e.target.value)}>

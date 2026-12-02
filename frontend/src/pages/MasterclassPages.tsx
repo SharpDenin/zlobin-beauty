@@ -6,8 +6,6 @@ import { userError, formatUserError } from '@/shared/lib/app-error'
 import { ErrorBanner } from '@/shared/ui/ErrorBanner'
 import { useAuth } from '@/features/auth/AuthProvider'
 import { useMessenger } from '@/features/messenger/MessengerProvider'
-import { BackButton } from '@/shared/ui/BackButton'
-
 type Masterclass = {
   id: string
   title: string
@@ -98,7 +96,6 @@ export function MasterclassListPage() {
 
   return (
     <main className="page stack">
-      <BackButton />
       <div className="row between">
         <h1>Обучение</h1>
         <Link className="btn btn-primary" to="/masterclasses/new">Готов провести обучение</Link>
@@ -218,7 +215,6 @@ export function MasterclassCreatePage() {
 
   return (
     <main className="page stack">
-      <BackButton />
       <h1>Готов провести обучение</h1>
       {error && <ErrorBanner error={error} />}
       <form className="card stack" onSubmit={(e) => { e.preventDefault(); save.mutate() }}>
@@ -270,7 +266,6 @@ export function MasterclassDetailPage() {
 
   return (
     <main className="page stack">
-      <BackButton />
       {event.isLoading && <div className="state-box">Загрузка…</div>}
       {event.isError && <ErrorBanner error={event.error} fallbackTitle="Мероприятие недоступно" />}
       {error && <ErrorBanner error={error} />}

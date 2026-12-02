@@ -554,6 +554,9 @@ type CreateInput struct {
 	OccurrenceID   *uuid.UUID
 	IdempotencyKey string
 	DistrictID     *uuid.UUID
+	BookedForNote  string
+	Source         string // e.g. manual_entry for post-factum master create
+	CompleteNow    bool   // mark completed immediately (manual entry)
 }
 
 type masterPayload struct {
@@ -766,24 +769,27 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*domain.Appointme
 		}
 		bookedOccurrence = true
 	} else {
-		if in.StartsAt.Before(s.now().UTC()) {
+		manualEntry := strings.TrimSpace(in.Source) == "manual_entry" && in.ActorUserID == masterUserID
+		if in.StartsAt.Before(s.now().UTC()) && !manualEntry {
 			return nil, apperr.Validation("starts_at must be in the future")
 		}
-		tz := s.timezoneForBranch(ctx, branchID)
-		loc, err := time.LoadLocation(tz)
-		if err != nil {
-			return nil, apperr.Validation("invalid timezone")
-		}
-		// FreeSlots treats Year/Month/Day of `day` as the salon calendar date in `tz`
-		// (same as Reschedule / visit plans). Passing UTC wall-clock YMD breaks late-evening
-		// Moscow slots and was a source of false "unavailable" conflicts.
-		localStart := startsAt.In(loc)
-		slots, err := s.FreeSlots(ctx, masterUserID, localStart, duration, tz, uuid.Nil)
-		if err != nil {
-			return nil, err
-		}
-		if !ContainsSlotStart(slots, startsAt) {
-			return nil, apperr.ConflictCode(apperr.CodeAppointmentTimeConflict, "selected time is not available")
+		if !manualEntry {
+			tz := s.timezoneForBranch(ctx, branchID)
+			loc, err := time.LoadLocation(tz)
+			if err != nil {
+				return nil, apperr.Validation("invalid timezone")
+			}
+			// FreeSlots treats Year/Month/Day of `day` as the salon calendar date in `tz`
+			// (same as Reschedule / visit plans). Passing UTC wall-clock YMD breaks late-evening
+			// Moscow slots and was a source of false "unavailable" conflicts.
+			localStart := startsAt.In(loc)
+			slots, err := s.FreeSlots(ctx, masterUserID, localStart, duration, tz, uuid.Nil)
+			if err != nil {
+				return nil, err
+			}
+			if !ContainsSlotStart(slots, startsAt) {
+				return nil, apperr.ConflictCode(apperr.CodeAppointmentTimeConflict, "selected time is not available")
+			}
 		}
 	}
 
@@ -805,15 +811,20 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*domain.Appointme
 
 	now := s.now().UTC()
 	status := domain.StatusPendingConfirmation
-	auto, err := s.store.GetClientAutoConfirm(ctx, masterUserID, in.ClientUserID)
-	if err != nil {
-		if bookedOccurrence {
-			_ = s.releaseOccurrence(ctx, *occurrenceID)
+	manualEntry := strings.TrimSpace(in.Source) == "manual_entry" && in.ActorUserID == masterUserID
+	if manualEntry && in.CompleteNow {
+		status = domain.StatusCompleted
+	} else {
+		auto, err := s.store.GetClientAutoConfirm(ctx, masterUserID, in.ClientUserID)
+		if err != nil {
+			if bookedOccurrence {
+				_ = s.releaseOccurrence(ctx, *occurrenceID)
+			}
+			return nil, apperr.Internal(err)
 		}
-		return nil, apperr.Internal(err)
-	}
-	if auto {
-		status = domain.StatusConfirmed
+		if auto {
+			status = domain.StatusConfirmed
+		}
 	}
 	a := domain.Appointment{
 		ID: ids.New(), OrganizationID: orgID, BranchID: branchID, MasterUserID: masterUserID,
@@ -822,6 +833,7 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*domain.Appointme
 		Status: status, StartsAt: startsAt, EndsAt: endsAt,
 		OccurrenceID: occurrenceID, BookingMode: bookingMode,
 		LocationName: locName, LocationCity: locCity, LocationAddress: locAddr, LocationTimezone: locTZ,
+		Source: strings.TrimSpace(in.Source), BookedForNote: strings.TrimSpace(in.BookedForNote),
 		CreatedAt: now, UpdatedAt: now,
 	}
 	if err := s.attachWorkModeSnapshot(ctx, &a, in.DistrictID); err != nil {

@@ -18,6 +18,41 @@ SELECT COUNT(*)::int FROM branches WHERE organization_id=$1 AND active=TRUE`, or
 	return n, err
 }
 
+// CloseOrganization marks the salon as closed (soft) and unpublished. History is retained.
+func (s *Store) CloseOrganization(ctx context.Context, orgID uuid.UUID, at time.Time) error {
+	tag, err := s.pool.Exec(ctx, `
+UPDATE organizations SET status=$2, published=FALSE, updated_at=$3 WHERE id=$1 AND status <> $2`,
+		orgID, domain.OrganizationStatusClosed, at)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		// Idempotent: already closed.
+		var status string
+		if err := s.pool.QueryRow(ctx, `SELECT status FROM organizations WHERE id=$1`, orgID).Scan(&status); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return pgx.ErrNoRows
+			}
+			return err
+		}
+		if status == domain.OrganizationStatusClosed {
+			return nil
+		}
+		return pgx.ErrNoRows
+	}
+	return nil
+}
+
+// DeactivateMembershipsForOrg marks all active memberships removed after salon close.
+func (s *Store) DeactivateMembershipsForOrg(ctx context.Context, orgID uuid.UUID) (int64, error) {
+	tag, err := s.pool.Exec(ctx, `
+UPDATE memberships SET status='removed' WHERE organization_id=$1 AND status='active'`, orgID)
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
+}
+
 func (s *Store) InsertBranchCloseJob(ctx context.Context, job domain.BranchCloseJob) error {
 	blockers := job.BlockersJSON
 	if len(blockers) == 0 {

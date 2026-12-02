@@ -66,3 +66,29 @@ type BranchClosePreflight struct {
 	LatestJobStatus      string
 	LatestJobError       string
 }
+
+const OrganizationStatusClosed = "closed"
+
+// OrgClosePreflight aggregates branch close readiness for the whole salon.
+type OrgClosePreflight struct {
+	OrganizationID   uuid.UUID
+	OrganizationName string
+	Status           string
+	Published        bool
+	AlreadyClosed    bool
+	ActiveBranches   int
+	FutureAppointments int
+	MastersAffected  int
+	Blockers         []BranchCloseBlocker
+	CanClose         bool
+	Branches         []BranchClosePreflight
+}
+
+// OrgCloseResult is returned after closing a salon (soft).
+type OrgCloseResult struct {
+	OrganizationID   uuid.UUID
+	Status           string
+	Published        bool
+	BranchesClosed   int
+	CancelledAppointments int
+}

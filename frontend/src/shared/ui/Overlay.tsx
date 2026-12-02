@@ -57,6 +57,24 @@ export function Overlay({
     return registerOverlayEscape(onClose)
   }, [open, closeOnEscape, onClose])
 
+  // Trap a history entry so Android/system back closes the overlay before leaving the page.
+  useEffect(() => {
+    if (!open || !closeOnEscape) return
+    const marker = { zbOverlay: true as const }
+    window.history.pushState(marker, '')
+    const onPopState = () => {
+      onClose()
+    }
+    window.addEventListener('popstate', onPopState)
+    return () => {
+      window.removeEventListener('popstate', onPopState)
+      // If overlay closed via UI (not back), drop the trap entry without navigating away.
+      if (window.history.state && (window.history.state as { zbOverlay?: boolean }).zbOverlay) {
+        window.history.back()
+      }
+    }
+  }, [open, closeOnEscape, onClose])
+
   useEffect(() => {
     if (!open) return
     const root = rootRef.current

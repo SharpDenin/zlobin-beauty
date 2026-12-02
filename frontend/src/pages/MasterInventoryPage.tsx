@@ -79,14 +79,19 @@ function MasterStockList() {
           <h1>Мой склад</h1>
           <p className="muted">Личные остатки. Не склад салона и не склад поставщика.</p>
         </div>
-        <div className="row">
+        <div className="row wrap gap">
           <button className="btn btn-primary btn-compact" type="button" data-testid="manual-dye-open" onClick={() => setDyeOpen(true)}>
             Внести красители
           </button>
+          <Link className="btn btn-secondary btn-compact" to="/shop" data-testid="inventory-order-supplier">Заказать у поставщика</Link>
+          <Link className="btn btn-secondary btn-compact" to="/cosmetics">Косметика</Link>
           <Link className="btn btn-secondary btn-compact" to="/inventory/receipts">На приёмке</Link>
           <Link className="btn btn-secondary btn-compact" to="/knowledge" data-testid="inventory-knowledge">База знаний</Link>
         </div>
       </div>
+      <p className="muted">
+        Приход и списание — здесь и в карточке товара. Красители — быстрый ввод. Заказ расходников — через маркет поставщика.
+      </p>
 
       {buyerOrgId && (
         <ManualDyeStockForm

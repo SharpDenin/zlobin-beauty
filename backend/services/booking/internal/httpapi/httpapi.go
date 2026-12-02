@@ -546,12 +546,16 @@ func parseInt(dst *int, s string) (int, error) {
 func (a *API) create(w http.ResponseWriter, r *http.Request) {
 	claims, _ := httpx.ClaimsFrom(r.Context())
 	var req struct {
-		MasterID     string    `json:"master_id"`
-		ServiceID    string    `json:"service_id"`
-		StartsAt     time.Time `json:"starts_at"`
-		OccurrenceID string    `json:"occurrence_id"`
-		DistrictID   string    `json:"district_id"`
-		ClientUserID string    `json:"client_user_id"`
+		MasterID      string    `json:"master_id"`
+		ServiceID     string    `json:"service_id"`
+		StartsAt      time.Time `json:"starts_at"`
+		OccurrenceID  string    `json:"occurrence_id"`
+		DistrictID    string    `json:"district_id"`
+		ClientUserID  string    `json:"client_user_id"`
+		BookedForNote string    `json:"booked_for_note"`
+		BookedForOther bool     `json:"booked_for_other"`
+		Source        string    `json:"source"`
+		CompleteNow   bool      `json:"complete_now"`
 	}
 	if err := httpx.DecodeJSON(r, &req); err != nil {
 		httpx.WriteError(w, r, a.log, apperr.Validation("invalid json body"))
@@ -594,10 +598,20 @@ func (a *API) create(w http.ResponseWriter, r *http.Request) {
 		}
 		clientID = cid
 	}
+	bookedForNote := strings.TrimSpace(req.BookedForNote)
+	if req.BookedForOther && bookedForNote == "" {
+		httpx.WriteError(w, r, a.log, apperr.Validation("booked_for_note is required when booking for someone else"))
+		return
+	}
+	source := strings.TrimSpace(req.Source)
+	if source == "manual_entry" && req.CompleteNow && strings.TrimSpace(req.ClientUserID) == "" {
+		httpx.WriteError(w, r, a.log, apperr.Validation("client_user_id is required for manual entry"))
+		return
+	}
 	aapt, err := a.svc.Create(r.Context(), service.CreateInput{
 		ClientUserID: clientID, ActorUserID: claims.UserID, MasterID: masterID, ServiceID: serviceID, StartsAt: req.StartsAt,
 		OccurrenceID: occurrenceID, IdempotencyKey: strings.TrimSpace(r.Header.Get("Idempotency-Key")),
-		DistrictID: districtID,
+		DistrictID: districtID, BookedForNote: bookedForNote, Source: source, CompleteNow: req.CompleteNow,
 	})
 	if err != nil {
 		httpx.WriteError(w, r, a.log, err)
@@ -1455,6 +1469,7 @@ func appointmentDTO(a domain.Appointment) map[string]any {
 		"work_mode_interval_id": uuidOrNil(a.WorkModeIntervalID), "chair_id": uuidOrNil(a.ChairID),
 		"onsite_city_id": uuidOrNil(a.OnsiteCityID), "onsite_district_id": uuidOrNil(a.OnsiteDistrictID),
 		"visit_group_id": uuidOrNil(a.VisitGroupID),
+		"source": a.Source, "booked_for_note": a.BookedForNote,
 		"created_at":     a.CreatedAt, "updated_at": a.UpdatedAt,
 	}
 }

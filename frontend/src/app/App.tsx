@@ -12,6 +12,7 @@ import { VerifyEmailPage } from '@/pages/VerifyEmailPage'
 import { InvitePage } from '@/pages/InvitePage'
 import { InviteClientAcceptPage } from '@/pages/InviteClientAcceptPage'
 import { InviteClientPage } from '@/pages/InviteClientPage'
+import { ContactAddPage } from '@/pages/ContactAddPage'
 import { HomePage } from '@/pages/HomePage'
 import { SearchPage } from '@/pages/SearchPage'
 import { MasterPage } from '@/pages/MasterPage'
@@ -129,6 +130,7 @@ export function App() {
             <Route path="/verify-email" element={<VerifyEmailPage />} />
             <Route path="/invite/client/:token" element={<InviteClientAcceptPage />} />
             <Route path="/invite/:token" element={<InvitePage />} />
+            <Route path="/contacts/add/:userId" element={<ContactAddPage />} />
             <Route element={<RequireAuth />}>
               <Route element={<AppShell />}>
                 <Route path="/" element={<HomePage />} />

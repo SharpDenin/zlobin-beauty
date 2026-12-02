@@ -78,6 +78,7 @@ var canonicalWorkTypes = map[string]struct{}{
 	"percentage_based": {},
 	"mobile_service":   {},
 	"chair_rental":     {},
+	"coworking":        {},
 }
 
 func normalizeWorkType(workType string) string {
@@ -89,7 +90,7 @@ func normalizeWorkType(workType string) string {
 		return "mobile_service"
 	case "renter", "chair_master":
 		return "chair_rental"
-	case "private_practice", "percentage_based", "mobile_service", "chair_rental":
+	case "private_practice", "percentage_based", "mobile_service", "chair_rental", "coworking":
 		return raw
 	case "owner", "salon_owner", "chain_owner":
 		// Ownership is not a work format — strip on write path.

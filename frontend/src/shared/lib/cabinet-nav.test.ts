@@ -242,7 +242,7 @@ describe('navForCabinet', () => {
     const gated = navForCabinet(kind, (f) => canFeatureFromCaps(caps, f))
     expect(topLevelNavCount(gated.side)).toBeLessThanOrEqual(10)
     expect(navHasPath(gated.side, '/clients/invite')).toBe(true)
-    expect(navHasPath(gated.side, '/staff/invite')).toBe(true)
+    expect(navHasPath(gated.side, '/staff?invite=1')).toBe(true)
   })
 
   it('Stage 5 closing: exact top-level counts for five capability combos', () => {

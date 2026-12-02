@@ -63,6 +63,8 @@ func (a *API) Routes(mux *http.ServeMux, jwtSecret string) {
 	mux.Handle("GET /v1/branches/{branchID}/close/preflight", auth(http.HandlerFunc(a.branchClosePreflight)))
 	mux.Handle("POST /v1/branches/{branchID}/close", auth(http.HandlerFunc(a.branchClose)))
 	mux.Handle("GET /v1/branch-close-jobs/{jobID}", auth(http.HandlerFunc(a.getBranchCloseJob)))
+	mux.Handle("GET /v1/organizations/{orgID}/close/preflight", auth(http.HandlerFunc(a.orgClosePreflight)))
+	mux.Handle("POST /v1/organizations/{orgID}/close", auth(http.HandlerFunc(a.orgClose)))
 	mux.Handle("PATCH /v1/branches/{branchID}", auth(http.HandlerFunc(a.updateBranch)))
 	mux.Handle("POST /v1/branches/{branchID}/photos", auth(http.HandlerFunc(a.addBranchPhoto)))
 	mux.Handle("DELETE /v1/branches/{branchID}/photos/{photoID}", auth(http.HandlerFunc(a.deleteBranchPhoto)))
@@ -512,6 +514,68 @@ func (a *API) getBranchCloseJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.JSON(w, http.StatusOK, branchCloseJobDTO(job))
+}
+
+func (a *API) orgClosePreflight(w http.ResponseWriter, r *http.Request) {
+	claims, _ := httpx.ClaimsFrom(r.Context())
+	orgID, err := uuid.Parse(r.PathValue("orgID"))
+	if err != nil {
+		httpx.WriteError(w, r, a.log, apperr.Validation("invalid organization id"))
+		return
+	}
+	out, err := a.svc.OrgClosePreflight(r.Context(), claims.UserID, orgID)
+	if err != nil {
+		httpx.WriteError(w, r, a.log, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, orgClosePreflightDTO(out))
+}
+
+func (a *API) orgClose(w http.ResponseWriter, r *http.Request) {
+	claims, _ := httpx.ClaimsFrom(r.Context())
+	orgID, err := uuid.Parse(r.PathValue("orgID"))
+	if err != nil {
+		httpx.WriteError(w, r, a.log, apperr.Validation("invalid organization id"))
+		return
+	}
+	res, err := a.svc.CloseOrganization(r.Context(), claims.UserID, orgID)
+	if err != nil {
+		httpx.WriteError(w, r, a.log, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, map[string]any{
+		"organization_id":         res.OrganizationID.String(),
+		"status":                  res.Status,
+		"published":               res.Published,
+		"branches_closed":         res.BranchesClosed,
+		"cancelled_appointments":  res.CancelledAppointments,
+	})
+}
+
+func orgClosePreflightDTO(p *domain.OrgClosePreflight) map[string]any {
+	blockers := make([]map[string]any, 0, len(p.Blockers))
+	for _, b := range p.Blockers {
+		blockers = append(blockers, map[string]any{
+			"code": b.Code, "label": b.Label, "count": b.Count, "href": b.Href,
+		})
+	}
+	branches := make([]map[string]any, 0, len(p.Branches))
+	for i := range p.Branches {
+		branches = append(branches, branchClosePreflightDTO(&p.Branches[i]))
+	}
+	return map[string]any{
+		"organization_id":      p.OrganizationID.String(),
+		"organization_name":    p.OrganizationName,
+		"status":               p.Status,
+		"published":            p.Published,
+		"already_closed":       p.AlreadyClosed,
+		"active_branches":      p.ActiveBranches,
+		"future_appointments":  p.FutureAppointments,
+		"masters_affected":     p.MastersAffected,
+		"blockers":             blockers,
+		"can_close":            p.CanClose,
+		"branches":             branches,
+	}
 }
 
 func branchClosePreflightDTO(p *domain.BranchClosePreflight) map[string]any {

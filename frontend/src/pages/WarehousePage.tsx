@@ -369,7 +369,17 @@ export function WarehousePage() {
         <Hint id="supplier-warehouse" title="Остатки">Остатки, резерв и статусы товаров. Представитель видит доступность для визитов.</Hint>
         {(supplierMode || repMode) && <Link className="btn btn-secondary" to={supplierMode ? '/supplier' : '/rep'}>Панель</Link>}
       </div>
-      <p className="muted">{repMode ? 'Состояние запаса для визитов и доставок.' : 'Остатки, резерв и движения по складу.'}</p>
+      <p className="muted">
+        {repMode
+          ? 'Остатки склада поставщика, ручная корректировка и связь с доставками.'
+          : 'Остатки, резерв и движения по складу.'}
+      </p>
+      {repMode && (
+        <div className="row wrap gap">
+          <Link className="btn btn-secondary btn-compact" to="/rep">Доставки и маршрут</Link>
+          <Link className="btn btn-secondary btn-compact" to="/shop">Маркет</Link>
+        </div>
+      )}
       <ErrorBanner error={error} fallbackTitle="Не удалось выполнить операцию склада" />
       {ok && <p className="muted" role="status">{ok}</p>}
 
@@ -483,14 +493,17 @@ export function WarehousePage() {
       </section>
       )}
 
-      {activeLoc && !repMode && (
-        <section className="card stack">
+      {activeLoc && (
+        <section className="card stack" data-testid="warehouse-manual-ops">
           <div className="row between">
-            <h2>Приёмка (начальный / пополнение)</h2>
-            <button className="btn btn-secondary btn-compact" type="button" data-testid="warehouse-dye-open" onClick={() => setDyeOpen(true)}>
-              Красители по бренду
-            </button>
+            <h2>{repMode ? 'Ручное управление' : 'Приёмка (начальный / пополнение)'}</h2>
+            {!repMode && (
+              <button className="btn btn-secondary btn-compact" type="button" data-testid="warehouse-dye-open" onClick={() => setDyeOpen(true)}>
+                Красители по бренду
+              </button>
+            )}
           </div>
+          {repMode && <p className="muted">Приход и корректировка остатков на складе поставщика при визите или инвентаризации.</p>}
           <form className="stack" onSubmit={receiptForm.handleSubmit((v) => {
             setLocationId(activeLoc)
             receipt.mutate(v)
@@ -565,23 +578,25 @@ export function WarehousePage() {
                   <strong>{s.product_name}</strong>
                   <p className="muted">{s.brand}</p>
                   <span className={`badge ${s.status === 'out' || s.status === 'critical' ? 'badge-danger' : s.status === 'low' ? 'badge-warning' : 'badge-success'}`}>{simple}</span>
-                  {!repMode && (
-                    <p>доступно {s.available}{supplierMode ? ` · резерв ${s.qty_reserved ?? 0}` : ''}{supplierMode && s.qty_incoming ? ` · в пути ${s.qty_incoming}` : ''}</p>
-                  )}
+                  <p>
+                    доступно {s.available}
+                    {(supplierMode || repMode) ? ` · резерв ${s.qty_reserved ?? 0}` : ''}
+                    {(supplierMode || repMode) && s.qty_incoming ? ` · в пути ${s.qty_incoming}` : ''}
+                  </p>
                 </article>
               )
             })}
         </div>
       </section>
 
-      {supplierMode && (
+      {(supplierMode || repMode) && (
         <section className="card stack">
           <h2>Движения</h2>
           {(movements.data?.items ?? []).length === 0 && <p className="muted">Пока нет движений</p>}
           <div className="list">
             {(movements.data?.items ?? []).map((m) => (
               <article key={m.id} className="list-item">
-                <strong>{m.kind === 'receipt' ? 'Приход' : m.kind === 'reserve' ? 'Резерв' : m.kind}</strong>
+                <strong>{m.kind === 'receipt' ? 'Приход' : m.kind === 'reserve' ? 'Резерв' : m.kind === 'adjust' ? 'Корректировка' : m.kind}</strong>
                 <p>{m.qty} · {m.reason || 'без комментария'} · {new Date(m.created_at).toLocaleString('ru-RU')}</p>
               </article>
             ))}

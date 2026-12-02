@@ -105,6 +105,8 @@ type Appointment struct {
 	OnsiteCityID       *uuid.UUID
 	OnsiteDistrictID   *uuid.UUID
 	VisitGroupID       *uuid.UUID
+	Source             string
+	BookedForNote      string
 	CreatedAt          time.Time
 	UpdatedAt          time.Time
 }

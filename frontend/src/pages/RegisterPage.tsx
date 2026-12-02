@@ -312,7 +312,7 @@ export function RegisterPage() {
                 </label>
                 <label className={role === 'supplier' ? 'is-active' : ''}>
                   <input type="radio" value="supplier" {...register('role')} />
-                  Поставщик
+                  Поставщик (руководитель)
                 </label>
               </div>
               <p className="muted">Владение салоном — не роль аккаунта. Салон можно создать на следующем шаге или позже в настройках.</p>

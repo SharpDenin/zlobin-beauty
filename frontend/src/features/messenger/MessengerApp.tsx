@@ -423,6 +423,14 @@ export function MessengerApp({ mode, conversationId, onSelectConversation, onClo
       <div className="messenger-list-head">
         <h2>Диалоги</h2>
         <div className="row" style={{ gap: 8, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+          <Link
+            className="btn btn-secondary btn-compact"
+            to="/contacts"
+            state={{ openQr: true }}
+            data-testid="messenger-my-qr"
+          >
+            Мой QR
+          </Link>
           <button
             className="btn btn-primary btn-compact"
             type="button"

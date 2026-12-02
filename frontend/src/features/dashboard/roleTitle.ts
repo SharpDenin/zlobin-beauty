@@ -6,7 +6,7 @@ export function roleTitle(kind: CabinetKind): string {
     case 'salon_owner':
       return 'Владелец салона'
     case 'private_master':
-      return 'Частный мастер'
+      return 'Свободный мастер'
     case 'salon_employee':
       return 'Мастер салона'
     case 'chair_master':
@@ -18,9 +18,9 @@ export function roleTitle(kind: CabinetKind): string {
     case 'chain_owner':
       return 'Владелец сети'
     case 'supplier':
-      return 'Поставщик'
+      return 'Руководитель поставщика'
     case 'supplier_rep':
-      return 'Представитель поставщика'
+      return 'Торговый представитель'
     case 'platform_admin':
       return 'Администратор платформы'
     default:

@@ -4,7 +4,6 @@ import { z } from 'zod'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { BackButton } from '@/shared/ui/BackButton'
 import { apiRequest, ApiError } from '@/shared/api/client'
 import { userError, formatUserError } from '@/shared/lib/app-error'
 import { useAuth } from '@/features/auth/AuthProvider'
@@ -622,7 +621,6 @@ export function MasterCabinetPage() {
 
   return (
     <main className="page stack">
-      <BackButton />
       <h1>Профиль мастера</h1>
       <p>Заполните профиль и типы услуг. Салон нужен только если вы владелец или работаете в чужой точке.</p>
       {error && <ErrorBanner error={error} />}

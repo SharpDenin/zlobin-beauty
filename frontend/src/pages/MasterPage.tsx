@@ -175,6 +175,8 @@ export function MasterPage() {
   const [viewerIndex, setViewerIndex] = useState(0)
   const [bookingFocus, setBookingFocus] = useState(false)
   const [serviceDeepLinkHandled, setServiceDeepLinkHandled] = useState(false)
+  const [bookedForOther, setBookedForOther] = useState(false)
+  const [bookedForNote, setBookedForNote] = useState('')
   const idempotencyKeyRef = useRef<string | null>(null)
 
   const masterQuery = useQuery({
@@ -282,17 +284,24 @@ export function MasterPage() {
       if (!idempotencyKeyRef.current) {
         idempotencyKeyRef.current = crypto.randomUUID()
       }
+      if (bookedForOther && !bookedForNote.trim()) {
+        throw new ApiError('Укажите, кого записываете', 'validation_error', 400)
+      }
       const body = isFixed
         ? {
             master_id: masterId,
             service_id: serviceId,
             occurrence_id: occurrenceId,
             starts_at: selectedOccurrence!.starts_at,
+            booked_for_other: bookedForOther,
+            booked_for_note: bookedForOther ? bookedForNote.trim() : undefined,
           }
         : {
             master_id: masterId,
             service_id: serviceId,
             starts_at: slot,
+            booked_for_other: bookedForOther,
+            booked_for_note: bookedForOther ? bookedForNote.trim() : undefined,
           }
       return apiRequest<BookedAppointment>('/v1/appointments', {
         token: accessToken,
@@ -952,13 +961,37 @@ export function MasterPage() {
                 </div>
               </dl>
             </article>
+            <label className="field-check" data-testid="booked-for-other">
+              <input
+                type="checkbox"
+                checked={bookedForOther}
+                onChange={(e) => {
+                  setBookedForOther(e.target.checked)
+                  if (!e.target.checked) setBookedForNote('')
+                }}
+              />
+              <span>Записываю не себя</span>
+            </label>
+            {bookedForOther && (
+              <div className="field">
+                <label htmlFor="booked-for-note">Кого записываете</label>
+                <input
+                  id="booked-for-note"
+                  data-testid="booked-for-note"
+                  value={bookedForNote}
+                  onChange={(e) => setBookedForNote(e.target.value)}
+                  placeholder="Имя или комментарий"
+                  required
+                />
+              </div>
+            )}
             {error && <ErrorBanner error={error} />}
             <div className="row">
               <button className="btn btn-secondary" type="button" onClick={() => setStep(isFixed ? 1 : 2)}>Назад</button>
               <button
                 className="btn btn-primary"
                 type="button"
-                disabled={!canConfirm || book.isPending}
+                disabled={!canConfirm || book.isPending || (bookedForOther && !bookedForNote.trim())}
                 onClick={() => book.mutate()}
               >
                 {book.isPending ? 'Создаём…' : 'Подтвердить запись'}

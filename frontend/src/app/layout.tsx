@@ -4,7 +4,7 @@ import { hasMasterAccess, hasSalonAdmin, hasSupplierAccess, hasSupplierRepAccess
 import { useCabinet, applyNavOrder, moveNavPath, type CabinetFeature, type NavLink } from '@/shared/lib/cabinet'
 import { usePreference } from '@/shared/lib/preferences'
 import { workTypesLabel } from '@/shared/lib/work-types'
-import { BackButton, NavHistoryTracker } from '@/shared/ui/BackButton'
+import { NavHistoryTracker } from '@/shared/ui/BackButton'
 import { BrandLogo } from '@/shared/ui/BrandLogo'
 import { Drawer } from '@/shared/ui/Drawer'
 import { EmptyState } from '@/shared/ui/EmptyState'
@@ -502,17 +502,17 @@ export function PageHeader({
   title,
   subtitle,
   actions,
-  back,
+  back: _back,
 }: {
   title: string
   subtitle?: ReactNode
   actions?: ReactNode
-  /** Compact history back. Default: auto (hidden on main destinations / no in-app history). */
+  /** @deprecated Visible back control removed; system/gesture back is used instead. */
   back?: boolean
 }) {
+  void _back
   return (
     <div className="page-header-block">
-      <BackButton force={back} />
       <div className="row between page-header">
         <div className="page-header-copy">
           <h1>{title}</h1>

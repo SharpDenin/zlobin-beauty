@@ -513,7 +513,7 @@ button {
 img { max-width: 100%; display: block; }
 h1, h2, h3, p, strong { overflow-wrap: anywhere; }
 
-/* Document scroll is the default. Only fill-viewport surfaces (calendar mobile,
+/* Document scroll is the default. Only fill-viewport surfaces (calendar,
    messenger) opt into a locked shell — see .app-shell--fill below. */
 .app-shell {
   min-height: 100vh;
@@ -594,26 +594,28 @@ h1, h2, h3, p, strong { overflow-wrap: anywhere; }
   flex-wrap: nowrap;
   min-width: 0;
 }
-.topbar > :first-child,
 .topbar-leading {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
   min-width: 0;
   flex: 1 1 auto;
-  overflow: hidden;
 }
 .topbar--compact {
-  padding: 2px var(--space-3);
-  padding-top: calc(2px + env(safe-area-inset-top, 0px));
-  min-height: 40px;
+  padding: env(safe-area-inset-top, 0px) max(var(--space-2), env(safe-area-inset-right, 0px)) 0 max(var(--space-2), env(safe-area-inset-left, 0px));
+  min-height: calc(44px + env(safe-area-inset-top, 0px));
+  border-radius: 0 0 var(--radius-md) var(--radius-md);
 }
-.topbar--compact .brand {
-  padding: 0;
+.topbar-sidebar-btn {
+  flex: 0 0 44px;
+  min-height: 44px;
+  color: var(--color-text-secondary);
 }
-.topbar--compact .topbar-cabinet,
-.topbar--compact .topbar-desktop-only {
-  display: none;
+.topbar-sidebar-btn[aria-expanded="true"] {
+  color: var(--color-primary);
 }
 .topbar-menu-btn {
-  min-height: 40px;
+  min-height: 44px;
   min-width: 44px;
 }
 .topbar-logout {
@@ -676,26 +678,11 @@ h1, h2, h3, p, strong { overflow-wrap: anywhere; }
   padding-top: var(--space-3);
   border-top: 1px solid var(--glass-border);
 }
-@media (min-width: 768px) {
-  .topbar--compact .topbar-desktop-only {
-    display: contents;
-  }
-  .topbar-menu-btn {
-    display: none;
-  }
-}
 .topbar-branch {
   max-width: 11rem;
   min-width: 0;
   width: auto;
   font-size: var(--text-sm);
-}
-.topbar-name {
-  display: none;
-  max-width: 12ch;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .topbar-actions {
   display: inline-flex !important;
@@ -716,12 +703,6 @@ h1, h2, h3, p, strong { overflow-wrap: anywhere; }
 }
 .topbar-actions .btn-compact {
   white-space: nowrap;
-}
-.sidenav-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
 }
 .premium-status {
   display: inline-flex;
@@ -896,7 +877,6 @@ h1, h2, h3, p, strong { overflow-wrap: anywhere; }
   display: block;
   object-fit: contain;
   flex-shrink: 0;
-  border-radius: var(--radius-sm);
 }
 .brand-logo--sm { width: 36px; height: 36px; }
 .brand-logo--md { width: 48px; height: 48px; }
@@ -953,10 +933,6 @@ h4 { font-size: var(--text-lg); font-weight: 600; color: var(--color-text-primar
 .field input, .field select, .field textarea { color: var(--color-text-primary); }
 .field input::placeholder, .field textarea::placeholder { color: var(--color-text-secondary); }
 .data-table tbody tr:hover { background: var(--color-surface-2); }
-.sidenav a.active, .more-panel a.active {
-  background: var(--color-primary-muted);
-  color: var(--color-primary);
-}
 .leaflet-container { background: var(--color-background); }
 .leaflet-popup-content-wrapper, .leaflet-popup-tip {
   background: var(--color-surface);
@@ -964,7 +940,6 @@ h4 { font-size: var(--text-lg); font-weight: 600; color: var(--color-text-primar
   border: 1px solid var(--color-border);
 }
 .sidenav { display: none; }
-.sidenav a,
 .more-panel a {
   display: block;
   padding: 10px 12px;
@@ -972,11 +947,72 @@ h4 { font-size: var(--text-lg); font-weight: 600; color: var(--color-text-primar
   color: var(--color-text-muted);
   font-weight: 600;
 }
-.sidenav a.active,
 .more-panel a.active {
   background: var(--color-primary-muted);
   color: var(--color-primary);
 }
+
+.sidenav-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 44px;
+  padding-inline: var(--space-1);
+  font-size: var(--text-lg);
+  font-weight: 700;
+}
+.sidenav-title--drawer .btn { margin-inline-start: auto; }
+.sidenav-links {
+  display: grid;
+  gap: var(--space-1);
+}
+.sidenav-group-row {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 2px;
+}
+:is(.sidenav, .sidenav-drawer-panel) .sidenav-link {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 44px;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  color: var(--color-text-secondary);
+  font-weight: 600;
+  transition: background var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard);
+}
+:is(.sidenav, .sidenav-drawer-panel) .sidenav-link:hover {
+  color: var(--color-text-primary);
+  background: var(--glass-fill-subtle);
+}
+:is(.sidenav, .sidenav-drawer-panel) .sidenav-link.active {
+  color: var(--color-text-primary);
+  background: var(--color-primary-muted);
+  border-color: color-mix(in srgb, var(--color-primary) 44%, var(--glass-border));
+}
+.sidenav-link.active .nav-icon { color: var(--color-primary); }
+.sidenav-link > span { min-width: 0; overflow-wrap: anywhere; }
+.sidenav-link > .nav-unread { flex: 0 0 auto; }
+.sidenav-group-toggle.btn {
+  flex: 0 0 44px;
+  min-height: 44px;
+  color: var(--color-text-secondary);
+}
+.sidenav-group-toggle > svg { transition: transform var(--motion-normal) var(--ease-standard); }
+.sidenav-group-toggle[aria-expanded="true"] > svg { transform: rotate(180deg); }
+.sidenav-context {
+  margin-top: auto;
+  padding: var(--space-3) var(--space-1) var(--space-1);
+  border-top: 1px solid var(--glass-border);
+}
+.sidenav-context p { margin: 0; }
+.sidenav-account-name { font-weight: 650; }
+.sidenav-account-links { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 
 .page {
   width: min(100% - 2 * var(--space-4), var(--content-max));
@@ -1057,6 +1093,23 @@ h4 { font-size: var(--text-lg); font-weight: 600; color: var(--color-text-primar
   overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
   touch-action: pan-y;
+}
+.more-drawer.sidenav-drawer {
+  place-items: stretch start;
+}
+.more-panel.sidenav-drawer-panel {
+  display: flex;
+  flex-direction: column;
+  width: min(19rem, 86vw);
+  height: 100dvh;
+  max-height: 100dvh;
+  padding: max(var(--space-3), env(safe-area-inset-top, 0px)) var(--space-3) max(var(--space-3), env(safe-area-inset-bottom, 0px)) max(var(--space-3), env(safe-area-inset-left, 0px));
+  border-radius: 0 var(--radius-lg) var(--radius-lg) 0;
+  animation: sidenav-in var(--motion-emphasized) var(--ease-out);
+}
+@keyframes sidenav-in {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(0); }
 }
 .overlay-panel--sm { width: min(100%, 400px); }
 .overlay-panel--md { width: min(100%, 560px); }
@@ -2843,7 +2896,6 @@ button.list-item:hover {
 }
 
 @media (min-width: 480px) {
-  .topbar-name { display: inline; }
   .search-form {
     grid-template-columns: 1fr 1.4fr auto;
     align-items: end;
@@ -2855,35 +2907,46 @@ button.list-item:hover {
 }
 
 @media (min-width: 768px) {
-  .app-shell {
-    grid-template-columns: 240px minmax(0, 1fr);
+  .app-shell--workspace {
+    --sidenav-width: clamp(208px, 18vw, 248px);
+    grid-template-columns: 0px minmax(0, 1fr);
     grid-template-rows: 1fr;
-    min-height: 100dvh;
-    height: auto;
-    overflow: visible;
+    transition: grid-template-columns var(--motion-emphasized) var(--ease-standard);
   }
-  .app-shell.app-shell--fill {
-    height: 100dvh;
-    max-height: 100dvh;
-    overflow: hidden;
+  .app-shell--workspace.app-shell--sidebar-open {
+    grid-template-columns: var(--sidenav-width) minmax(0, 1fr);
   }
-  .topbar { display: none; }
+  .app-shell--workspace .shell-main { grid-column: 2; grid-row: 1; }
+  .app-shell--workspace .topbar--compact {
+    margin: var(--space-2) var(--space-3) 0;
+    border: 1px solid var(--glass-border);
+    border-radius: var(--radius-md);
+  }
   .sidenav {
     display: flex;
     flex-direction: column;
     background: var(--glass-chrome-fill);
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
     gap: var(--space-2);
-    padding: var(--space-5);
-    border-right: 1px solid var(--glass-border);
-    box-shadow: none;
+    padding: var(--space-2);
+    border: 1px solid var(--glass-border);
+    border-radius: var(--radius-lg);
     position: sticky;
-    top: 0;
+    top: var(--space-2);
     align-self: start;
-    height: 100dvh;
-    max-height: 100dvh;
+    grid-column: 1;
+    grid-row: 1;
+    width: calc(var(--sidenav-width) - var(--space-2));
+    height: calc(100dvh - 2 * var(--space-2));
+    margin: var(--space-2) 0 var(--space-2) var(--space-2);
     overflow: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    transition: transform var(--motion-emphasized) var(--ease-standard);
+  }
+  .sidenav .sidenav-links { gap: 2px; }
+  .app-shell--workspace:not(.app-shell--sidebar-open) .sidenav {
+    transform: translateX(calc(-100% - var(--space-2)));
+    pointer-events: none;
   }
   .page { padding: var(--space-6) var(--space-5); }
   .hero { grid-template-columns: 1.2fr 0.8fr; align-items: end; }
@@ -2892,13 +2955,15 @@ button.list-item:hover {
   .booking-summary div { grid-template-columns: 160px minmax(0, 1fr); }
 }
 
-@media (min-width: 1024px) {
-  .app-shell { grid-template-columns: 260px minmax(0, 1fr); }
-}
-
 @media (min-width: 1440px) {
   .page { width: min(100% - 2 * var(--space-6), var(--content-max)); }
-  .app-shell { grid-template-columns: 280px minmax(0, 1fr); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-shell--workspace,
+  .sidenav,
+  .sidenav-group-toggle > svg { transition: none; }
+  .more-panel.sidenav-drawer-panel { animation: none; }
 }
 
 /* Checkout / branch select */
@@ -3298,9 +3363,7 @@ button.list-item:hover {
   .dash-widget.size-full, .dash-widget.size-large { grid-column: auto; }
 }
 .fc { font-family: var(--font-sans); }
-.fc .fc-toolbar-title { font-family: var(--font-display); font-size: 1.15rem; }
 .fc .fc-button { background: var(--color-surface-2) !important; color: var(--color-text-primary) !important; border: 1px solid var(--color-border) !important; }
-.calendar-page-head,
 .dashboard-head {
   display: flex;
   align-items: flex-start;
@@ -3319,22 +3382,6 @@ button.list-item:hover {
   font-weight: 750;
   padding: 8px 2px;
 }
-.calendar-controls,
-.calendar-resource-bar {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: var(--space-3);
-  flex-wrap: wrap;
-}
-.calendar-resource-bar {
-  justify-content: flex-start;
-  padding: var(--space-3) var(--space-4);
-  background: var(--color-surface);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-}
-.calendar-resource-bar .field { min-width: min(220px, 100%); flex: 1 1 160px; }
 .calendar-view-tabs {
   display: flex;
   gap: 6px;
@@ -3393,7 +3440,6 @@ button.list-item:hover {
 .calendar-wrap { box-shadow: var(--shadow-sm); overflow-x: auto; }
 .calendar-wrap[hidden] { display: none !important; }
 .calendar-wrap .fc { --fc-border-color: var(--color-border); --fc-page-bg-color: var(--color-surface); --fc-neutral-bg-color: var(--color-surface-2); --fc-page-text-color: var(--color-text-primary); --fc-button-bg-color: var(--color-surface-2); --fc-button-border-color: var(--color-border); --fc-button-text-color: var(--color-text-primary); --fc-today-bg-color: var(--color-primary-muted); }
-.calendar-wrap .fc .fc-toolbar { padding: var(--space-3); margin: 0; }
 .calendar-wrap .fc .fc-button { border-radius: var(--radius-sm) !important; box-shadow: none !important; font-size: var(--text-sm) !important; }
 .calendar-wrap .fc .fc-col-header-cell-cushion { padding: 10px 4px; font-size: var(--text-sm); text-transform: capitalize; }
 .calendar-wrap .fc .fc-timegrid-slot { height: 3.25em; }
@@ -3435,7 +3481,7 @@ button.list-item:hover {
   border-left-color: var(--color-warning) !important;
 }
 .calendar-wrap .fc-event.is-visit {
-  box-shadow: inset 0 0 0 1px rgba(124, 130, 255, 0.28);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-primary) 28%, transparent);
 }
 /* Planner block colors live in calendar.css (.calendar-shell … cal-color-*).
    Keep this rule neutral so global styles do not flatten event accents. */
@@ -3466,21 +3512,13 @@ button.list-item:hover {
 .calendar-wrap .fc .fc-timegrid-slot-minor { border-top-style: dotted; }
 .calendar-wrap .fc .fc-day-today { background: transparent; }
 .calendar-wrap .fc .fc-timegrid-col.fc-day-today {
-  background: rgba(124, 130, 255, 0.05);
+  background: color-mix(in srgb, var(--color-primary) 5%, transparent);
 }
 .calendar-event-client { font-size: 11px; color: var(--color-text-secondary); }
 .calendar-event-visit { font-size: 10px; color: var(--color-primary-soft); }
 
 .calendar-shell { min-width: 0; }
 .cal-mobile { display: grid; gap: var(--space-3); min-width: 0; }
-.cal-mobile-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--space-3);
-}
-.cal-mobile-month { margin: 0; font-size: 1.25rem; text-transform: capitalize; }
-.cal-mobile-nav { display: flex; gap: 8px; align-items: center; }
 .cal-touch { min-height: 44px; min-width: 44px; }
 .cal-day-strip {
   display: flex;
@@ -3577,7 +3615,7 @@ button.list-item:hover {
 .cal-block.is-pending { border-left-color: var(--color-warning); }
 .cal-block.is-terminal { border-left-color: var(--color-text-secondary); opacity: .7; }
 .cal-block.is-planner-block { border-left-style: dashed; border-left-color: var(--color-info); }
-.cal-block.is-visit { box-shadow: inset 0 0 0 1px rgba(124, 130, 255, 0.22); }
+.cal-block.is-visit { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-primary) 22%, transparent); }
 .cal-visit-link { color: var(--color-primary-soft); font-size: var(--text-sm); }
 .cal-now-banner {
   grid-column: 1 / -1;
@@ -3598,36 +3636,8 @@ button.list-item:hover {
 
 @media (max-width: 767px) {
   .calendar-shell { overflow-x: clip; }
-  .calendar-page-head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px 8px;
-    min-width: 0;
-  }
-  .calendar-page-head > h1,
-  .calendar-page-head > .calendar-page-title {
-    flex: 1 1 12rem;
-    min-width: 0;
-  }
-  .calendar-page-head > .row {
-    width: auto;
-    flex: 0 1 auto;
-    flex-wrap: wrap;
-    gap: 6px;
-    max-width: 100%;
-  }
-  .calendar-page-head > .row .btn {
-    flex: 0 0 auto;
-    min-height: 40px;
-    min-width: 0;
-    max-width: 100%;
-    padding-inline: 10px;
-  }
   .calendar-view-tabs .chip { min-height: 40px; }
   .calendar-category-chip { min-height: 40px; }
-  .calendar-resource-bar { flex-direction: column; align-items: stretch; }
-  .calendar-resource-bar .field { min-width: 0; width: 100%; }
   .calendar-detail-list { grid-template-columns: 1fr; gap: 2px; }
 }
 .calendar-event-card strong { font-size: 12px; white-space: normal; }
@@ -3769,27 +3779,7 @@ button.list-item:hover {
 
 @media (max-width: 600px) {
   .dashboard-head { display: grid; }
-  .calendar-page-head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px 8px;
-    min-width: 0;
-  }
-  .calendar-page-head > .row {
-    width: auto;
-    flex: 0 1 auto;
-    flex-wrap: wrap;
-    max-width: 100%;
-  }
-  .calendar-page-head > .row .btn {
-    flex: 0 0 auto;
-    min-width: 0;
-    min-height: 40px;
-    padding-inline: 10px;
-  }
-  .calendar-controls { align-items: stretch; }
-  /* Five view modes: horizontal scroll rail — never a clipped 4-col grid. */
+  /* Shared schedule tabs can scroll when their labels don't fit. */
   .calendar-view-tabs {
     width: 100%;
     display: flex;
@@ -3988,8 +3978,7 @@ button.list-item:hover {
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
-/* Calendar working chrome stays dense (not translucent glass). */
-.calendar-resource-bar,
+/* Shared schedule tabs use a dense fill outside the calendar toolbar. */
 .calendar-view-tabs {
   background: var(--color-surface);
   border-color: var(--color-border);
@@ -4094,7 +4083,6 @@ button.list-item:hover {
 }
 
 .nav-icon { display: block; flex-shrink: 0; }
-.sidenav a,
 .more-panel a,
 .nav-group-toggle {
   display: flex;
@@ -4103,7 +4091,6 @@ button.list-item:hover {
   min-height: var(--control-h);
   min-width: 0;
 }
-.sidenav a > span:not(.nav-group-chevron),
 .more-panel a > span:not(.nav-group-chevron),
 .nav-group-toggle > span:not(.nav-group-chevron) {
   min-width: 0;

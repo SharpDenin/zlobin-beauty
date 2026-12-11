@@ -1,10 +1,11 @@
-import { Navigate, Outlet, Link, useLocation } from 'react-router-dom'
-import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
+import { Navigate, Outlet, Link, matchPath, useLocation } from 'react-router-dom'
+import { useEffect, useId, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { hasMasterAccess, hasSalonAdmin, hasSupplierAccess, hasSupplierRepAccess, hasSystemAdmin, useAuth } from '@/features/auth/AuthProvider'
 import { useCabinet, applyNavOrder, moveNavPath, type CabinetFeature, type NavLink } from '@/shared/lib/cabinet'
 import { usePreference } from '@/shared/lib/preferences'
 import { workTypesLabel } from '@/shared/lib/work-types'
 import { NavHistoryTracker } from '@/shared/ui/BackButton'
+import { AppIcon } from '@/shared/ui/AppIcon'
 import { BrandLogo } from '@/shared/ui/BrandLogo'
 import { Drawer } from '@/shared/ui/Drawer'
 import { EmptyState } from '@/shared/ui/EmptyState'
@@ -17,6 +18,7 @@ import { PremiumStatusLink } from '@/features/dashboard/PremiumStatusLink'
 import { releaseOrphanedOverlayLock } from '@/shared/ui/overlayLock'
 import { HomeBackgroundPreferenceSync } from '@/features/settings/HomeBackgroundPreferenceSync'
 import { EmailVerifyPromptModal } from '@/features/auth/EmailVerifyPromptModal'
+import { useMobileLayout } from '@/shared/ui/useMobileLayout'
 
 export function RequireAuth() {
   const { user, loading } = useAuth()
@@ -84,20 +86,23 @@ function NavLeaf({
   onNavigate,
   className,
   nested,
+  sectionActive,
 }: {
   link: NavLink
   pathname: string
   onNavigate?: () => void
   className?: string
   nested?: boolean
+  sectionActive?: boolean
 }) {
   const messenger = useMessengerOptional()
   const messagesActive = link.to === '/messages' && Boolean(messenger?.overlayOpen)
+  const current = linkActive(pathname, link.to, link.end) || messagesActive
   return (
     <Link
       to={link.to === '/more' ? '#' : link.to}
-      className={`${className ?? ''} ${nested ? 'nav-link-nested' : ''} ${linkActive(pathname, link.to, link.end) || messagesActive ? 'active' : ''}`.trim()}
-      aria-current={linkActive(pathname, link.to, link.end) ? 'page' : undefined}
+      className={`${className ?? ''} ${nested ? 'nav-link-nested' : ''} ${current || sectionActive ? 'active' : ''}`.trim()}
+      aria-current={current ? 'page' : undefined}
       onClick={(e) => {
         if (link.to === '/more') {
           e.preventDefault()
@@ -129,35 +134,65 @@ function NavGroup({
   pathname,
   onNavigate,
   className,
+  sidebar = false,
 }: {
   link: NavLink
   pathname: string
   onNavigate?: () => void
   className?: string
+  sidebar?: boolean
 }) {
   const children = link.children ?? []
   const childActive = children.some((c) => linkActive(pathname, c.to, c.end))
-  const [open, setOpen] = useState(childActive)
+  const [open, setOpen] = useState(!sidebar && childActive)
+  const childrenId = useId()
 
   useEffect(() => {
-    if (childActive) setOpen(true)
-  }, [childActive])
+    if (!sidebar && childActive) setOpen(true)
+  }, [sidebar, childActive])
+
+  const moreLinks = sidebar ? children.filter((c) => c.to !== link.to) : children
 
   return (
     <div className={`nav-group${open ? ' is-open' : ''}${childActive ? ' has-active' : ''}`} data-testid={`nav-group-${link.label}`}>
-      <button
-        type="button"
-        className={`${className ?? ''} nav-group-toggle${childActive ? ' active' : ''}`.trim()}
-        aria-expanded={open}
-        onClick={() => setOpen((v) => !v)}
-      >
-        <NavIcon to={link.to} />
-        <span>{link.label}</span>
-        <span className="nav-group-chevron" aria-hidden="true">{open ? '▾' : '▸'}</span>
-      </button>
+      {sidebar ? (
+        <div className="sidenav-group-row">
+          <NavLeaf
+            link={link.to === '/messages' ? { ...link, label: 'Сообщения' } : link}
+            pathname={pathname}
+            onNavigate={onNavigate}
+            className={className}
+            sectionActive={childActive}
+          />
+          {moreLinks.length > 0 && (
+            <button
+              type="button"
+              className="btn btn-ghost btn-icon sidenav-group-toggle"
+              aria-label={`Подразделы: ${link.label}`}
+              aria-expanded={open}
+              aria-controls={open ? childrenId : undefined}
+              onClick={() => setOpen((v) => !v)}
+            >
+              <AppIcon name="chevronDown" size={14} />
+            </button>
+          )}
+        </div>
+      ) : (
+        <button
+          type="button"
+          className={`${className ?? ''} nav-group-toggle${childActive ? ' active' : ''}`.trim()}
+          aria-expanded={open}
+          aria-controls={open ? childrenId : undefined}
+          onClick={() => setOpen((v) => !v)}
+        >
+          <NavIcon to={link.to} />
+          <span>{link.label}</span>
+          <span className="nav-group-chevron" aria-hidden="true">{open ? '▾' : '▸'}</span>
+        </button>
+      )}
       {open && (
-        <div className="nav-group-children stack-sm">
-          {children.map((c) => (
+        <div className="nav-group-children stack-sm" id={childrenId}>
+          {moreLinks.map((c) => (
             <NavLeaf key={`${link.label}-${c.to}-${c.label}`} link={c} pathname={pathname} onNavigate={onNavigate} className={className} nested />
           ))}
         </div>
@@ -171,11 +206,13 @@ function NavLinks({
   pathname,
   onNavigate,
   className,
+  sidebar,
 }: {
   links: NavLink[]
   pathname: string
   onNavigate?: () => void
   className?: string
+  sidebar?: boolean
 }) {
   return (
     <>
@@ -188,6 +225,7 @@ function NavLinks({
               pathname={pathname}
               onNavigate={onNavigate}
               className={className}
+              sidebar={sidebar}
             />
           )
         }
@@ -338,6 +376,53 @@ function MoreDrawer({
   )
 }
 
+function SidebarContent({ pathname, onNavigate }: { pathname: string; onNavigate?: () => void }) {
+  const { user } = useAuth()
+  const cabinet = useCabinet()
+  const orgOptions = cabinet.orgs.filter((o) => o.organization.type !== 'supplier')
+  const { isSalonOwner, isSalonAdmin, isChainOps } = cabinet.capabilities
+
+  return (
+    <>
+      <nav className="sidenav-links" aria-label="Разделы приложения">
+        <NavLinks links={cabinet.side} pathname={pathname} onNavigate={onNavigate} className="sidenav-link" sidebar />
+      </nav>
+      <div className="sidenav-context stack-sm">
+        <p className="sidenav-account-name">{user?.display_name}</p>
+        <p className="muted cabinet-label">
+          {cabinet.label}
+          {cabinet.workTypes.length > 0 ? ` · ${workTypesLabel(cabinet.workTypes)}` : ''}
+        </p>
+        {(isSalonOwner || isSalonAdmin || isChainOps) && orgOptions.length > 1 && (
+          <label className="field">
+            <span className="muted">Салон</span>
+            <select
+              className="location-select"
+              data-testid="org-switcher"
+              value={cabinet.selectedOrg?.organization.id ?? ''}
+              onChange={(e) => cabinet.setSelectedOrgId(e.target.value)}
+            >
+              {orgOptions.map((o) => (
+                <option key={o.organization.id} value={o.organization.id}>{o.organization.name}</option>
+              ))}
+            </select>
+          </label>
+        )}
+        <InteractionModeSwitch
+          mode={cabinet.interactionMode}
+          onChange={cabinet.setInteractionMode}
+          canUseMasterMode={cabinet.canUseMasterMode}
+          compact
+        />
+        <div className="sidenav-account-links">
+          <Link className="btn btn-secondary btn-compact" to="/settings/account" onClick={onNavigate}>Аккаунт</Link>
+          <PremiumStatusLink compact />
+        </div>
+      </div>
+    </>
+  )
+}
+
 export function AppShell() {
   return (
     <MessengerProvider>
@@ -349,112 +434,62 @@ export function AppShell() {
 }
 
 function AppShellInner() {
-  const { user } = useAuth()
   const location = useLocation()
+  const mobile = useMobileLayout()
+  const sidebarId = useId()
   const [moreOpen, setMoreOpen] = useState(false)
-  const [desktopNav, setDesktopNav] = useState(() =>
-    typeof window !== 'undefined' ? window.matchMedia('(min-width: 768px)').matches : false,
-  )
+  const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true)
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false)
   const cabinet = useCabinet()
   const messenger = useMessengerOptional()
 
   useEffect(() => {
-    const mq = window.matchMedia('(min-width: 768px)')
-    const sync = () => {
-      setDesktopNav(mq.matches)
-      if (mq.matches) setMoreOpen(false)
-    }
-    sync()
-    mq.addEventListener('change', sync)
-    return () => mq.removeEventListener('change', sync)
-  }, [])
+    if (!mobile) setMobileSidebarOpen(false)
+  }, [mobile])
 
   useEffect(() => {
+    setMobileSidebarOpen(false)
+    setMoreOpen(false)
     releaseOrphanedOverlayLock()
   }, [location.pathname])
 
-  const secondary = cabinet.secondary
-  const sideLinks = cabinet.side
-
-  const orgOptions = useMemo(
-    () => cabinet.orgs.filter((o) => o.organization.type !== 'supplier'),
-    [cabinet.orgs],
-  )
-
-  const fillShell =
-    location.pathname.startsWith('/calendar')
-    || location.pathname.startsWith('/messages')
-    || Boolean(messenger?.overlayOpen)
+  const calendarRoute = matchPath('/calendar', location.pathname) !== null
+  const fillShell = calendarRoute || location.pathname.startsWith('/messages') || Boolean(messenger?.overlayOpen)
   const homeRoute = location.pathname === '/'
+  const sidebarOpen = mobile ? mobileSidebarOpen : desktopSidebarOpen
+  const { isSalonOwner, isSalonAdmin, isChainOps } = cabinet.capabilities
+  const branches = cabinet.selectedOrg?.branches ?? []
 
   return (
     <div
-      className={`app-shell${fillShell ? ' app-shell--fill' : ''}${homeRoute ? ' app-shell--home' : ''}`}
+      className={`app-shell app-shell--workspace${desktopSidebarOpen ? ' app-shell--sidebar-open' : ''}${fillShell ? ' app-shell--fill' : ''}${homeRoute ? ' app-shell--home' : ''}`}
     >
       <NavHistoryTracker />
-      <aside className="sidenav">
-        <div className="brand"><BrandLogo size="md" /></div>
-        <div className="sidenav-toolbar">
-          <PremiumStatusLink />
-        </div>
-        <p className="muted cabinet-label">{cabinet.label}</p>
-        {cabinet.workTypes.length > 0 && <p className="muted">{workTypesLabel(cabinet.workTypes)}</p>}
-        <InteractionModeSwitch
-          mode={cabinet.interactionMode}
-          onChange={cabinet.setInteractionMode}
-          canUseMasterMode={cabinet.canUseMasterMode}
-          compact
-        />
-        {(cabinet.capabilities.isSalonOwner || cabinet.capabilities.isSalonAdmin || cabinet.capabilities.isChainOps)
-          && orgOptions.length > 1 && (
-          <label className="field" style={{ marginTop: 12 }}>
-            <span className="muted">Салон</span>
-            <select
-              className="location-select"
-              aria-label="Салон"
-              data-testid="org-switcher"
-              value={cabinet.selectedOrg?.organization.id ?? ''}
-              onChange={(e) => cabinet.setSelectedOrgId(e.target.value)}
-            >
-              {orgOptions.map((o) => (
-                <option key={o.organization.id} value={o.organization.id}>{o.organization.name}</option>
-              ))}
-            </select>
-          </label>
-        )}
-        {(cabinet.capabilities.isSalonOwner || cabinet.capabilities.isSalonAdmin || cabinet.capabilities.isChainOps)
-          && (cabinet.selectedOrg?.branches.length ?? 0) > 1 && (
-          <label className="field" style={{ marginTop: 12 }}>
-            <span className="muted">Филиал</span>
-            <select
-              className="location-select"
-              data-testid="chain-branch-switcher"
-              aria-label="Филиал"
-              value={cabinet.selectedBranch?.id ?? ''}
-              onChange={(e) => cabinet.setSelectedBranchId(e.target.value)}
-            >
-              {(cabinet.selectedOrg?.branches ?? []).map((b) => (
-                <option key={b.id} value={b.id}>{branchLabel(b, cabinet.selectedOrg?.branches ?? [])}</option>
-              ))}
-            </select>
-          </label>
-        )}
-        <nav className="stack-sm" style={{ marginTop: 24 }}>
-          <NavLinks links={sideLinks} pathname={location.pathname} />
-        </nav>
-        <div style={{ marginTop: 'auto' }} className="stack-sm">
-          <div className="muted">{user?.display_name}</div>
-          <Link className="btn btn-secondary" to="/settings/account">Аккаунт</Link>
-        </div>
-      </aside>
+      {!mobile && (
+        <aside className="sidenav" id={sidebarId} inert={!desktopSidebarOpen} aria-hidden={!desktopSidebarOpen || undefined}>
+          <div className="sidenav-title"><BrandLogo size="sm" /><span>Salon-X</span></div>
+          <SidebarContent pathname={location.pathname} />
+        </aside>
+      )}
       <div className="shell-main">
         <header className="topbar topbar--compact">
           <div className="topbar-leading">
-            <div className="brand"><BrandLogo size="sm" /></div>
+            <button
+              className="btn btn-ghost btn-icon topbar-sidebar-btn"
+              type="button"
+              aria-label={sidebarOpen ? 'Свернуть боковое меню' : 'Открыть боковое меню'}
+              aria-expanded={sidebarOpen}
+              aria-controls={mobile ? undefined : sidebarId}
+              aria-haspopup={mobile ? 'dialog' : undefined}
+              title={sidebarOpen ? 'Свернуть боковое меню' : 'Открыть боковое меню'}
+              onClick={() => mobile ? setMobileSidebarOpen(true) : setDesktopSidebarOpen((open) => !open)}
+            >
+              <AppIcon name="panelLeft" size={20} />
+            </button>
+            {(mobile || !desktopSidebarOpen) && <BrandLogo size="sm" />}
           </div>
           <div className="row topbar-actions">
-            {(cabinet.capabilities.isSalonOwner || cabinet.capabilities.isSalonAdmin || cabinet.capabilities.isChainOps)
-              && (cabinet.selectedOrg?.branches.length ?? 0) > 1 && (
+            {!calendarRoute && (isSalonOwner || isSalonAdmin || isChainOps) && branches.length > 1 && (
               <select
                 className="topbar-branch location-select"
                 data-testid="chain-branch-switcher"
@@ -462,8 +497,8 @@ function AppShellInner() {
                 value={cabinet.selectedBranch?.id ?? ''}
                 onChange={(e) => cabinet.setSelectedBranchId(e.target.value)}
               >
-                {(cabinet.selectedOrg?.branches ?? []).map((b) => (
-                  <option key={b.id} value={b.id}>{branchLabel(b, cabinet.selectedOrg?.branches ?? [])}</option>
+                {branches.map((b) => (
+                  <option key={b.id} value={b.id}>{branchLabel(b, branches)}</option>
                 ))}
               </select>
             )}
@@ -472,28 +507,38 @@ function AppShellInner() {
               type="button"
               aria-label="Открыть меню"
               aria-expanded={moreOpen}
+              aria-haspopup="dialog"
               onClick={() => setMoreOpen(true)}
             >
               Меню
             </button>
-            {/* Desktop-only chrome: topbar is hidden on ≥768px; sidenav holds Premium / account. */}
-            <span className="topbar-desktop-only">
-              <PremiumStatusLink compact />
-              <span className="muted topbar-name">{user?.display_name}</span>
-            </span>
           </div>
         </header>
         <Outlet />
       </div>
-      {/* Bottom tab bar removed: navigation stays in Меню / sidenav so calendar and other fill routes reclaim vertical space. */}
-      {!desktopNav && (
-        <MoreDrawer
-          open={moreOpen}
-          onClose={() => setMoreOpen(false)}
-          links={secondary}
-          pathname={location.pathname}
-        />
-      )}
+      <Drawer
+        open={mobile && mobileSidebarOpen}
+        onClose={() => setMobileSidebarOpen(false)}
+        className="sidenav-drawer"
+        panelClassName="sidenav-drawer-panel"
+        label="Боковое меню"
+        showClose={false}
+      >
+        <div className="sidenav-title sidenav-title--drawer">
+          <BrandLogo size="sm" /><span>Разделы</span>
+          <button
+            type="button"
+            className="btn btn-ghost btn-icon"
+            aria-label="Свернуть боковое меню"
+            data-overlay-initial-focus
+            onClick={() => setMobileSidebarOpen(false)}
+          >
+            <AppIcon name="x" size={18} />
+          </button>
+        </div>
+        <SidebarContent pathname={location.pathname} onNavigate={() => setMobileSidebarOpen(false)} />
+      </Drawer>
+      <MoreDrawer open={moreOpen} onClose={() => setMoreOpen(false)} links={cabinet.secondary} pathname={location.pathname} />
     </div>
   )
 }

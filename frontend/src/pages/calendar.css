@@ -1,13 +1,10 @@
-/* Calendar feature overrides — do not edit global styles.css.
-   Higher specificity via .calendar-shell / .calendar-page-root prefixes. */
+/* Calendar chrome and scrollports. Colors follow the global wallpaper and theme. */
 
 .calendar-page-root,
 .calendar-shell {
   --cal-slot-min-height: 44px;
   --cal-time-axis-width: 44px;
-  --cal-day-col-min: 120px;
-  --cal-toolbar-h: 0px;
-  --cal-sticky-top: calc(var(--cal-app-top, 0px));
+  --cal-ui-h: 36px;
   min-width: 0;
   overscroll-behavior: contain;
 }
@@ -16,214 +13,11 @@
   overflow-x: clip;
 }
 
-@media (max-width: 599px) {
-  .page.calendar-page-root:has(.is-mobile-day),
-  .page.calendar-page-root:has(.is-mobile-fc),
-  .page.calendar-page-root:has(.is-masters-day),
-  .page.calendar-page-root:has(.is-masters-week) {
-    width: 100%;
-    max-width: none;
-    padding-left: var(--space-4);
-    padding-right: var(--space-4);
-    padding-top: var(--space-3);
-    display: flex;
-    flex-direction: column;
-    min-height: 100%;
-    height: 100%;
-    overflow: hidden;
-  }
-  .calendar-shell.is-mobile-day,
-  .calendar-shell.is-mobile-fc,
-  .calendar-shell.is-masters-day,
-  .calendar-shell.is-masters-week {
-    flex: 1 1 auto;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
-  }
-  .calendar-shell.is-mobile-day .calendar-chrome,
-  .calendar-shell.is-mobile-fc .calendar-chrome,
-  .calendar-shell.is-masters-day .calendar-chrome,
-  .calendar-shell.is-masters-week .calendar-chrome {
-    flex-shrink: 0;
-  }
-  .calendar-shell.is-masters-day .cal-masters-day,
-  .calendar-shell.is-masters-week .cal-masters-week {
-    flex: 1 1 auto;
-    min-height: 0;
-  }
-  .calendar-shell.is-mobile-day .cal-mobile {
-    flex: 1 1 auto;
-    min-height: 0;
-    overflow: hidden;
-    display: flex;
-    flex-direction: column;
-  }
-  .calendar-shell.is-mobile-day .cal-mobile-chrome {
-    flex-shrink: 0;
-  }
-  .calendar-shell.is-mobile-day .cal-mobile-body {
-    flex: 1 1 auto;
-    min-height: 0;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    -webkit-overflow-scrolling: touch;
-    padding-bottom: calc(var(--space-4) + var(--nav-h, 64px) + env(safe-area-inset-bottom, 0px));
-  }
-  .calendar-shell.is-mobile-day .cal-mobile.is-cal-resizing .cal-mobile-body {
-    overflow: hidden;
-    touch-action: none;
-  }
-  .calendar-shell.is-mobile-fc .calendar-chrome.calendar-toolbar-sticky,
-  .calendar-shell.is-mobile-day .calendar-chrome.calendar-toolbar-sticky,
-  .calendar-shell.is-masters-day .calendar-chrome.calendar-toolbar-sticky,
-  .calendar-shell.is-masters-week .calendar-chrome.calendar-toolbar-sticky {
-    /* Keep chrome in normal flow so sticky master heads cannot slide under date nav. */
-    position: static;
-  }
-  .calendar-shell.is-mobile-fc .calendar-category-row {
-    position: relative;
-    z-index: 1;
-    flex-shrink: 0;
-    order: 0;
-    background: var(--glass-work-fill);
-    margin: 0;
-    padding: var(--space-2) 0;
-    border-bottom: 1px solid var(--glass-border);
-  }
-  .calendar-shell.is-mobile-fc .calendar-wrap {
-    flex: 1 1 0;
-    min-height: 0;
-    overflow: hidden;
-    position: relative;
-    z-index: 0;
-    isolation: isolate;
-    padding-bottom: 0;
-  }
-  .calendar-shell.is-mobile-fc .calendar-wrap .fc .fc-scrollgrid-section-sticky > * {
-    top: 0;
-    z-index: 1;
-  }
-  .calendar-shell.is-mobile-fc .calendar-wrap .fc .fc-toolbar {
-    display: flex;
-    flex-wrap: nowrap;
-    align-items: center;
-    gap: 6px;
-    margin-bottom: 0 !important;
-  }
-  .calendar-shell.is-mobile-fc .calendar-wrap .fc .fc-toolbar-chunk {
-    display: flex;
-    flex-wrap: nowrap;
-    align-items: center;
-    gap: 4px;
-    min-width: 0;
-  }
-  .calendar-shell.is-mobile-fc .calendar-wrap .fc .fc-toolbar-title {
-    font-size: 0.95rem;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    max-width: 42vw;
-  }
-  .calendar-shell.is-mobile-fc .calendar-wrap .fc .fc-button {
-    min-height: 40px;
-    min-width: 40px;
-    padding: 0 10px !important;
-    font-size: 12px !important;
-  }
-  .calendar-shell.is-mobile-fc .calendar-wrap .fc .fc-timegrid-slot {
-    min-height: var(--cal-slot-min-height) !important;
-  }
-  .calendar-shell.is-mobile-fc .calendar-wrap .fc .fc-event-resizer {
-    min-height: 18px;
-    height: 18px;
-  }
-  .calendar-page-head-actions {
-    flex-wrap: wrap;
-    gap: 6px;
-    flex: 0 1 auto;
-    max-width: 100%;
-  }
-  .calendar-page-head-actions .btn {
-    flex: 0 0 auto;
-    min-width: 0;
-    padding-inline: 10px;
-    white-space: nowrap;
-  }
-  .calendar-shell.is-mobile-day .cal-mobile-head,
-  .calendar-shell.is-mobile-day .cal-day-strip {
-    position: static;
-  }
-  .calendar-shell.is-mobile-day .calendar-page-head-actions.is-compact-day {
-    width: auto;
-    justify-content: flex-end;
-    flex-wrap: nowrap;
-  }
-  .calendar-shell.is-mobile-day .cal-mobile-period {
-    flex: 1 1 auto;
-    min-width: 0;
-  }
-  .calendar-shell.is-mobile-day .cal-mobile-nav,
-  .calendar-shell.is-mobile-day .cal-mobile-day-nav {
-    width: 100%;
-    margin-left: 0;
-    justify-content: stretch;
-  }
-  .calendar-shell.is-mobile-day .cal-mobile-month {
-    font-size: 1.05rem;
-  }
-  /* Override global styles.css 4-col grid — five modes need a horizontal scroll rail */
-  .calendar-shell .calendar-view-tabs {
-    width: 100%;
-    display: flex !important;
-    grid-template-columns: none !important;
-    flex-wrap: nowrap !important;
-    gap: 6px;
-    overflow-x: auto !important;
-    overflow-y: hidden !important;
-    -webkit-overflow-scrolling: touch;
-    overscroll-behavior-x: contain;
-    touch-action: pan-x;
-    scrollbar-width: thin;
-    padding-bottom: 2px;
-  }
-  .calendar-shell .calendar-view-tabs .chip {
-    flex: 0 0 auto;
-    min-height: 40px;
-    white-space: nowrap;
-  }
-}
-
-@media (min-width: 768px) {
-  .page.calendar-page-root:not(:has(.is-embedded)):not(:has(.is-mobile-day)) {
-    min-height: 100%;
-    display: flex;
-    flex-direction: column;
-  }
-  .page.calendar-page-root:not(:has(.is-embedded)):not(:has(.is-mobile-day)) .calendar-shell {
-    flex: 1 1 auto;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-  }
-  .page.calendar-page-root:not(:has(.is-embedded)):not(:has(.is-mobile-day)) .calendar-wrap {
-    flex: 1 1 auto;
-    min-height: 28rem;
-    overflow: hidden;
-  }
-  .page.calendar-page-root:not(:has(.is-embedded)):not(:has(.is-mobile-day)) .calendar-wrap .fc,
-  .page.calendar-page-root:not(:has(.is-embedded)):not(:has(.is-mobile-day)) .calendar-wrap .fc .fc-view-harness {
-    height: 100% !important;
-  }
-}
-
 .calendar-shell.is-embedded {
   height: 100%;
   max-height: 100%;
   overflow: auto;
   overscroll-behavior: contain;
-  --cal-sticky-top: 0px;
 }
 
 /* Neutralize dashboard widget double-scroll on the embedded calendar. */
@@ -241,60 +35,130 @@
 
 .calendar-chrome {
   display: grid;
-  gap: 6px;
+  gap: var(--space-1);
+  min-width: 0;
+  position: relative;
+  z-index: var(--z-dropdown);
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-md);
+  background: var(--glass-chrome-fill);
+  flex-shrink: 0;
+}
+.cal-toolbar-main,
+.cal-toolbar-filters,
+.cal-toolbar-actions,
+.cal-resource-filters,
+.cal-date-nav {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
   min-width: 0;
 }
-.calendar-chrome .calendar-page-head,
-.calendar-chrome .calendar-controls,
-.calendar-chrome .calendar-resource-bar {
-  margin: 0;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
+.cal-toolbar-main,
+.cal-toolbar-filters {
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
 }
-.calendar-chrome .calendar-page-title {
+.calendar-page-title {
   margin: 0;
-  font-size: 1.05rem;
-  font-weight: 650;
-  min-width: 0;
+  font-size: clamp(1.05rem, 2vw, 1.375rem);
   flex: 1 1 auto;
+  min-width: 0;
+}
+.cal-toolbar-actions { margin-inline-start: auto; }
+.calendar-chrome :is(.btn, .location-select) { min-height: var(--cal-ui-h); }
+.calendar-chrome .btn-icon { width: var(--cal-ui-h); min-width: var(--cal-ui-h); }
+.calendar-chrome .cal-new-event { gap: var(--space-1); white-space: nowrap; }
+.cal-period-picker {
+  display: inline-flex;
+  position: relative;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  min-width: 0;
+  min-height: var(--cal-ui-h);
+  padding-inline: var(--space-1);
+  border-radius: var(--radius-sm);
+  color: var(--color-text-primary);
+  font-size: var(--text-sm);
+  font-weight: 650;
+}
+.cal-period-picker:hover { background: var(--glass-control-fill); }
+.cal-period-picker:focus-within { outline: 2px solid var(--color-primary); outline-offset: -2px; }
+.cal-period-picker > span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-
-.cal-chrome-day-nav {
+.cal-period-picker > span::first-letter { text-transform: uppercase; }
+.cal-period-picker svg { flex: 0 0 auto; color: var(--color-text-secondary); }
+.cal-period-picker input {
+  position: absolute;
+  inset: 0;
   width: 100%;
-  margin-top: 2px;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+  font-size: 16px;
 }
-.calendar-chrome .calendar-controls {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
+.cal-resource-filters { flex: 1 1 16rem; max-width: 26rem; }
+.cal-resource-filters:empty { display: none; }
+.cal-resource-filters > :is(.cal-branch-filter, .cal-owner-master-filter) {
+  flex: 1 1 0;
   min-width: 0;
+  max-width: 13rem;
 }
-.calendar-chrome .calendar-view-tabs {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-.calendar-chrome .calendar-settings-trigger {
-  flex: 0 0 auto;
-  white-space: nowrap;
+.calendar-chrome .cal-branch-filter {
+  width: auto;
+  padding-block: 0;
+  border-radius: var(--radius-sm);
+  text-overflow: ellipsis;
+  font-size: var(--text-sm);
 }
 
-.calendar-toolbar-sticky {
-  position: sticky;
-  top: var(--cal-sticky-top);
-  z-index: calc(var(--z-sticky, 20) + 1);
-  background: var(--glass-chrome-fill);
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-  border-bottom: 1px solid var(--glass-border);
-  padding: 6px 0 8px;
-  margin-bottom: 4px;
+.calendar-chrome .calendar-view-tabs {
+  display: flex;
+  gap: 2px;
+  width: auto;
+  max-width: 100%;
+  padding: 2px;
+  background: var(--glass-control-fill);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-sm);
+}
+.cal-view-tab {
+  min-height: var(--cal-ui-h);
+  padding: 0 var(--space-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-xs);
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+  font-weight: 650;
+  white-space: nowrap;
+  transition: background var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard);
+}
+.cal-view-tab:hover { color: var(--color-text-primary); }
+.cal-view-tab[aria-pressed="true"] {
+  background: var(--color-primary-muted);
+  color: var(--color-text-primary);
+  border-color: color-mix(in srgb, var(--color-primary) 44%, var(--glass-border));
+}
+.cal-view-tab:focus-visible { outline: 2px solid var(--color-primary); outline-offset: -2px; }
+
+@media (max-width: 767px) {
+  .calendar-shell { --cal-ui-h: 44px; }
+  .cal-date-nav {
+    --cal-ui-h: 48px;
+    order: 1;
+    flex: 1 1 100%;
+  }
+  .cal-period-picker { flex: 1 1 0; }
+  .calendar-chrome .cal-new-event { min-height: 48px; }
+  .calendar-chrome .calendar-view-tabs { flex: 1 1 100%; }
+  .cal-view-tab { flex: 1 1 auto; padding-inline: var(--space-1); }
+  .cal-resource-filters { flex-basis: 100%; max-width: none; }
+  .cal-resource-filters > :is(.cal-branch-filter, .cal-owner-master-filter) { max-width: none; }
 }
 
 /* Legend stays in document flow above the grid — never overlays events. */
@@ -307,6 +171,7 @@
 }
 
 .calendar-shell.is-embedded .calendar-toolbar-sticky {
+  position: sticky;
   top: 0;
 }
 
@@ -357,14 +222,14 @@
 .calendar-color-swatch.cal-color-rose { --cal-swatch: var(--color-danger); }
 .calendar-color-swatch.cal-color-amber { --cal-swatch: var(--color-warning); }
 
-/* Page is the scroll owner — avoid nested overflow-x:auto that breaks sticky. */
+/* Embedded calendars scroll with their widget. Standalone grids own their scrollports. */
 .calendar-shell .calendar-wrap {
   box-shadow: var(--glass-shadow);
   overflow: visible;
   overscroll-behavior-x: contain;
   background: var(--glass-work-fill);
   border: 1px solid var(--glass-border);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   color: var(--color-text-primary);
 }
 
@@ -408,15 +273,14 @@
 
 .calendar-shell .calendar-wrap .fc .fc-scrollgrid-section-sticky > * {
   position: sticky;
-  top: calc(var(--cal-sticky-top) + var(--cal-toolbar-h));
+  top: 0;
   z-index: 3;
   background: var(--glass-work-fill);
   color: var(--color-text-primary);
 }
 
 .calendar-shell .calendar-wrap .fc .fc-col-header-cell-cushion,
-.calendar-shell .calendar-wrap .fc .fc-daygrid-day-number,
-.calendar-shell .calendar-wrap .fc .fc-toolbar-title {
+.calendar-shell .calendar-wrap .fc .fc-daygrid-day-number {
   color: var(--color-text-primary);
 }
 
@@ -533,29 +397,7 @@
   font-size: var(--text-sm);
 }
 
-/* Phone: 3-day columns stay readable without page-level horizontal overflow */
-@media (max-width: 599px) {
-  .calendar-shell.is-fc-week .calendar-wrap .fc .fc-timegrid-col {
-    min-width: var(--cal-day-col-min);
-  }
-
-  .calendar-shell .calendar-wrap .fc .fc-timegrid-slot {
-    height: var(--cal-slot-min-height);
-    min-height: var(--cal-slot-min-height);
-  }
-
-  .calendar-shell .calendar-wrap .fc .fc-toolbar {
-    flex-wrap: wrap;
-    gap: 8px;
-  }
-
-  .calendar-shell .calendar-wrap .fc .fc-button {
-    min-height: 44px !important;
-    padding: 8px 12px !important;
-  }
-}
-
-/* —— Mobile day list (Telegram-like density) —— */
+/* Mobile day and month grids. */
 .cal-mobile {
   display: grid;
   gap: 6px;
@@ -566,106 +408,14 @@
 
 .cal-mobile-chrome {
   display: grid;
-  gap: 4px;
-  background: transparent;
-  padding-bottom: 2px;
+  flex-shrink: 0;
+  padding: var(--space-1) var(--space-2);
+  background: var(--glass-chrome-fill);
   border-bottom: 1px solid color-mix(in srgb, var(--color-border) 55%, transparent);
 }
 
 .cal-mobile-body {
   min-width: 0;
-}
-
-.cal-mobile-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  background: transparent;
-  padding-bottom: 0;
-}
-
-.cal-mobile-head--day {
-  flex-wrap: nowrap;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 4px;
-  padding-top: 2px;
-}
-
-.cal-mobile-day-nav {
-  display: flex;
-  flex-wrap: nowrap;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-  width: 100%;
-}
-
-.cal-mobile-day-nav .btn {
-  flex: 1 1 0;
-  min-width: 0;
-  padding-inline: 8px;
-  white-space: nowrap;
-}
-
-.cal-mobile-day-nav .btn-icon {
-  flex: 0 0 40px;
-  width: 40px;
-  min-width: 40px;
-  padding: 0;
-}
-
-.cal-mobile-day-label {
-  margin: 0;
-  min-width: 0;
-  font-size: var(--text-sm);
-  font-weight: 600;
-  color: var(--color-text-secondary);
-  text-transform: capitalize;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.cal-mobile-title {
-  margin: 0;
-  font-size: 1.15rem;
-  font-weight: 700;
-  letter-spacing: -0.01em;
-  min-width: 0;
-}
-
-.cal-mobile-head-actions {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  flex-shrink: 0;
-  margin-left: auto;
-}
-
-.cal-date-picker-btn {
-  color: var(--color-text-primary);
-}
-
-.cal-mobile-period {
-  min-width: 0;
-  flex: 1 1 8rem;
-}
-
-.cal-mobile-month {
-  margin: 0;
-  font-size: 1.2rem;
-  text-transform: capitalize;
-}
-
-.cal-mobile-nav {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  flex-shrink: 0;
-  margin-left: auto;
 }
 
 .cal-touch {
@@ -678,7 +428,7 @@
   gap: 6px;
   overflow-x: auto;
   overflow-y: hidden;
-  min-height: 52px;
+  min-height: 44px;
   max-width: 100%;
   padding: 2px 0 4px;
   scrollbar-width: thin;
@@ -692,7 +442,7 @@
   flex: 0 0 auto;
   width: 44px;
   min-width: 44px;
-  min-height: 48px;
+  min-height: 44px;
   display: grid;
   place-items: center;
   gap: 1px;
@@ -1045,14 +795,16 @@
 .cal-month-dots {
   list-style: none;
   margin: 0;
-  padding: 0;
+  padding: var(--space-2);
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
+  grid-template-rows: auto;
+  grid-auto-rows: minmax(44px, 1fr);
   gap: 4px;
 }
 
 .cal-month-cell {
-  min-height: 52px;
+  min-height: 44px;
   display: grid;
   gap: 4px;
   place-items: center;
@@ -1118,19 +870,21 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
-  height: 100%;
-  max-height: 100%;
+  width: 100%;
+  max-width: none;
+  padding: var(--space-2) max(var(--space-3), env(safe-area-inset-right, 0px)) max(var(--space-2), env(safe-area-inset-bottom, 0px)) max(var(--space-3), env(safe-area-inset-left, 0px));
 }
 
 .app-shell.app-shell--fill .page.calendar-page-root > .calendar-shell:not(.is-embedded) {
   flex: 1 1 auto;
   min-height: 0;
+  gap: var(--space-2);
   display: flex;
   flex-direction: column;
   overflow: hidden;
 }
 
-.app-shell.app-shell--fill .page.calendar-page-root .calendar-wrap {
+.app-shell--fill .calendar-page-root .calendar-wrap {
   flex: 1 1 0;
   min-height: 0;
   height: auto;
@@ -1141,79 +895,9 @@
   padding-bottom: 0;
 }
 
-@media (max-width: 767px) {
+@media (max-width: 599px) {
   .app-shell.app-shell--fill .shell-main > .page.calendar-page-root {
-    padding-bottom: calc(var(--nav-h) + env(safe-area-inset-bottom, 0px));
-    padding-top: var(--space-2);
-  }
-  .app-shell.app-shell--fill .calendar-shell {
-    gap: 4px;
-  }
-  .app-shell.app-shell--fill .calendar-toolbar-sticky {
-    margin-bottom: 0;
-    padding: 4px 0 6px;
-    background: color-mix(in srgb, var(--glass-chrome-fill) 88%, transparent);
-  }
-  .calendar-page-head .eyebrow,
-  .calendar-page-head .muted { display: none; }
-  .calendar-chrome .calendar-page-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    min-width: 0;
-  }
-  .calendar-page-head h1,
-  .calendar-chrome .calendar-page-title {
-    font-size: 1.05rem;
-    margin: 0;
-    min-width: 0;
-    flex: 1 1 10rem;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .calendar-page-head-actions {
-    flex-wrap: wrap;
-    gap: 6px;
-    justify-content: flex-end;
-    flex: 0 1 auto;
-    max-width: 100%;
-  }
-  .calendar-page-head-actions .btn {
-    flex: 0 0 auto;
-    min-width: 0;
-    padding-inline: 10px;
-  }
-  .calendar-shell.is-mobile-fc .calendar-resource-bar,
-  .calendar-shell.is-mobile-day .calendar-resource-bar {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
-    gap: 6px;
-    padding-top: 0;
-  }
-  .calendar-shell.is-mobile-fc .calendar-resource-bar .field,
-  .calendar-shell.is-mobile-day .calendar-resource-bar .field {
-    margin: 0;
-  }
-  .calendar-chrome .calendar-controls {
-    display: flex;
-    flex-direction: row;
-    flex-wrap: nowrap;
-    align-items: center;
-    gap: 6px;
-  }
-  .calendar-chrome .calendar-view-tabs {
-    flex: 1 1 auto;
-    width: auto;
-    min-width: 0;
-  }
-  .calendar-category-row:not(.calendar-category-row--settings) {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    max-height: 44px;
-    padding-top: 0;
-    padding-bottom: 0;
+    padding-inline: max(var(--space-2), env(safe-area-inset-left, 0px)) max(var(--space-2), env(safe-area-inset-right, 0px));
   }
 }
 
@@ -1223,11 +907,7 @@
   min-height: 0 !important;
 }
 
-/* Phone and desktop share one scroll owner: FullCalendar's time-grid scroller.
-   Do NOT force overflow:auto on every .fc-scroller — that breaks header/body scroll sync. */
-.app-shell.app-shell--fill .calendar-shell.is-mobile-fc .calendar-wrap {
-  overflow: hidden;
-}
+/* Keep FullCalendar's header and body scroll in sync. */
 .app-shell.app-shell--fill .page.calendar-page-root .calendar-wrap .fc,
 .app-shell.app-shell--fill .page.calendar-page-root .calendar-wrap .fc .fc-view-harness,
 .app-shell.app-shell--fill .page.calendar-page-root .calendar-wrap .fc .fc-view-harness-active {
@@ -1246,9 +926,8 @@
   overflow: auto;
 }
 
-.calendar-shell > .calendar-chrome,
 .calendar-shell > .calendar-category-row,
-.calendar-shell > .state-box,
+.calendar-shell > .state-box:not(.cal-masters-day, .cal-masters-week),
 .calendar-shell > .calendar-outside-hint {
   flex-shrink: 0;
 }
@@ -1283,12 +962,23 @@
   min-width: 0;
 }
 
-.app-shell.app-shell--fill .calendar-shell.is-mobile-day .cal-mobile {
-  flex: 1 1 auto;
+.calendar-shell :is(.cal-mobile, .cal-masters-day, .cal-masters-week) {
   min-height: 0;
   overflow: hidden;
+  background: var(--glass-work-fill);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-lg);
+}
+.app-shell--fill .calendar-page-root .cal-mobile {
+  flex: 1 1 0;
   display: flex;
   flex-direction: column;
+}
+.app-shell--fill .calendar-page-root .cal-mobile--month {
+  overflow: auto;
+}
+.app-shell--fill .calendar-page-root .cal-mobile--month .cal-month-dots {
+  flex: 1 0 auto;
 }
 .app-shell.app-shell--fill .calendar-shell.is-mobile-day .cal-mobile-body {
   flex: 1 1 auto;
@@ -1296,6 +986,7 @@
   overflow-y: auto;
   overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
+  padding: var(--space-2);
 }
 .app-shell.app-shell--fill .calendar-shell.is-mobile-day .cal-mobile.is-cal-resizing .cal-mobile-body {
   overflow: hidden;
@@ -1304,8 +995,8 @@
 
 /* Narrow week grid: one shared min-width for header + body sync tables. */
 @media (max-width: 599px) {
-  .calendar-shell.is-mobile-fc.is-fc-week .calendar-wrap .fc {
-    --cal-week-col-min: 72px;
+  .calendar-shell.is-fc-week .calendar-wrap .fc {
+    --cal-week-col-min: 44px;
   }
   .calendar-shell.is-mobile-fc.is-fc-week .calendar-wrap .fc .fc-scrollgrid-sync-table,
   .calendar-shell.is-mobile-fc.is-fc-week .calendar-wrap .fc .fc-col-header,
@@ -1317,6 +1008,12 @@
   .calendar-shell.is-mobile-fc .calendar-wrap .fc .fc-col-header-cell-cushion,
   .calendar-shell.is-mobile-fc .calendar-wrap .fc .fc-timegrid-axis-cushion {
     font-size: 0.75rem;
+  }
+  .calendar-shell.is-fc-week .fc-col-header-cell-cushion { padding-inline: 2px; }
+  .calendar-shell.is-fc-week .calendar-event-card { padding-inline: 3px; }
+  .calendar-shell.is-fc-week .calendar-event-card strong { font-size: 11px; }
+  .calendar-shell.is-fc-week :is(.calendar-event-meta, .calendar-event-client, .calendar-event-visit) {
+    display: none;
   }
 }
 
@@ -1348,7 +1045,7 @@
 .cal-masters-board {
   display: grid;
   grid-template-columns: var(--cal-masters-gutter-w) 1fr;
-  min-width: min-content;
+  min-width: calc(var(--cal-masters-gutter-w) + var(--cal-masters-cols, 1) * var(--cal-masters-col-min));
 }
 
 .cal-masters-head {
@@ -1358,14 +1055,14 @@
   z-index: 4;
   grid-column: 1 / -1;
   display: grid;
-  /* Fixed column tracks match .cal-masters-col flex basis so names never bleed across columns. */
-  grid-template-columns: var(--cal-masters-gutter-w) repeat(var(--cal-masters-cols, 1), var(--cal-masters-col-min));
+  grid-template-columns: var(--cal-masters-gutter-w) repeat(var(--cal-masters-cols, 1), minmax(0, 1fr));
   background: var(--glass-chrome-fill);
   border-bottom: 1px solid var(--glass-border);
   box-shadow: 0 1px 0 color-mix(in srgb, var(--glass-border) 60%, transparent);
 }
 
-.cal-masters-head-gutter {
+.cal-masters-head .cal-masters-head-gutter {
+  grid-row: 1;
   position: sticky;
   left: 0;
   z-index: 5;
@@ -1452,7 +1149,7 @@
   grid-column: 2;
   grid-row: 2;
   display: grid;
-  grid-template-columns: repeat(var(--cal-masters-cols, 1), var(--cal-masters-col-min));
+  grid-template-columns: repeat(var(--cal-masters-cols, 1), minmax(0, 1fr));
   min-width: 0;
 }
 
@@ -1545,15 +1242,6 @@
   white-space: nowrap;
 }
 
-.cal-masters-event.is-appt {
-  --cal-event-accent: var(--color-primary);
-  opacity: 0.86;
-}
-
-.cal-masters-event.is-busy { --cal-event-accent: var(--color-success); }
-.cal-masters-event.is-pending { --cal-event-accent: var(--color-warning); }
-.cal-masters-event.is-terminal { opacity: 0.62; filter: grayscale(0.25); }
-
 .cal-masters-event.cal-color-primary { --cal-event-accent: var(--color-primary); }
 .cal-masters-event.cal-color-success { --cal-event-accent: var(--color-success); }
 .cal-masters-event.cal-color-warning { --cal-event-accent: var(--color-warning); }
@@ -1564,6 +1252,11 @@
 .cal-masters-event.cal-color-teal { --cal-event-accent: var(--color-success); }
 .cal-masters-event.cal-color-rose { --cal-event-accent: var(--color-danger); }
 .cal-masters-event.cal-color-amber { --cal-event-accent: var(--color-warning); }
+
+.cal-masters-event.is-appt { --cal-event-accent: var(--color-primary); opacity: 0.86; }
+.cal-masters-event.is-busy { --cal-event-accent: var(--color-success); }
+.cal-masters-event.is-pending { --cal-event-accent: var(--color-warning); }
+.cal-masters-event.is-terminal { --cal-event-accent: var(--color-text-secondary); opacity: 0.62; filter: grayscale(0.25); }
 
 .cal-masters-event.is-dragging,
 .cal-masters-event.is-resizing {
@@ -1605,25 +1298,6 @@
   border-top: 1px solid var(--glass-border);
 }
 
-@media (max-width: 767px) {
-  .calendar-chrome .calendar-page-head {
-    padding: 2px 0;
-    gap: 6px;
-  }
-  .calendar-page-head h1 {
-    font-size: 1rem;
-  }
-  .calendar-shell.is-mobile-fc .calendar-resource-bar,
-  .calendar-shell.is-mobile-day .calendar-resource-bar {
-    gap: 4px;
-    padding: 2px 0 4px;
-  }
-  .calendar-shell.is-mobile-fc .calendar-resource-bar .field label,
-  .calendar-shell.is-mobile-day .calendar-resource-bar .field label {
-    font-size: var(--text-xs);
-  }
-}
-
 /*
  * External resize grips without neighbor invasion:
  * shell footprint stays the layout box; the colored card is inset by --cal-handle-out;
@@ -1636,7 +1310,6 @@
   --cal-handle-h: 14px;
   --cal-handle-inset: 18%;
   overflow: visible;
-  position: relative;
 }
 
 .cal-slot-event-shell.is-short,
@@ -1735,18 +1408,6 @@ body.is-cal-resizing {
   }
 }
 
-.cal-masters-day.is-single-col {
-  --cal-masters-col-min: min(100%, 360px);
-}
-
-.cal-masters-day.is-single-col .cal-masters-head {
-  grid-template-columns: var(--cal-masters-gutter-w) minmax(0, 1fr);
-}
-
-.cal-masters-day.is-single-col .cal-masters-cols {
-  grid-template-columns: minmax(0, 1fr);
-}
-
 .cal-masters-master-btn,
 .cal-masters-week-master-btn {
   display: flex;
@@ -1775,28 +1436,29 @@ body.is-cal-resizing {
 
 .cal-owner-master-filter {
   position: relative;
-  flex: 1 1 auto;
   min-width: 0;
-  max-width: 100%;
 }
 
 .cal-owner-master-filter-trigger {
   width: 100%;
-  max-width: 220px;
-  justify-content: flex-start;
+  justify-content: space-between;
+  gap: var(--space-1);
+}
+.cal-owner-master-filter-trigger > span {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.cal-owner-master-filter-trigger > svg { flex: 0 0 auto; color: var(--color-text-secondary); }
 
 .cal-owner-master-filter-panel {
   position: absolute;
   z-index: var(--z-dropdown, 40);
   top: calc(100% + 4px);
-  left: 0;
   right: 0;
-  min-width: min(280px, 100vw - 32px);
-  max-height: min(280px, 50vh);
+  width: min(17rem, 100vw - var(--space-6));
+  max-height: min(18rem, 44dvh);
   overflow: auto;
   padding: var(--space-2);
   display: grid;
@@ -1819,21 +1481,6 @@ body.is-cal-resizing {
 
 .cal-owner-master-filter-option:hover {
   background: var(--glass-fill-subtle);
-}
-
-.cal-owner-schedule-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  padding: var(--space-1) 0 var(--space-2);
-}
-
-.cal-owner-schedule-title {
-  margin: 0;
-  font-size: var(--text-md);
-  font-weight: 700;
 }
 
 /* Owner multi-master week board */

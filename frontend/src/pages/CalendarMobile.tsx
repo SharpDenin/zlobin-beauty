@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactElement } from 'react'
 import type { EventInput } from '@fullcalendar/core'
 import { EmptyState } from '@/shared/ui/EmptyState'
-import { AppIcon } from '@/shared/ui/AppIcon'
-import { formatLocalInTimezone } from '@/shared/lib/time'
+import { addDaysYmd, formatLocalInTimezone } from '@/shared/lib/time'
+import { calendarDateFromYmd } from '@/pages/calendar-period'
 import {
   buildDayStrip,
   buildHalfHourSlots,
@@ -21,7 +21,6 @@ import {
   resolveDayWorkWindow,
   weekdayIndex,
   zonedYmd,
-  type DisplayRange,
 } from '@/pages/calendar-helpers'
 import {
   attachResizePointerSession,
@@ -44,20 +43,13 @@ type Props = {
   selectedDate: Date
   hours: HoursItem[]
   exceptions: ExceptionItem[]
-  displayRange: DisplayRange
-  baseRange?: DisplayRange
-  rangeExtendedHint?: string | null
   loading?: boolean
   moving?: boolean
   monthMode?: boolean
-  heading?: string
   intervalSelecting?: boolean
   intervalStartMin?: number | null
   intervalEndMin?: number | null
   onSelectDate: (date: Date) => void
-  onToday: () => void
-  onPrev: () => void
-  onNext: () => void
   onEventClick: (id: string) => void
   onEventLongPress?: (id: string) => void
   onCreateSlot?: (start: Date) => void
@@ -106,18 +98,13 @@ export function CalendarMobile({
   selectedDate,
   hours,
   exceptions,
-  rangeExtendedHint,
   loading,
   moving,
   monthMode,
-  heading = 'Расписание',
   intervalSelecting,
   intervalStartMin,
   intervalEndMin,
   onSelectDate,
-  onToday,
-  onPrev,
-  onNext,
   onEventClick,
   onEventLongPress,
   onCreateSlot,
@@ -131,7 +118,6 @@ export function CalendarMobile({
 }: Props) {
   const stripRef = useRef<HTMLDivElement>(null)
   const listRef = useRef<HTMLElement | null>(null)
-  const dateInputRef = useRef<HTMLInputElement>(null)
   const longPressTimer = useRef<number | null>(null)
   const longPressFired = useRef(false)
   const resizeJustFinished = useRef(false)
@@ -162,11 +148,6 @@ export function CalendarMobile({
   const isToday = ymd === todayYmd
   // Marker position follows the service-location timeline so it aligns with slots.
   const nowMin = isToday ? minutesFromMidnight(new Date(), timezone) : -1
-  const periodLabel = new Intl.DateTimeFormat('ru-RU', {
-    timeZone: timezone,
-    month: 'long',
-    year: 'numeric',
-  }).format(selectedDate)
   const dayContextLabel = new Intl.DateTimeFormat('ru-RU', {
     timeZone: timezone,
     weekday: 'long',
@@ -327,62 +308,32 @@ export function CalendarMobile({
     }
   }
 
-  function openDatePicker() {
-    const input = dateInputRef.current
-    if (!input) return
-    try {
-      input.showPicker?.()
-    } catch {
-      input.click()
-    }
-  }
-
-  function onDateInputChange(value: string) {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return
-    const [y, mo, d] = value.split('-').map(Number)
-    const next = new Date(selectedDate)
-    next.setFullYear(y, mo - 1, d)
-    next.setHours(12, 0, 0, 0)
-    onSelectDate(next)
-  }
-
   const monthCells = useMemo(() => {
     if (!monthMode) return []
-    const anchor = new Date(selectedDate)
-    anchor.setDate(1)
-    anchor.setHours(12, 0, 0, 0)
+    const first = `${ymd.slice(0, 7)}-01`
+    const anchor = calendarDateFromYmd(first, timezone)
     const startPad = weekdayIndex(anchor, timezone)
     const pad = (startPad + 6) % 7
-    const daysInMonth = new Date(anchor.getFullYear(), anchor.getMonth() + 1, 0).getDate()
+    const [year, month] = first.split('-').map(Number)
+    const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate()
     const cells: Array<{ date: Date; ymd: string; day: number; count: number }> = []
     for (let i = 0; i < pad; i++) {
       cells.push({ date: new Date(0), ymd: `pad-${i}`, day: 0, count: 0 })
     }
     for (let day = 1; day <= daysInMonth; day++) {
-      const d = new Date(anchor.getFullYear(), anchor.getMonth(), day, 12)
-      const cellYmd = zonedYmd(d, timezone)
+      const cellYmd = addDaysYmd(first, day - 1)
+      const d = calendarDateFromYmd(cellYmd, timezone)
       const count = events.filter(
         (e) => e.start && e.display !== 'background' && eventOverlapsDay(String(e.start), e.end ? String(e.end) : undefined, cellYmd, timezone),
       ).length
       cells.push({ date: d, ymd: cellYmd, day, count })
     }
     return cells
-  }, [monthMode, selectedDate, timezone, events])
+  }, [monthMode, ymd, timezone, events])
 
   if (monthMode) {
     return (
-      <div className="cal-mobile" data-testid="calendar-mobile">
-        <header className="cal-mobile-head cal-mobile-head--month">
-          <div className="cal-mobile-period">
-            <p className="eyebrow">{heading}</p>
-            <h2 className="cal-mobile-month">{periodLabel}</h2>
-          </div>
-          <div className="cal-mobile-nav cal-mobile-day-nav">
-            <button type="button" className="btn btn-ghost btn-compact cal-touch" onClick={onPrev} aria-label="К предыдущему месяцу">Назад</button>
-            <button type="button" className="btn btn-secondary btn-compact cal-touch" onClick={onToday}>Сегодня</button>
-            <button type="button" className="btn btn-ghost btn-compact cal-touch" onClick={onNext} aria-label="К следующему месяцу">Вперёд</button>
-          </div>
-        </header>
+      <div className="cal-mobile cal-mobile--month" data-testid="calendar-mobile">
         <div className="cal-month-dots" role="grid" aria-label="Месяц">
           {['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс'].map((d) => (
             <span key={d} className="muted" style={{ textAlign: 'center', fontSize: 11 }}>{d}</span>
@@ -449,42 +400,6 @@ export function CalendarMobile({
       data-day-list="true"
     >
       <div className="cal-mobile-chrome">
-        <header className="cal-mobile-head cal-mobile-head--day">
-          <div className="cal-mobile-day-nav" role="group" aria-label="Навигация по дате">
-            <button type="button" className="btn btn-ghost btn-compact cal-touch" onClick={onPrev} aria-label="Назад">
-              ‹
-            </button>
-            <button type="button" className="btn btn-secondary btn-compact cal-touch" onClick={onToday}>
-              Сегодня
-            </button>
-            <button type="button" className="btn btn-ghost btn-compact cal-touch" onClick={onNext} aria-label="Вперёд">
-              ›
-            </button>
-            <button
-              type="button"
-              className="btn btn-ghost btn-icon cal-date-picker-btn cal-touch"
-              aria-label={`Выбрать дату, ${dayContextLabel}`}
-              data-testid="calendar-mobile-date-picker"
-              onClick={openDatePicker}
-            >
-              <AppIcon name="calendar" size={18} />
-            </button>
-            <input
-              ref={dateInputRef}
-              type="date"
-              className="visually-hidden"
-              value={ymd}
-              onChange={(e) => onDateInputChange(e.target.value)}
-              tabIndex={-1}
-              aria-hidden
-            />
-          </div>
-          <p className="cal-mobile-day-label" aria-live="polite">
-            <span className="visually-hidden">{heading}. </span>
-            {dayContextLabel}
-          </p>
-        </header>
-
         <div className="cal-day-strip" ref={stripRef} role="listbox" aria-label="Дни">
           {strip.map((d) => {
             const selected = d.ymd === ymd
@@ -508,8 +423,6 @@ export function CalendarMobile({
       </div>
 
       <div className="cal-mobile-body">
-      {rangeExtendedHint ? <p className="cal-outside-banner muted" role="status">{rangeExtendedHint}</p> : null}
-
       {intervalSelecting ? (
         <div className="cal-interval-bar" role="status">
           <span>

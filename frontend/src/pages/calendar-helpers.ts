@@ -1,3 +1,6 @@
+import { addDaysYmd } from '@/shared/lib/time'
+import { calendarDateFromYmd } from '@/pages/calendar-period'
+
 export const LONG_PRESS_MS = 500
 export const LONG_PRESS_SLOP_PX = 16
 
@@ -238,18 +241,15 @@ export type DayStripItem = { date: Date; ymd: string; weekday: string; day: numb
 
 export function buildDayStrip(anchor: Date, timeZone: string, days = 14): DayStripItem[] {
   const today = zonedYmd(new Date(), timeZone)
-  const start = new Date(anchor.getTime())
-  start.setHours(12, 0, 0, 0)
-  start.setDate(start.getDate() - 3)
+  const selected = zonedYmd(anchor, timeZone)
   return Array.from({ length: days }, (_, i) => {
-    const d = new Date(start)
-    d.setDate(start.getDate() + i)
-    const ymd = zonedYmd(d, timeZone)
+    const ymd = addDaysYmd(selected, i - 3)
+    const d = calendarDateFromYmd(ymd, timeZone)
     return {
       date: d,
       ymd,
       weekday: weekdayShortRu(d, timeZone),
-      day: Number(new Intl.DateTimeFormat('ru-RU', { timeZone, day: 'numeric' }).format(d)),
+      day: Number(ymd.slice(-2)),
       isToday: ymd === today,
     }
   })

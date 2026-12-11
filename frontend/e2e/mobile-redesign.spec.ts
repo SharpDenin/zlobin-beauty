@@ -190,7 +190,7 @@ test('calendar free slot opens real booking with existing client and master', as
   const writes = await fixture(page, undefined, '/calendar')
   const calendar = page.getByTestId('calendar-mobile')
   await expect(calendar).toBeVisible()
-  const nav = calendar.getByRole('group', { name: 'Навигация по дате' })
+  const nav = page.getByRole('group', { name: 'Навигация по дате' })
   await expect(nav.getByRole('button', { name: 'Сегодня' })).toBeVisible()
   await expect(page.getByTestId('calendar-view-tabs').getByRole('button', { name: 'Неделя' })).toBeVisible()
   for (const control of [nav.getByRole('button', { name: 'Вперёд' }), page.getByRole('button', { name: '+ Событие', exact: true })]) {

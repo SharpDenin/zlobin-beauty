@@ -22,7 +22,7 @@ import { formatUserError } from '@/shared/lib/app-error'
 import { moderationError } from '@/shared/lib/moderation'
 import { getCachedMediaUrl, loadMediaBlobUrl } from '@/shared/lib/mediaCache'
 import { usePreference } from '@/shared/lib/preferences'
-import { Hint } from '@/shared/ui/Hint'
+import { AppIcon } from '@/shared/ui/AppIcon'
 import { Drawer } from '@/shared/ui/Drawer'
 import { Modal } from '@/shared/ui/Modal'
 import { ErrorBanner } from '@/shared/ui/ErrorBanner'
@@ -70,6 +70,8 @@ import { CalendarAvailability } from '@/pages/CalendarAvailability'
 import { CalendarMastersDay, type MasterCol } from '@/pages/CalendarMastersDay'
 import { CalendarMastersWeek, weekStartFromDate } from '@/pages/CalendarMastersWeek'
 import { CalendarOwnerMasterFilter } from '@/pages/CalendarOwnerMasterFilter'
+import { CalendarDateNav } from '@/pages/CalendarDateNav'
+import { shiftCalendarDate } from '@/pages/calendar-period'
 import { ownerMasterIdsForBranch } from '@/pages/calendar-owner-masters'
 import { CalendarMobile } from '@/pages/CalendarMobile'
 import { CalendarBookingDialog } from '@/pages/CalendarBookingDialog'
@@ -259,7 +261,7 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
   const fcGestureUnlock = useRef<(() => void) | null>(null)
   const suppressSelect = useRef(false)
   const suppressEventClick = useRef(false)
-  const toolbarRef = useRef<HTMLDivElement | null>(null)
+  const branchSelectRef = useRef<HTMLSelectElement | null>(null)
   const compact = useCompactCalendar()
   const wasCompact = useRef(compact)
   const isRepPlanner = cabinet.kind === 'supplier_rep' || Boolean(overlayRepId)
@@ -420,19 +422,6 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
     // hydrate from preference when it arrives / changes externally
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [savedView, defaultView])
-
-  useEffect(() => {
-    const el = toolbarRef.current
-    if (!el) return
-    const apply = () => {
-      const h = Math.ceil(el.getBoundingClientRect().height)
-      el.parentElement?.style.setProperty('--cal-toolbar-h', `${h}px`)
-    }
-    apply()
-    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(apply) : null
-    ro?.observe(el)
-    return () => ro?.disconnect()
-  }, [embedded, compact, currentView, ownerMode, settingsOpen])
 
   useEffect(() => {
     setMasterFilter('')
@@ -1396,8 +1385,9 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
       setCurrentView(viewType)
       setSavedView(viewType)
     }
-    selectedDateRef.current = info.view.currentStart
-    setSelectedDate(info.view.currentStart)
+    const anchor = info.view.calendar.getDate()
+    selectedDateRef.current = anchor
+    setSelectedDate(anchor)
     const next = { from: info.start.toISOString(), to: info.end.toISOString() }
     setRange((current) => current.from === next.from && current.to === next.to ? current : next)
     restoreScroll()
@@ -1483,24 +1473,15 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
     if (api) {
       if (delta > 0) api.next()
       else api.prev()
-      selectedDateRef.current = api.getDate()
-      setSelectedDate(api.getDate())
     } else {
-      const next = new Date(selectedDateRef.current)
-      if (currentView === 'dayGridMonth') next.setMonth(next.getMonth() + delta)
-      else if (currentView === 'timeGridWeek' || currentView === 'listWeek') next.setDate(next.getDate() + delta * 7)
-      else next.setDate(next.getDate() + delta)
-      goToDate(next)
+      goToDate(shiftCalendarDate(selectedDateRef.current, salonTimezone, currentView, delta))
     }
     flashSwipe()
   }
 
   function shiftDay(delta: number) {
-    // Prefer FC's current date when mounted; ref avoids lost clicks under rapid taps.
     const base = calendarRef.current?.getApi()?.getDate() ?? selectedDateRef.current
-    const next = new Date(base)
-    next.setDate(next.getDate() + delta)
-    goToDate(next)
+    goToDate(shiftCalendarDate(base, salonTimezone, 'timeGridDay', delta))
     flashSwipe()
   }
 
@@ -1758,41 +1739,40 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
   const showMastersWeek = ownerMode && !embedded && !ownerNeedsBranch && currentView === 'timeGridWeek'
   const showOwnerBoard = showMastersDay || showMastersWeek
   // Phone day + month: reference list / month grid. List/week keep FullCalendar unless owner board.
-  const showMobileDayList = compact && (currentView === 'timeGridDay' || currentView === 'dayGridMonth') && !showOwnerBoard
-  const showMobileFc = compact && !showMobileDayList && !showOwnerBoard
+  const showMobileDayList = compact && !ownerNeedsBranch && (currentView === 'timeGridDay' || currentView === 'dayGridMonth') && !showOwnerBoard
+  const showFullCalendar = !showMobileDayList && !showOwnerBoard && !ownerNeedsBranch
+  const showMobileFc = compact && showFullCalendar
   const apptId = selected?.kind === 'appointment' && selected.id.startsWith('appt:') ? selected.id.slice(5) : ''
 
   useEffect(() => {
-    if (showMobileDayList || showOwnerBoard) return
+    if (!showFullCalendar) return
     const api = calendarRef.current?.getApi()
     if (!api) return
     api.setOption('slotMinTime', slotMinTime)
     api.setOption('slotMaxTime', slotMaxTime)
-  }, [showMobileDayList, showOwnerBoard, slotMinTime, slotMaxTime])
+  }, [showFullCalendar, slotMinTime, slotMaxTime])
 
   useEffect(() => {
-    if (showMobileDayList || showOwnerBoard) return
-    const id = requestAnimationFrame(() => calendarRef.current?.getApi().updateSize())
-    return () => cancelAnimationFrame(id)
-  }, [showMobileDayList, showOwnerBoard, currentView, loading])
-
-  useEffect(() => {
-    const topbar = document.querySelector('.topbar') as HTMLElement | null
-    const apply = () => {
-      const h = topbar ? Math.ceil(topbar.getBoundingClientRect().height) : 0
-      document.documentElement.style.setProperty('--cal-app-top', `${h}px`)
+    const wrap = wrapRef.current
+    if (!showFullCalendar || !wrap) return
+    let frame = 0
+    const resize = () => {
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(() => calendarRef.current?.getApi().updateSize())
     }
-    apply()
-    const ro = topbar && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(apply) : null
-    if (topbar) ro?.observe(topbar)
+    resize()
+    // The sidebar and toolbar can resize the workspace without a window resize.
+    // Embedded calendars size their container from their content; don't observe that feedback loop.
+    const observer = !embedded && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(resize) : null
+    observer?.observe(wrap)
     return () => {
-      ro?.disconnect()
-      document.documentElement.style.removeProperty('--cal-app-top')
+      cancelAnimationFrame(frame)
+      observer?.disconnect()
     }
-  }, [])
+  }, [embedded, showFullCalendar, currentView])
 
   useEffect(() => {
-    if (scrolledOnce.current || loading || showMobileDayList || showOwnerBoard) return
+    if (scrolledOnce.current || loading || !showFullCalendar) return
     scrolledOnce.current = true
     requestAnimationFrame(() => {
       const wrap = wrapRef.current
@@ -1806,7 +1786,7 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
         wrap.querySelector('.fc-event')
       slot?.scrollIntoView({ block: 'start', behavior: prefersReducedMotion() ? 'auto' : 'smooth' })
     })
-  }, [loading, showMobileDayList, showOwnerBoard, salonTimezone])
+  }, [loading, showFullCalendar, salonTimezone])
 
   const titleSuggestions = useMemo(() => {
     const fromCats = palette.map((c) => c.label)
@@ -1970,38 +1950,10 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
 
   const settingsPanel = (
     <div className="stack calendar-color-settings" data-testid="calendar-settings">
-      {ownerMode ? (
-        <div className="stack gap">
-          <strong>Филиал</strong>
-          <p className="muted">Фильтр мастеров вынесен в основные controls календаря.</p>
-          {(cabinet.kind === 'chain_owner' || salonBranches.length > 1) ? (
-            <div className="field">
-              <label htmlFor="cal-settings-branch">Филиал</label>
-              <select
-                id="cal-settings-branch"
-                data-testid="calendar-branch-switcher"
-                value={branchFilter}
-                onChange={(e) => {
-                  setBranchFilter(e.target.value)
-                  setOwnerMasterIds(null)
-                  if (e.target.value) cabinet.setSelectedBranchId(e.target.value)
-                }}
-              >
-                <option value="">Выберите филиал</option>
-                {salonBranches.map((b) => <option key={b.id} value={b.id}>{branchLabel(b, salonBranches)}</option>)}
-              </select>
-              {branchFilter ? (
-                <p className="muted" data-testid="calendar-branch-timezone">Часовой пояс сетки: {salonTimezone}</p>
-              ) : (
-                <p className="muted">Расписание владельца показывается относительно выбранного филиала.</p>
-              )}
-            </div>
-          ) : salonBranches[0] ? (
-            <p className="muted" data-testid="calendar-branch-timezone">
-              Филиал: {branchLabel(salonBranches[0], salonBranches)} · {salonTimezone}
-            </p>
-          ) : null}
-        </div>
+      {ownerMode && selectedBranch && !ownerNeedsBranch ? (
+        <p className="muted" data-testid="calendar-branch-timezone">
+          {branchLabel(selectedBranch, salonBranches)} · Часовой пояс: {salonTimezone}
+        </p>
       ) : null}
 
       <div>
@@ -2069,20 +2021,25 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
         </label>
       </div>
 
-      <div className="row wrap gap">
-        <button
-          className="btn btn-secondary"
-          type="button"
-          data-testid="settings-open-schedule"
-          onClick={() => {
-            setSettingsOpen(false)
-            openSchedulePanel('hours')
-          }}
-        >
-          Установка графика
-        </button>
-        <Link className="btn btn-secondary" to="/master" onClick={() => setSettingsOpen(false)}>Профиль мастера</Link>
-      </div>
+      {!readOnlyOverlay && (
+        <>
+          <div className="row wrap gap">
+            <button
+              className="btn btn-secondary"
+              type="button"
+              data-testid="settings-open-schedule"
+              onClick={() => {
+                setSettingsOpen(false)
+                openSchedulePanel('hours')
+              }}
+            >
+              Установка графика
+            </button>
+            <Link className="btn btn-secondary" to="/master" onClick={() => setSettingsOpen(false)}>Профиль мастера</Link>
+          </div>
+          <p className="muted">Личные события можно переносить и растягивать. Перенос записи клиента требует подтверждения.</p>
+        </>
+      )}
     </div>
   )
 
@@ -2099,55 +2056,48 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
       onPointerUp={onPointerUpSwipe}
       onPointerCancel={() => { swipeStart.current = null }}
     >
-      <div className="calendar-chrome calendar-toolbar-sticky" ref={toolbarRef}>
-        {!embedded && (
-          <div className="calendar-page-head">
-            {showMobileDayList || compact ? (
-              <h1 className="calendar-page-title">
-                {ownerMode ? 'Календарь салона' : 'Мой календарь'}
-              </h1>
-            ) : (
-              <div className="stack-sm">
-                <p className="eyebrow">Расписание</p>
-                <h1>{ownerMode ? 'Календарь салона' : 'Мой календарь'}</h1>
-                <p className="muted">
-                  Переносите события — при конфликте изменение отменится.
-                  <Hint id="cal-dnd" title="Работа с расписанием">Личные события можно переносить и растягивать с начала и с конца. Записи клиента — только через подтверждение переноса. Завершённые и чужие события только для просмотра.</Hint>
-                </p>
-              </div>
+      <div className="calendar-chrome calendar-toolbar-sticky">
+        <div className="cal-toolbar-main">
+          {!embedded && <h1 className="calendar-page-title">{ownerMode ? 'Календарь салона' : 'Мой календарь'}</h1>}
+          <CalendarDateNav
+            date={selectedDate}
+            timezone={salonTimezone}
+            view={currentView}
+            onSelectDate={goToDate}
+            onShift={shiftPeriod}
+          />
+          <div className="cal-toolbar-actions">
+            <button
+              className="btn btn-secondary btn-icon calendar-settings-trigger"
+              type="button"
+              aria-label="Настройки календаря"
+              title="Настройки календаря"
+              aria-haspopup="dialog"
+              aria-expanded={settingsOpen}
+              data-testid="calendar-open-settings"
+              onClick={() => setSettingsOpen(true)}
+            >
+              <AppIcon name="settings" size={18} />
+            </button>
+            {!embedded && !readOnlyOverlay && (
+              <button
+                className="btn btn-primary btn-compact cal-new-event"
+                type="button"
+                aria-label="+ Событие"
+                onClick={() => (blockStart && blockEnd ? setEditorOpen(true) : openCreateAt(selectedDate))}
+              >
+                <AppIcon name="plus" size={17} /> Событие
+              </button>
             )}
-            <div className={`row calendar-page-head-actions ${showMobileDayList || showOwnerBoard ? 'is-compact-day' : ''}`}>
-              {!readOnlyOverlay ? (
-                <button
-                  className="btn btn-secondary btn-compact"
-                  type="button"
-                  data-testid="calendar-open-schedule"
-                  onClick={() => openSchedulePanel('hours')}
-                >
-                  {compact ? 'График' : 'Установка графика'}
-                </button>
-              ) : null}
-              {!readOnlyOverlay ? (
-                <button className="btn btn-primary btn-compact" type="button" onClick={() => (blockStart && blockEnd ? setEditorOpen(true) : openCreateAt(selectedDate))}>+ Событие</button>
-              ) : null}
-            </div>
           </div>
-        )}
-
-        <div className="calendar-controls">
-          {ownerMode && !embedded ? (
-            <CalendarOwnerMasterFilter
-              masters={branchMasterCols}
-              selectedIds={ownerMasterIds}
-              onChange={setOwnerMasterIds}
-            />
-          ) : null}
-          <div className="calendar-view-tabs" aria-label="Режим календаря" data-testid="calendar-view-tabs">
+        </div>
+        <div className="cal-toolbar-filters">
+          <div className="calendar-view-tabs" role="group" aria-label="Режим календаря" data-testid="calendar-view-tabs">
             {ownerViewOptions.map(({ id, label }) => (
               <button
                 key={id}
                 type="button"
-                className={`chip ${currentView === id ? 'active' : ''}`}
+                className="cal-view-tab"
                 aria-pressed={currentView === id}
                 onClick={() => changeView(id)}
               >
@@ -2155,72 +2105,31 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
               </button>
             ))}
           </div>
-          <button
-            className="btn btn-ghost btn-compact calendar-settings-trigger"
-            type="button"
-            aria-expanded={settingsOpen}
-            data-testid="calendar-open-settings"
-            onClick={() => setSettingsOpen(true)}
-          >
-            Настройки
-          </button>
-        </div>
-
-        {showOwnerBoard ? (
-          <div className="cal-owner-schedule-head">
-            <h2 className="cal-owner-schedule-title" data-testid="calendar-owner-schedule-title">
-              {compact ? selectedDate.toLocaleDateString('ru-RU', { timeZone: salonTimezone, day: 'numeric', month: 'long', weekday: 'short' }) : 'Расписание'}
-            </h2>
-            <div className="cal-mobile-day-nav cal-chrome-day-nav" role="group" aria-label="Навигация по дате">
-              <button
-                type="button"
-                className="btn btn-ghost btn-compact cal-touch"
-                onClick={() => (showMastersWeek ? shiftPeriod(-1) : shiftDay(-1))}
-                aria-label="Назад"
-              >
-                {compact ? '‹' : 'Назад'}
-              </button>
-              <button type="button" className="btn btn-secondary btn-compact cal-touch" data-testid="calendar-owner-today" onClick={() => goToDate(new Date())}>
-                Сегодня
-              </button>
-              <button
-                type="button"
-                className="btn btn-ghost btn-compact cal-touch"
-                onClick={() => (showMastersWeek ? shiftPeriod(1) : shiftDay(1))}
-                aria-label="Вперёд"
-              >
-                {compact ? '›' : 'Вперёд'}
-              </button>
+          {ownerMode && (
+            <div className="cal-resource-filters">
+              {(cabinet.kind === 'chain_owner' || salonBranches.length > 1) && (
+                <select
+                  ref={branchSelectRef}
+                  className="location-select cal-branch-filter"
+                  aria-label="Филиал"
+                  data-testid="calendar-branch-switcher"
+                  value={branchFilter}
+                  onChange={(e) => {
+                    setBranchFilter(e.target.value)
+                    setOwnerMasterIds(null)
+                    if (e.target.value) cabinet.setSelectedBranchId(e.target.value)
+                  }}
+                >
+                  <option value="">Выберите филиал</option>
+                  {salonBranches.map((b) => <option key={b.id} value={b.id}>{branchLabel(b, salonBranches)}</option>)}
+                </select>
+              )}
+              {!embedded && !ownerNeedsBranch && (
+                <CalendarOwnerMasterFilter masters={branchMasterCols} selectedIds={ownerMasterIds} onChange={setOwnerMasterIds} />
+              )}
             </div>
-          </div>
-        ) : null}
-
-        {compact && (showMobileFc) ? (
-          <div className="cal-mobile-day-nav cal-chrome-day-nav" role="group" aria-label="Навигация по дате">
-            <button
-              type="button"
-              className="btn btn-ghost btn-compact cal-touch"
-              onClick={() => shiftPeriod(-1)}
-              aria-label="Назад"
-            >
-              ‹
-            </button>
-            <button type="button" className="btn btn-secondary btn-compact cal-touch" onClick={() => goToDate(new Date())}>
-              Сегодня
-            </button>
-            <span className="cal-mobile-day-label" aria-live="polite">
-              {selectedDate.toLocaleDateString('ru-RU', { timeZone: salonTimezone, month: 'short', day: 'numeric' })}
-            </span>
-            <button
-              type="button"
-              className="btn btn-ghost btn-compact cal-touch"
-              onClick={() => shiftPeriod(1)}
-              aria-label="Вперёд"
-            >
-              ›
-            </button>
-          </div>
-        ) : null}
+          )}
+        </div>
       </div>
 
       {!editorOpen && !selected ? <ErrorBanner error={error} fallbackTitle="Не удалось изменить расписание" /> : null}
@@ -2238,13 +2147,9 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
           selectedDate={selectedDate}
           hours={hours.data?.items ?? []}
           exceptions={exceptions.data?.items ?? []}
-          displayRange={appliedRange}
-          baseRange={effectiveRange}
-          rangeExtendedHint={rangeExtendedHint}
           loading={loading}
           moving={moving}
           monthMode={currentView === 'dayGridMonth'}
-          heading="Расписание"
           intervalSelecting={intervalMode}
           intervalStartMin={intervalStartMin}
           intervalEndMin={intervalEndMin}
@@ -2252,9 +2157,6 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
             goToDate(d)
             if (currentView === 'dayGridMonth') changeView('timeGridDay')
           }}
-          onToday={() => goToDate(new Date())}
-          onPrev={() => (currentView === 'dayGridMonth' ? shiftPeriod(-1) : shiftDay(-1))}
-          onNext={() => (currentView === 'dayGridMonth' ? shiftPeriod(1) : shiftDay(1))}
           onEventClick={(id) => {
             openEventById(id)
             setSheet(null)
@@ -2283,8 +2185,8 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
           title="Выберите филиал"
           text="Расписание владельца всегда показывается относительно выбранного филиала."
           action={(
-            <button className="btn btn-secondary" type="button" data-testid="calendar-pick-branch" onClick={() => setSettingsOpen(true)}>
-              Открыть настройки
+            <button className="btn btn-secondary" type="button" data-testid="calendar-pick-branch" onClick={() => branchSelectRef.current?.focus()}>
+              Выбрать филиал
             </button>
           )}
         />
@@ -2330,29 +2232,23 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
         />
       ) : null}
 
-      {!showMobileDayList && !showOwnerBoard && loading ? (
-        <div className="calendar-wrap" aria-busy="true">
-          <div className="skeleton skeleton-card" />
-          <div className="skeleton skeleton-card" />
-        </div>
-      ) : null}
-
-      {!showMobileDayList && !showOwnerBoard && !loading && hours.data?.items?.length === 0 && appointments.data?.items?.length === 0 ? (
+      {showFullCalendar && !loading && !readOnlyOverlay && hours.data?.items?.length === 0 && appointments.data?.items?.length === 0 ? (
         <EmptyState
           title="Рабочий график пока не задан"
           text="Календарь покажет рабочие часы после того, как мастер сохранит расписание."
           action={(
-            <button className="btn btn-secondary" type="button" onClick={() => openSchedulePanel('hours')}>
-              Установка графика
+            <button className="btn btn-secondary" type="button" onClick={() => setSettingsOpen(true)}>
+              Настройки календаря
             </button>
           )}
         />
       ) : null}
 
-      {!showMobileDayList && !showOwnerBoard ? (
+      {showFullCalendar ? (
       <div
         className="calendar-wrap"
         ref={wrapRef}
+        aria-busy={loading || undefined}
         style={{ ['--cal-slot-min-height' as string]: compact ? '44px' : '3.25em' } as CSSProperties}
       >
         <FullCalendar
@@ -2360,13 +2256,9 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
           ref={calendarRef}
           plugins={[dayGridPlugin, timeGridPlugin, listPlugin, interactionPlugin, luxonPlugin]}
           initialView={currentView}
-          // Mobile chrome already owns Назад/Сегодня/Вперёд — keep FC title only.
-          headerToolbar={
-            compact
-              ? { left: '', center: 'title', right: '' }
-              : { left: 'prev,next today', center: 'title', right: '' }
-          }
-          buttonIcons={false}
+          initialDate={selectedDate}
+          headerToolbar={false}
+          dayHeaderFormat={compact ? { weekday: 'short', day: 'numeric' } : undefined}
           locale={ruLocale}
           timeZone={salonTimezone}
           height={embedded ? 'auto' : '100%'}
@@ -2452,7 +2344,6 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
           select={onSelectSlot}
           datesSet={onDatesSet}
           eventTimeFormat={{ hour: '2-digit', minute: '2-digit', hour12: false }}
-          buttonText={{ today: 'Сегодня', prev: 'Назад', next: 'Вперёд' }}
         />
       </div>
       ) : null}

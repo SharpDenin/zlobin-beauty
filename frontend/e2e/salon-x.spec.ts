@@ -1304,11 +1304,11 @@ test.describe('Salon-X P0 flows (seeded stack)', () => {
     test.skip(info.project.name !== 'phone-390', 'once')
     await loginUI(page, 'chain1@demo.local')
     await page.goto('/calendar')
-    await page.getByTestId('calendar-open-settings').click()
-    await expect(page.getByTestId('calendar-settings')).toBeVisible({ timeout: 15_000 })
+    await expect(page.getByTestId('calendar-settings')).toHaveCount(0)
     await expect(page.getByTestId('calendar-branch-switcher')).toBeVisible({ timeout: 15_000 })
     await expect(page.getByTestId('calendar-branch-switcher').getByRole('option', { name: 'Новосибирск' }).first()).toBeAttached()
     await page.getByTestId('calendar-branch-switcher').selectOption({ label: 'Новосибирск' })
+    await page.getByTestId('calendar-open-settings').click()
     await expect(page.getByTestId('calendar-branch-timezone')).toContainText(/Asia\/Novosibirsk/)
   })
 
@@ -1880,8 +1880,6 @@ test.describe('Salon-X P0 flows (seeded stack)', () => {
     await page.goto('/staff')
     await expect(page.getByText(/Сеть Salon-X \(demo\) · Новосибирск/)).toBeVisible({ timeout: 15_000 })
     await page.goto('/calendar')
-    await page.getByTestId('calendar-open-settings').click()
-    await expect(page.getByTestId('calendar-settings')).toBeVisible({ timeout: 15_000 })
     await expect(page.getByTestId('calendar-branch-switcher')).toHaveValue(/.+/)
   })
 
@@ -2141,12 +2139,7 @@ test.describe('Salon-X P0 flows (seeded stack)', () => {
     await loginUI(page, 'master1@demo.local')
     await page.goto('/calendar')
     await page.getByRole('button', { name: 'Месяц' }).click()
-    const target = new Date(`${day}T12:00:00+07:00`)
-    const now = new Date()
-    const monthsAhead = (target.getFullYear() - now.getFullYear()) * 12 + (target.getMonth() - now.getMonth())
-    for (let i = 0; i < monthsAhead; i++) {
-      await page.locator('.fc-next-button').click()
-    }
+    await page.getByLabel('Выбрать дату', { exact: true }).fill(day)
     await expect(page.getByText('В салоне').first()).toBeVisible({ timeout: 20_000 })
     await expect(page.getByText('Выезд').first()).toBeVisible()
   })

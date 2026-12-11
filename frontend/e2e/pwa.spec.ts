@@ -1,4 +1,13 @@
-import { test, expect } from '@playwright/test'
+import { test, expect, type APIRequestContext } from '@playwright/test'
+
+async function expectPng(request: APIRequestContext, url: URL, size: number) {
+  const res = await request.get(url.toString())
+  expect(res.ok(), `icon ${url.pathname}`).toBeTruthy()
+  expect(res.headers()['content-type'] ?? '').toMatch(/image\/png/i)
+  const png = await res.body()
+  expect(png.subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a')
+  expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([size, size])
+}
 
 test.describe('PWA', () => {
   test('manifest, app shell and service worker registration', async ({ page }, info) => {
@@ -42,23 +51,27 @@ test.describe('PWA', () => {
     expect((manifest.icons ?? []).some((i) => (i.purpose ?? '').includes('maskable'))).toBeTruthy()
 
     for (const icon of manifest.icons ?? []) {
-      const iconRes = await page.request.get(new URL(icon.src, page.url()).toString())
-      expect(iconRes.ok(), `icon ${icon.src}`).toBeTruthy()
-      expect(iconRes.headers()['content-type'] ?? '').toMatch(/image\/png/i)
+      expect(icon.src).toMatch(/^\/icons\/salonix-/)
+      await expectPng(page.request, new URL(icon.src, manifestUrl), Number(icon.sizes.split('x')[0]))
     }
+    for (const [rel, file, size] of [
+      ['icon', 'salonix-favicon.png', 48],
+      ['apple-touch-icon', 'salonix-apple-touch.png', 180],
+    ] as const) {
+      const link = page.locator(`link[rel="${rel}"]`)
+      await expect(link).toHaveAttribute('href', `/icons/${file}`)
+      await expectPng(page.request, new URL(`/icons/${file}`, page.url()), size)
+    }
+    await expect(page.locator('img[src="/logo.png"]')).toBeVisible()
 
-    const registration = await page.evaluate(async () => {
-      if (!('serviceWorker' in navigator)) return null
-      const existing = await navigator.serviceWorker.getRegistration()
-      if (existing) return { scope: existing.scope, active: Boolean(existing.active || existing.installing || existing.waiting) }
-      const ready = await Promise.race([
-        navigator.serviceWorker.ready.then((reg) => ({ scope: reg.scope, active: true })),
-        new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 8000)),
-      ])
-      return ready
-    })
-    if (registration) {
-      expect(registration.active).toBeTruthy()
+    // The production preview serves a worker; Vite dev may intentionally omit it.
+    const workerUrl = new URL('/sw.js', page.url()).toString()
+    const workerRes = await page.request.get(workerUrl)
+    if (workerRes.ok() && /javascript/.test(workerRes.headers()['content-type'] ?? '')) {
+      await expect.poll(() => page.evaluate(async () => {
+        const worker = (await navigator.serviceWorker.getRegistration())?.active
+        return worker?.state === 'activated' ? worker.scriptURL : null
+      }).catch(() => null), { timeout: 20_000 }).toBe(workerUrl)
     }
 
     await expect(page.getByText(/Failed to fetch|NetworkError|ChunkLoadError/i)).toHaveCount(0)

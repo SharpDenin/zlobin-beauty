@@ -1,6 +1,8 @@
 import { useMemo, type CSSProperties } from 'react'
 import type { EventInput } from '@fullcalendar/core'
 import { initials } from '@/shared/lib/initials'
+import { addDaysYmd } from '@/shared/lib/time'
+import { calendarDateFromYmd, calendarWeekStart } from '@/pages/calendar-period'
 import {
   appointmentToneClass,
   calendarColorClass,
@@ -50,28 +52,8 @@ function eventClasses(e: EventInput): string {
   return ''
 }
 
-function addDays(d: Date, n: number) {
-  const next = new Date(d)
-  next.setDate(next.getDate() + n)
-  return next
-}
-
-function startOfWeekMonday(d: Date, timezone: string) {
-  // Build Monday 00:00 in wall calendar sense using zoned YMD of the anchor.
-  const ymd = zonedYmd(d, timezone)
-  const [y, mo, day] = ymd.split('-').map(Number)
-  const local = new Date(d)
-  local.setFullYear(y, mo - 1, day)
-  local.setHours(12, 0, 0, 0)
-  const weekday = local.getDay() // 0 Sun .. 6 Sat
-  const delta = weekday === 0 ? -6 : 1 - weekday
-  local.setDate(local.getDate() + delta)
-  local.setHours(0, 0, 0, 0)
-  return local
-}
-
 export function weekStartFromDate(d: Date, timezone: string) {
-  return startOfWeekMonday(d, timezone)
+  return calendarDateFromYmd(calendarWeekStart(zonedYmd(d, timezone)), timezone)
 }
 
 export function CalendarMastersWeek({
@@ -85,10 +67,10 @@ export function CalendarMastersWeek({
   compact,
 }: Props) {
   const days = useMemo(() => {
-    const start = startOfWeekMonday(weekStart, timezone)
+    const start = zonedYmd(weekStart, timezone)
     return Array.from({ length: 7 }, (_, i) => {
-      const day = addDays(start, i)
-      return { day, ymd: zonedYmd(day, timezone), label: WEEKDAY_LABELS[i] }
+      const ymd = addDaysYmd(start, i)
+      return { ymd, label: WEEKDAY_LABELS[i] }
     })
   }, [weekStart, timezone])
 

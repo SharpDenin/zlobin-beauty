@@ -76,7 +76,8 @@ test.describe('Group 6 owner calendar', () => {
     await dismissBlockingOverlays(page)
     await expect(page.getByTestId('calendar-view-tabs')).toBeVisible({ timeout: 20_000 })
     await expect(page.getByTestId('calendar-owner-master-filter')).toBeVisible()
-    await expect(page.getByTestId('calendar-open-schedule')).toBeVisible()
+    await expect(page.getByTestId('calendar-open-settings')).toBeVisible()
+    await expect(page.getByTestId('settings-open-schedule')).toHaveCount(0)
     await expect(page.getByRole('button', { name: '+ Событие' })).toBeVisible()
 
     // Day board (owner multi-master) — already default on mobile for owner.
@@ -88,7 +89,6 @@ test.describe('Group 6 owner calendar', () => {
     await assertNoPageOverflow(page)
 
     if (await page.getByTestId('calendar-pick-branch').isVisible().catch(() => false)) {
-      await page.getByTestId('calendar-open-settings').click()
       const branch = page.getByTestId('calendar-branch-switcher')
       await expect(branch).toBeVisible()
       const options = branch.locator('option')
@@ -100,7 +100,7 @@ test.describe('Group 6 owner calendar', () => {
     }
 
     await expect(page.getByTestId('calendar-masters-day')).toBeVisible({ timeout: 15_000 })
-    await expect(page.getByTestId('calendar-owner-schedule-title')).toBeVisible()
+    await expect(page.getByTestId('calendar-period')).toBeVisible()
     await expect(page.getByTestId('calendar-owner-today')).toBeVisible()
 
     // Master filter — all masters
@@ -146,11 +146,11 @@ test.describe('Group 6 owner calendar', () => {
 
     await loginViaStorage(page, 'admin1@demo.local', '/calendar')
     await dismissBlockingOverlays(page)
+    await page.getByTestId('calendar-view-tabs').getByRole('button', { name: 'День' }).click()
     await expect(page.getByTestId('calendar-masters-day').or(page.getByTestId('calendar-pick-branch'))).toBeVisible({
       timeout: 20_000,
     })
     if (await page.getByTestId('calendar-pick-branch').isVisible().catch(() => false)) {
-      await page.getByTestId('calendar-open-settings').click()
       const branch = page.getByTestId('calendar-branch-switcher')
       if ((await branch.locator('option').count()) > 1) await branch.selectOption({ index: 1 })
       await dismissBlockingOverlays(page)
@@ -158,7 +158,8 @@ test.describe('Group 6 owner calendar', () => {
     await expect(page.getByTestId('calendar-masters-day')).toBeVisible({ timeout: 15_000 })
 
     // «Все мастера» — do not open ScheduleEditor as current user
-    await page.getByTestId('calendar-open-schedule').click()
+    await page.getByTestId('calendar-open-settings').click()
+    await page.getByTestId('settings-open-schedule').click()
     await expect(page.getByTestId('schedule-editor')).toHaveCount(0)
     // Toast is best-effort (short-lived); hard guarantee is no editor opened as self.
     await expect(page.getByTestId('schedule-editor-target-master')).toHaveCount(0)
@@ -182,7 +183,8 @@ test.describe('Group 6 owner calendar', () => {
       timeout: 8_000,
     })
 
-    await page.getByTestId('calendar-open-schedule').click()
+    await page.getByTestId('calendar-open-settings').click()
+    await page.getByTestId('settings-open-schedule').click()
     await expect(page.getByTestId('schedule-editor')).toBeVisible({ timeout: 10_000 })
     await expect(page.getByTestId('schedule-editor')).toHaveAttribute('data-schedule-target', masterId)
     await expect(page.getByTestId('schedule-editor-target-master')).toHaveText(masterId)
@@ -198,7 +200,8 @@ test.describe('Group 6 owner calendar', () => {
       await expect(page.locator('.cal-owner-master-filter-panel')).toBeVisible()
       await page.getByTestId(`calendar-owner-master-${secondId}`).evaluate((el) => (el as HTMLInputElement).click())
       await page.keyboard.press('Escape')
-      await page.getByTestId('calendar-open-schedule').click()
+      await page.getByTestId('calendar-open-settings').click()
+      await page.getByTestId('settings-open-schedule').click()
       await expect(page.getByTestId('schedule-editor')).toHaveCount(0)
       await expect(page.getByTestId('schedule-editor-target-master')).toHaveCount(0)
     }
@@ -225,7 +228,8 @@ test.describe('Group 6 owner calendar', () => {
     await assertNoPageOverflow(page)
 
     // Master ScheduleEditor stays self-targeted
-    await page.getByTestId('calendar-open-schedule').click()
+    await page.getByTestId('calendar-open-settings').click()
+    await page.getByTestId('settings-open-schedule').click()
     await expect(page.getByTestId('schedule-editor')).toBeVisible({ timeout: 10_000 })
     await expect(page.getByTestId('schedule-editor')).toHaveAttribute('data-schedule-target', 'self')
     await page.getByRole('button', { name: 'Закрыть' }).last().click()

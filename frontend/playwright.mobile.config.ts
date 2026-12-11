@@ -3,7 +3,7 @@ import base from './playwright.config'
 
 export default defineConfig({
   ...base,
-  testMatch: '**/mobile-redesign.spec.ts',
+  testMatch: ['**/mobile-redesign.spec.ts', '**/calendar-workspace.spec.ts'],
   expect: { timeout: 15_000 },
   reporter: 'list',
   outputDir: 'test-results/mobile-redesign',

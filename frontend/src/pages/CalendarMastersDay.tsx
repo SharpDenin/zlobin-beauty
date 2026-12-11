@@ -318,12 +318,10 @@ export function CalendarMastersDay({
     )
   }
 
-  const singleCol = masters.length === 1
-
   return (
     <div
       ref={rootRef}
-      className={`cal-masters-day${resizeDraft ? ' is-cal-resizing' : ''}${singleCol ? ' is-single-col' : ''}`}
+      className={`cal-masters-day${resizeDraft ? ' is-cal-resizing' : ''}`}
       data-testid="calendar-masters-day"
       style={{ ['--cal-masters-slot-h' as string]: `${slotPx}px`, ['--cal-masters-board-h' as string]: `${boardHeight}px` } as CSSProperties}
     >

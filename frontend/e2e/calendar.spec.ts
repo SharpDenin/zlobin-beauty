@@ -147,35 +147,26 @@ test.describe('production calendar', () => {
     await expect(page.getByTestId('schedule-editor')).toBeVisible()
   })
 
-  test('mobile FC keeps a single date-nav source; desktop keeps FC toolbar', async ({ page }, info) => {
+  test('calendar keeps a single date control on mobile and desktop', async ({ page }, info) => {
     test.skip(info.project.name !== 'phone-390' && info.project.name !== 'desktop-1280', 'key viewports')
     if (!(await apiHealthy())) test.skip(true, `API unhealthy at ${api}`)
     await loginUI(page, 'master1@demo.local')
     await page.goto('/calendar')
     await expect(page.getByRole('heading', { name: /календарь|расписание/i }).first()).toBeVisible({ timeout: 20_000 })
 
-    if (info.project.name === 'phone-390') {
-      await page.getByRole('button', { name: 'Неделя', exact: true }).click()
-      await expect(page.locator('.calendar-wrap .fc')).toBeVisible({ timeout: 15_000 })
-      await expect(page.locator('.cal-chrome-day-nav')).toBeVisible()
-      // Chrome owns Назад/Вперёд; FC toolbar buttons must not duplicate them.
-      await expect(page.locator('.fc-prev-button, .fc-next-button, .fc-today-button')).toHaveCount(0)
-      const titleBefore = await page.locator('.fc-toolbar-title').textContent()
-      // Mobile FC chrome advances by period (week) so one step must change the title.
-      await page.locator('.cal-chrome-day-nav').getByRole('button', { name: /Вперёд/i }).click()
-      await expect.poll(async () => page.locator('.fc-toolbar-title').textContent()).not.toBe(titleBefore)
-      await page.locator('.cal-chrome-day-nav').getByRole('button', { name: /Назад/i }).click()
-      await expect.poll(async () => page.locator('.fc-toolbar-title').textContent()).toBe(titleBefore)
-      await page.locator('.cal-chrome-day-nav').getByRole('button', { name: /Сегодня/i }).click()
-      await expect(page.locator('.fc-toolbar-title')).toBeVisible()
-    } else {
-      await page.getByRole('button', { name: 'Неделя', exact: true }).click()
-      await expect(page.locator('.calendar-wrap .fc')).toBeVisible({ timeout: 15_000 })
-      await expect(page.locator('.cal-chrome-day-nav')).toHaveCount(0)
-      await expect(page.locator('.fc-prev-button')).toBeVisible()
-      await expect(page.locator('.fc-next-button')).toBeVisible()
-      await expect(page.locator('.fc-today-button')).toBeVisible()
-    }
+    await page.getByRole('button', { name: 'Неделя', exact: true }).click()
+    await expect(page.locator('.calendar-wrap .fc')).toBeVisible({ timeout: 15_000 })
+    const nav = page.getByRole('group', { name: 'Навигация по дате' })
+    await expect(nav).toBeVisible()
+    await expect(page.locator('.fc-toolbar')).toHaveCount(0)
+    const label = page.getByTestId('calendar-period')
+    const before = (await label.textContent())!
+    await nav.getByRole('button', { name: 'Вперёд' }).click()
+    await expect(label).not.toHaveText(before)
+    await nav.getByRole('button', { name: 'Назад' }).click()
+    await expect(label).toHaveText(before)
+    await nav.getByRole('button', { name: 'Сегодня' }).click()
+    await expect(label).toBeVisible()
     await assertNoPageOverflow(page)
   })
 
@@ -190,8 +181,8 @@ test.describe('production calendar', () => {
 
     // Chrome nav must not cover masters column heads (layout regression from compact nav).
     const chromeOverlap = await page.evaluate(() => {
-      const nav = document.querySelector('.cal-chrome-day-nav') as HTMLElement | null
-      const head = document.querySelector('.cal-masters-col-head, .cal-mobile-head') as HTMLElement | null
+      const nav = document.querySelector('.cal-date-nav') as HTMLElement | null
+      const head = document.querySelector('.cal-masters-col-head, .cal-mobile-chrome') as HTMLElement | null
       if (!nav || !head) return { ok: true, reason: 'no-pair' }
       const a = nav.getBoundingClientRect()
       const b = head.getBoundingClientRect()

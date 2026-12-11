@@ -1,12 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { weekStartFromDate } from '@/pages/CalendarMastersWeek'
+import { zonedYmd } from '@/pages/calendar-helpers'
 
 describe('weekStartFromDate', () => {
-  it('returns Monday of the week containing the anchor', () => {
-    // Wednesday 2026-11-18 local
-    const wed = new Date(2026, 10, 18, 15, 0, 0)
-    const start = weekStartFromDate(wed, 'Europe/Moscow')
-    expect(start.getDay()).toBe(1)
-    expect(start.getDate()).toBe(16)
+  it('returns Monday in the branch timezone even if the device date is still Sunday', () => {
+    const timezone = 'Asia/Krasnoyarsk'
+    const start = weekStartFromDate(new Date('2026-11-15T20:00:00Z'), timezone)
+    expect(zonedYmd(start, timezone)).toBe('2026-11-16')
   })
 })

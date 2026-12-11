@@ -21,8 +21,8 @@ self.addEventListener('push', (event) => {
   const url = (payload.url && String(payload.url).trim()) || '/notifications'
   event.waitUntil(self.registration.showNotification(title, {
     body,
-    icon: '/icons/icon-192.png',
-    badge: '/icons/icon-192.png',
+    icon: '/icons/salonix-192.png',
+    badge: '/icons/salonix-192.png',
     data: { url },
   }))
 })

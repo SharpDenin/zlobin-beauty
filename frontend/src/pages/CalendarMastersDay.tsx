@@ -7,6 +7,7 @@ import {
   calendarColorClass,
   canDragAppointment,
   displayRangeToSlotTimes,
+  eventCoversSlot,
   eventDurationMinutes,
   eventOverlapsDay,
   formatCalendarNowLabel,
@@ -42,9 +43,8 @@ type Props = {
   canResizeEvent?: (event: EventInput) => boolean
   /** Owner-only: open existing master card. Optional so master calendar stays untouched. */
   onMasterClick?: (masterUserId: string) => void
+  compact?: boolean
 }
-
-const SLOT_PX = 44
 
 function wallDateAt(anchor: Date, ymd: string, startMin: number) {
   const [y, mo, d] = ymd.split('-').map(Number)
@@ -108,7 +108,9 @@ export function CalendarMastersDay({
   onEventResize,
   canResizeEvent,
   onMasterClick,
+  compact,
 }: Props) {
+  const slotPx = compact ? 48 : 44
   const longPressTimer = useRef<number | null>(null)
   const longPressFired = useRef(false)
   const resizeJustFinished = useRef(false)
@@ -125,7 +127,7 @@ export function CalendarMastersDay({
   const isToday = ymd === todayYmd
   const { fromMin, toMin } = useMemo(() => displayRangeToSlotTimes(displayRange), [displayRange])
   const slots = useMemo(() => buildHalfHourSlots(fromMin, toMin), [fromMin, toMin])
-  const boardHeight = slots.length * SLOT_PX
+  const boardHeight = slots.length * slotPx
   const nowMin = isToday ? minutesFromMidnight(new Date(), timezone) : -1
 
   const dayEvents = useMemo(
@@ -245,7 +247,7 @@ export function CalendarMastersDay({
         startMin,
         endMin,
         originY: e.clientY,
-        slotPx: SLOT_PX,
+        slotPx,
         captureTarget: captureEl,
       },
       {
@@ -295,8 +297,8 @@ export function CalendarMastersDay({
     const topMin = Math.max(startMin, fromMin)
     const bottomMin = Math.min(endMin, toMin)
     if (bottomMin <= topMin) return null
-    const top = ((topMin - fromMin) / 30) * SLOT_PX
-    const height = Math.max(SLOT_PX / 2, ((bottomMin - topMin) / 30) * SLOT_PX - 2)
+    const top = ((topMin - fromMin) / 30) * slotPx
+    const height = Math.max(slotPx / 2, ((bottomMin - topMin) / 30) * slotPx - 2)
     return { top, height, startMin: topMin, endMin: bottomMin }
   }
 
@@ -323,7 +325,7 @@ export function CalendarMastersDay({
       ref={rootRef}
       className={`cal-masters-day${resizeDraft ? ' is-cal-resizing' : ''}${singleCol ? ' is-single-col' : ''}`}
       data-testid="calendar-masters-day"
-      style={{ ['--cal-masters-slot-h' as string]: `${SLOT_PX}px`, ['--cal-masters-board-h' as string]: `${boardHeight}px` } as CSSProperties}
+      style={{ ['--cal-masters-slot-h' as string]: `${slotPx}px`, ['--cal-masters-board-h' as string]: `${boardHeight}px` } as CSSProperties}
     >
       <div className="cal-masters-scroll">
         <div
@@ -342,7 +344,7 @@ export function CalendarMastersDay({
                     className="cal-masters-master-btn cal-touch"
                     data-testid={`calendar-master-open-${m.userId}`}
                     onClick={() => onMasterClick(m.userId)}
-                    aria-label={`Открыть карточку мастера ${m.name}`}
+                    aria-label={compact ? `Открыть день мастера ${m.name}` : `Открыть карточку мастера ${m.name}`}
                   >
                     {m.photoUrl ? (
                       <img className="cal-masters-avatar" src={m.photoUrl} alt="" loading="lazy" decoding="async" />
@@ -372,7 +374,7 @@ export function CalendarMastersDay({
           <div className="cal-masters-body">
             <div className="cal-masters-gutter" aria-hidden>
               {slots.map((min) => (
-                <time key={min} className="cal-masters-time" style={{ height: SLOT_PX }} dateTime={minutesToHHMM(min)}>
+                <time key={min} className="cal-masters-time" style={{ height: slotPx }} dateTime={minutesToHHMM(min)}>
                   {minutesToHHMM(min)}
                 </time>
               ))}
@@ -381,27 +383,29 @@ export function CalendarMastersDay({
             <div className="cal-masters-cols">
               {masters.map((m) => (
                 <div key={m.userId} className="cal-masters-col" role="gridcell" style={{ height: boardHeight }}>
-                  <div className="cal-masters-grid-lines" aria-hidden>
-                    {slots.map((slotMin) => (
-                      <button
+                  <div className="cal-masters-grid-lines">
+                    {slots.map((slotMin) => {
+                      const occupied = (eventsByMaster.get(m.userId) ?? []).some((event) =>
+                        eventCoversSlot(String(event.start), event.end ? String(event.end) : undefined, slotMin, timezone))
+                      return <button
                         key={slotMin}
                         type="button"
                         className="cal-masters-slot-hit"
-                        style={{ height: SLOT_PX }}
-                        tabIndex={onCreateSlot ? 0 : -1}
-                        aria-label={`Свободный слот ${minutesToHHMM(slotMin)}`}
+                        style={{ height: slotPx }}
+                        disabled={!onCreateSlot || occupied}
+                        aria-label={`Свободный слот ${minutesToHHMM(slotMin)}, ${m.name}`}
                         onClick={() => {
                           if (!onCreateSlot) return
                           onCreateSlot(wallDateAt(selectedDate, ymd, slotMin), m.userId)
                         }}
                       />
-                    ))}
+                    })}
                   </div>
 
                   {isToday && nowMin >= fromMin && nowMin < toMin ? (
                     <div
                       className="cal-masters-now"
-                      style={{ top: ((nowMin - fromMin) / 30) * SLOT_PX }}
+                      style={{ top: ((nowMin - fromMin) / 30) * slotPx }}
                       aria-hidden
                     >
                       <span className="cal-masters-now-line" />

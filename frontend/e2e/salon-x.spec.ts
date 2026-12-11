@@ -37,7 +37,8 @@ async function closeMoreDrawer(page: Page) {
 }
 
 async function pickBookableSlot(page: Page, masterUserId: string, duration: number) {
-  if (await page.locator('#date').count() === 0) {
+  const dateInput = page.locator('#date, #saloni-date')
+  if (await dateInput.count() === 0) {
     await page.getByRole('button', { name: 'Назад' }).click()
   }
   for (let d = 1; d <= 28; d++) {
@@ -48,10 +49,11 @@ async function pickBookableSlot(page: Page, masterUserId: string, duration: numb
     if (!slotsRes.ok) continue
     const slots = await slotsRes.json() as { items?: Array<{ starts_at: string }> }
     if (!slots.items?.[0]?.starts_at) continue
-    await expect(page.locator('#date')).toBeVisible({ timeout: 10_000 })
-    await page.locator('#date').fill(date)
-    await page.getByRole('button', { name: 'К времени' }).click()
-    const slot = page.locator('.slot:not(.empty)').first()
+    await expect(dateInput).toBeVisible({ timeout: 10_000 })
+    await dateInput.fill(date)
+    const timeStep = page.getByRole('button', { name: 'К времени' })
+    if (await timeStep.count()) await timeStep.click()
+    const slot = page.getByTestId('mp-slot').first()
     await expect(slot).toBeVisible({ timeout: 15_000 })
     await slot.click()
     return
@@ -1708,19 +1710,19 @@ test.describe('Salon-X P0 flows (seeded stack)', () => {
     await loginUI(page, email)
     await page.goto(`/masters/${aProf.master!.id}`)
     await page.locator('[data-testid="mp-service"]').filter({ hasText: aService!.name }).first().click()
-    await page.getByRole('button', { name: 'Далее' }).click()
     await pickBookableSlot(page, masterAUserId!, aService!.duration_minutes ?? 60)
-    await page.getByRole('button', { name: 'К подтверждению' }).click()
-    await page.getByRole('button', { name: 'Подтвердить запись' }).click()
+    const review = page.getByRole('button', { name: /Проверить запись|К подтверждению/ })
+    if (await review.count()) await review.click()
+    const send = page.getByRole('button', { name: /Подтвердить запись|Отправить заявку/ })
+    await send.click()
     await expect(page.getByText('Запись к этому мастеру сейчас недоступна.').first()).toBeVisible({ timeout: 15_000 })
 
     await page.goto(`/masters/${bProf.master!.id}`)
     await page.locator('[data-testid="mp-service"]').first().click()
-    await page.getByRole('button', { name: 'Далее' }).click()
     await pickBookableSlot(page, bProf.master!.user_id || masterAUserId!, bService!.duration_minutes ?? 60)
-    await page.getByRole('button', { name: 'К подтверждению' }).click()
-    await page.getByRole('button', { name: 'Подтвердить запись' }).click()
-    await expect(page.getByRole('heading', { name: 'Запись отправлена' })).toBeVisible({ timeout: 15_000 })
+    if (await review.count()) await review.click()
+    await send.click()
+    await expect(page.getByRole('heading', { name: /Запись отправлена|Статус записи/ })).toBeVisible({ timeout: 15_000 })
 
     const clientMe = await fetch(`${api}/v1/auth/me`, { headers: { Authorization: `Bearer ${client.access_token}` } })
     const clientBody = await clientMe.json() as { id?: string; user?: { id?: string } }
@@ -1741,11 +1743,10 @@ test.describe('Salon-X P0 flows (seeded stack)', () => {
     await loginUI(page, email)
     await page.goto(`/masters/${aProf.master!.id}`)
     await page.locator('[data-testid="mp-service"]').filter({ hasText: aService!.name }).first().click()
-    await page.getByRole('button', { name: 'Далее' }).click()
     await pickBookableSlot(page, masterAUserId!, aService!.duration_minutes ?? 60)
-    await page.getByRole('button', { name: 'К подтверждению' }).click()
-    await page.getByRole('button', { name: 'Подтвердить запись' }).click()
-    await expect(page.getByRole('heading', { name: 'Запись отправлена' })).toBeVisible({ timeout: 15_000 })
+    if (await review.count()) await review.click()
+    await send.click()
+    await expect(page.getByRole('heading', { name: /Запись отправлена|Статус записи/ })).toBeVisible({ timeout: 15_000 })
   })
 
   test('phase6 recurring every 3 weeks propose accept pause revise cancel', async ({ page }, info) => {

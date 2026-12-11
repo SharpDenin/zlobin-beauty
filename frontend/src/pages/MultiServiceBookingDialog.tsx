@@ -23,13 +23,15 @@ import {
   type VisitService,
 } from '@/pages/visit-plan-helpers'
 
+export type BookedVisitLeg = { id: string; status?: string; service_name?: string; starts_at?: string; location_timezone?: string }
+
 type Props = {
   open: boolean
   onClose: () => void
   token: string | null | undefined
   organizationId: string
   firstService: VisitService
-  onSuccess?: () => void
+  onSuccess?: (items: BookedVisitLeg[]) => void
 }
 
 function useCompactSurface() {
@@ -115,18 +117,18 @@ export function MultiServiceBookingDialog({
 
   const confirm = useMutation({
     mutationFn: (plan: VisitPlan) =>
-      apiRequest<{ items: Array<{ id: string }> }>('/v1/appointments/plans/confirm', {
+      apiRequest<{ items: BookedVisitLeg[] }>('/v1/appointments/plans/confirm', {
         token,
         body: { legs: confirmLegsFromPlan(plan) },
         idempotencyKey: crypto.randomUUID(),
       }),
-    onSuccess: async () => {
+    onSuccess: async ({ items }) => {
       toast.success('Визит записан')
       await qc.invalidateQueries({ queryKey: ['appointments'] })
       await qc.invalidateQueries({ queryKey: ['home-appointments'] })
       await qc.invalidateQueries({ queryKey: ['slots'] })
       await qc.invalidateQueries({ queryKey: ['visit-plans'] })
-      onSuccess?.()
+      onSuccess?.(items)
       onClose()
     },
   })

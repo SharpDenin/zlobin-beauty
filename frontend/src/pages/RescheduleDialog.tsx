@@ -254,6 +254,7 @@ export function RescheduleDialog({ open, onClose, appointment, token, canOpenCal
             <span className="muted"> на </span>
             {slotDateTimeLabel(selected.starts_at, tz)}
           </p>
+          <p className="muted saloni-only-mobile">После переноса прежнее время освободится.</p>
           <div className="row">
             <button
               className="btn btn-secondary"

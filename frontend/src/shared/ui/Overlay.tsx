@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useId, useRef, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { acquireOverlayLock, overlayLockCount, registerOverlayEscape } from '@/shared/ui/overlayLock'
 
@@ -49,31 +49,43 @@ export function Overlay({
   closeOnAnyClick = false,
 }: OverlayProps) {
   const rootRef = useRef<HTMLDivElement>(null)
+  const closeRef = useRef(onClose)
+  const historyId = useId()
+  const historyActive = useRef(false)
 
   useOverlayLock(open)
 
   useEffect(() => {
+    closeRef.current = onClose
+  }, [onClose])
+
+  useEffect(() => {
     if (!open || !closeOnEscape) return
-    return registerOverlayEscape(onClose)
-  }, [open, closeOnEscape, onClose])
+    return registerOverlayEscape(() => closeRef.current())
+  }, [open, closeOnEscape])
 
   // Trap a history entry so Android/system back closes the overlay before leaving the page.
   useEffect(() => {
     if (!open || !closeOnEscape) return
-    const marker = { zbOverlay: true as const }
-    window.history.pushState(marker, '')
-    const onPopState = () => {
-      onClose()
+    historyActive.current = true
+    if (window.history.state?.zbOverlay !== historyId) {
+      window.history.pushState({ ...window.history.state, zbOverlay: historyId }, '')
+    }
+    const onPopState = (event: PopStateEvent) => {
+      if (event.state?.zbOverlay !== historyId) closeRef.current()
     }
     window.addEventListener('popstate', onPopState)
     return () => {
       window.removeEventListener('popstate', onPopState)
-      // If overlay closed via UI (not back), drop the trap entry without navigating away.
-      if (window.history.state && (window.history.state as { zbOverlay?: boolean }).zbOverlay) {
-        window.history.back()
-      }
+      historyActive.current = false
+      // StrictMode replays setup immediately; that is not an actual close.
+      queueMicrotask(() => {
+        if (!historyActive.current && window.history.state?.zbOverlay === historyId) {
+          window.history.back()
+        }
+      })
     }
-  }, [open, closeOnEscape, onClose])
+  }, [open, closeOnEscape, historyId])
 
   useEffect(() => {
     if (!open) return

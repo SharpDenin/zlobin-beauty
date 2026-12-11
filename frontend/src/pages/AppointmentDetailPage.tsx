@@ -15,7 +15,9 @@ import { MediaDropzone } from '@/shared/ui/MediaDropzone'
 import { ErrorBanner } from '@/shared/ui/ErrorBanner'
 import { EmptyState } from '@/shared/ui/EmptyState'
 import { MediaImage } from '@/shared/ui/MediaImage'
+import { Modal } from '@/shared/ui/Modal'
 import { useToast } from '@/shared/ui/Toast'
+import { useMobileLayout } from '@/shared/ui/useMobileLayout'
 import { ServiceSchemeForm, buildCategoryFields } from '@/features/scheme/ServiceSchemeForm'
 import { VisitSchemeSummary } from '@/features/scheme/VisitSchemeSummary'
 import { hasColorFormulaInput } from '@/shared/lib/visit-visibility'
@@ -67,6 +69,7 @@ export function AppointmentDetailPage() {
   const [searchParams] = useSearchParams()
   const fromArchive = searchParams.get('from') === 'archive'
   const { accessToken, user } = useAuth()
+  const compact = useMobileLayout()
   const messenger = useMessenger()
   const qc = useQueryClient()
   const toast = useToast()
@@ -86,6 +89,7 @@ export function AppointmentDetailPage() {
   const [skipConfirmed, setSkipConfirmed] = useState(false)
   const [omitFormula, setOmitFormula] = useState(false)
   const [rescheduleOpen, setRescheduleOpen] = useState(false)
+  const [cancelOpen, setCancelOpen] = useState(false)
   const [moreOpen, setMoreOpen] = useState(false)
 
   const query = useQuery({
@@ -149,10 +153,16 @@ export function AppointmentDetailPage() {
       apiRequest(input.path, { method: 'POST', token: accessToken, body: input.body }),
     onSuccess: async (_, vars) => {
       setError(null)
-      setOk('Изменения сохранены')
+      const cancelled = vars.path.endsWith('/cancel')
+      setOk(cancelled && compact ? 'Запись отменена' : 'Изменения сохранены')
       await qc.invalidateQueries({ queryKey: ['appointment', id] })
       await qc.invalidateQueries({ queryKey: ['appointments'] })
       await qc.invalidateQueries({ queryKey: ['appointment-history', id] })
+      if (cancelled) {
+        setCancelOpen(false)
+        await qc.invalidateQueries({ queryKey: ['calendar-appointments'] })
+        await qc.invalidateQueries({ queryKey: ['slots'] })
+      }
       if (vars.path.includes('complete')) {
         await qc.invalidateQueries({ queryKey: ['clients'] })
       }
@@ -346,7 +356,7 @@ export function AppointmentDetailPage() {
         </section>
       )}
 
-      {error && <ErrorBanner error={error} />}
+      {error && !(compact && cancelOpen) && <ErrorBanner error={error} />}
       {ok && <div className="state-box success">{ok}</div>}
 
       {isMaster && a.allergy_test_recommended && (
@@ -497,6 +507,7 @@ export function AppointmentDetailPage() {
                   <span>Не указывать формулу</span>
                 </label>
               )}
+              <p className="muted saloni-only-mobile">После сохранения визит будет отмечен завершённым.</p>
               <button
                 className="btn btn-primary"
                 type="button"
@@ -560,8 +571,8 @@ export function AppointmentDetailPage() {
           </div>
         )}
 
-        {cancellable && (
-          <form className="stack" onSubmit={cancelForm.handleSubmit((v) => act.mutate({ path: `/v1/appointments/${a.id}/cancel`, body: v }))}>
+        {cancellable && !compact && (
+          <form className="stack saloni-cancel-appointment" onSubmit={cancelForm.handleSubmit((v) => act.mutate({ path: `/v1/appointments/${a.id}/cancel`, body: v }))}>
             <div className="field">
               <label htmlFor="reason">Отмена · причина</label>
               <input id="reason" aria-invalid={Boolean(cancelForm.formState.errors.reason)} {...cancelForm.register('reason')} />
@@ -582,6 +593,41 @@ export function AppointmentDetailPage() {
           </div>
         )}
       </section>
+
+      {compact && cancellable && (
+        <section className="card stack saloni-cancel-appointment" aria-label="Отмена визита">
+          <button type="button" className="btn btn-ghost" disabled={act.isPending} onClick={() => {
+            setError(null)
+            setCancelOpen(true)
+          }}>Отменить запись</button>
+          <Modal open={cancelOpen} title="Отмена записи" showClose={false}
+            onClose={() => {
+              if (!act.isPending) {
+                setError(null)
+                setCancelOpen(false)
+              }
+            }}>
+            <form className="stack" onSubmit={cancelForm.handleSubmit((v) => act.mutate({ path: `/v1/appointments/${a.id}/cancel`, body: v }))}>
+              <p><strong>{a.service_name}</strong> · {formatLocalInTimezone(a.starts_at, resolveServiceTimezone(a.location_timezone, a.location_city), { dateStyle: 'medium', timeStyle: 'short' })}</p>
+              <p role="note">
+                {a.booking_mode === 'fixed_window' ? 'Отменяется только ваша запись, а не сеанс. ' : 'Запись будет отменена, а время освободится. '}
+                Отменённую запись нельзя восстановить.
+              </p>
+              <div className="field">
+                <label htmlFor="mobile-cancel-reason">Причина отмены *</label>
+                <input id="mobile-cancel-reason" aria-invalid={Boolean(cancelForm.formState.errors.reason)} disabled={act.isPending} {...cancelForm.register('reason')} />
+                {cancelForm.formState.errors.reason && <span className="error">{cancelForm.formState.errors.reason.message}</span>}
+              </div>
+              {error && <ErrorBanner error={error} fallbackTitle="Не удалось отменить запись" />}
+              <button type="submit" className="btn btn-danger btn-block" disabled={act.isPending}>{act.isPending ? 'Отменяем…' : 'Подтвердить отмену'}</button>
+              <button type="button" className="btn btn-ghost btn-block" disabled={act.isPending} onClick={() => {
+                setError(null)
+                setCancelOpen(false)
+              }}>Оставить запись</button>
+            </form>
+          </Modal>
+        </section>
+      )}
 
       <RescheduleDialog
         open={rescheduleOpen}

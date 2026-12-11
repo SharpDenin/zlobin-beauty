@@ -44,4 +44,5 @@ coverage.*
 profile.cov
 
 
-docs/
+docs/*
+!docs/mobile-redesign/

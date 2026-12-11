@@ -10,6 +10,7 @@ import {
 import { ThemeProvider } from './shared/theme/ThemeProvider'
 import { installPinchZoomGuard } from './shared/lib/disablePinchZoom'
 import './shared/ui/styles.css'
+import './shared/ui/mobile-saloni.css'
 
 restoreWallpaperScopeFromStorage()
 applyStoredBackground()

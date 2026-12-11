@@ -109,7 +109,7 @@ test.describe('demo MVP flows', () => {
     await expect(slot).toBeVisible({ timeout: 5_000 })
     await slot.click()
     const booking = page.locator('#mp-booking')
-    const toConfirm = booking.getByRole('button', { name: /К подтверждению|Далее/i })
+    const toConfirm = booking.getByRole('button', { name: /Проверить запись|К подтверждению|Далее/i })
     if (await toConfirm.count()) await toConfirm.first().click()
 
     const confirm = booking.getByRole('button', { name: /Подтвердить запись|Подтвердить|Отправить|Создать запись/i })

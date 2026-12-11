@@ -10,6 +10,7 @@ import { ErrorBanner } from '@/shared/ui/ErrorBanner'
 import { MediaDropzone } from '@/shared/ui/MediaDropzone'
 import { MediaImage } from '@/shared/ui/MediaImage'
 import { Modal } from '@/shared/ui/Modal'
+import { useMobileLayout } from '@/shared/ui/useMobileLayout'
 import { useMessenger } from '@/features/messenger/MessengerProvider'
 import { openConversation } from '@/features/messenger/api'
 import { toast } from '@/shared/ui/Toast'
@@ -467,6 +468,7 @@ export function HairConsultationsPage() {
 }
 
 export function HairConsultationDetailPage() {
+  const compact = useMobileLayout()
   const { id } = useParams()
   const { accessToken, user } = useAuth()
   const cabinet = useCabinet()
@@ -482,6 +484,7 @@ export function HairConsultationDetailPage() {
   const [viewVersionId, setViewVersionId] = useState<string | null>(null)
   const [servicesOpen, setServicesOpen] = useState(false)
   const [schemeOpen, setSchemeOpen] = useState(false)
+  const [formulaZone, setFormulaZone] = useState<'level_roots' | 'level_length' | 'level_ends'>('level_roots')
   const [serviceQuery, setServiceQuery] = useState('')
 
   const detail = useQuery({
@@ -715,6 +718,11 @@ export function HairConsultationDetailPage() {
       : p.price_total_minor > 0
         ? p.price_total_minor
         : 0
+  const planDuration = selectedServices.length > 0
+    && selectedServices.length === p.selected_service_ids.length
+    && selectedServices.every((item) => item.duration_minutes != null)
+    ? selectedServices.reduce((sum, item) => sum + (item.duration_minutes ?? 0), 0)
+    : null
   const strandPhoto = slotMedia('strand_a4') || slotMedia('overview')
   const roleBadge = isMaster ? 'Мастер' : 'Клиент'
 
@@ -751,6 +759,13 @@ export function HairConsultationDetailPage() {
       </header>
       {error && <ErrorBanner error={error} />}
       {ok && <p className="ok-banner" role="status">{ok}</p>}
+
+      {compact && <section className="card stack" aria-label="Состав и стоимость плана" data-testid="consult-price">
+        <h2>План услуги</h2>
+        <p>{selectedServices.length ? selectedServices.map((item) => item.name).join(' · ') : 'Состав работ не указан'}</p>
+        <p className="muted">{planDuration != null ? `Ориентировочная длительность: ${planDuration} мин` : 'Длительность не указана'}</p>
+        <p><strong>{displayPrice > 0 ? formatMoney(displayPrice) : 'Стоимость не указана'}</strong></p>
+      </section>}
 
       <div className="row-wrap gap-sm">
         {c.conversation_id && (
@@ -827,12 +842,12 @@ export function HairConsultationDetailPage() {
       </section>
 
       <section className="card stack-gap" data-testid="consult-questionnaire">
-        <h2>Параметры услуги</h2>
+        <h2>{isMaster ? 'Оценка мастера и данные клиента' : 'Параметры услуги'}</h2>
         <fieldset className="consult-param-list" disabled={!clientEditable && !masterEditable}>
           <label className="consult-param-row">
-            <span>Уровень глубины тона корней</span>
+            <span>Уровень глубины тона корней {isMaster && <small className="muted">· оценка мастера</small>}</span>
             <select
-              value={q.root_tone_level || a.natural_level_roots}
+              value={isMaster ? a.natural_level_roots : q.root_tone_level}
               onChange={(e) => {
                 const v = e.target.value
                 if (clientEditable) setQ({ ...q, root_tone_level: v })
@@ -847,9 +862,9 @@ export function HairConsultationDetailPage() {
             </select>
           </label>
           <label className="consult-param-row">
-            <span>Процент седины</span>
+            <span>Процент седины {isMaster && <small className="muted">· оценка мастера</small>}</span>
             <select
-              value={q.gray_percent || a.gray_percent}
+              value={isMaster ? a.gray_percent : q.gray_percent}
               onChange={(e) => {
                 const v = e.target.value
                 if (clientEditable) setQ({ ...q, gray_percent: v })
@@ -889,6 +904,15 @@ export function HairConsultationDetailPage() {
             </select>
           </label>
         </fieldset>
+
+        {isMaster && (q.root_tone_level || q.gray_percent || q.hair_type) && (
+          <div className="saloni-summary">
+            <h3>Данные клиента</h3>
+            {q.root_tone_level && <p>Уровень тона корней: {q.root_tone_level}</p>}
+            {q.gray_percent && <p>Седина: {q.gray_percent}</p>}
+            {q.hair_type && <p>Волосы: {q.hair_type === 'colored' ? 'окрашенные' : 'натуральные'}</p>}
+          </div>
+        )}
 
         {(clientEditable || q.desired_result || q.comments) && (
           <div className="stack-sm">
@@ -1007,7 +1031,7 @@ export function HairConsultationDetailPage() {
                 Сохранить
               </button>
               <button type="button" className="btn btn-primary" data-testid="consult-send-plan" onClick={() => sendPlan.mutate()} disabled={sendPlan.isPending}>
-                Подтвердить диагностику
+                {compact ? 'Отправить план клиенту' : 'Подтвердить диагностику'}
               </button>
             </div>
           )}
@@ -1080,13 +1104,13 @@ export function HairConsultationDetailPage() {
         </section>
       )}
 
-      <section className="card consult-price-card" data-testid="consult-price">
+      {!compact && <section className="card consult-price-card" data-testid="consult-price">
         <p className="muted">Окончательная сумма</p>
         <p className="consult-price-value">{displayPrice > 0 ? formatMoney(displayPrice) : '—'}</p>
         {selectedServices.length > 0 && (
           <p className="muted">{selectedServices.map((s) => s.name).join(', ')}</p>
         )}
-      </section>
+      </section>}
 
       {canApprove && (
         <section className="card stack-gap" data-testid="consult-approve-block">
@@ -1138,7 +1162,15 @@ export function HairConsultationDetailPage() {
       </section>
 
       <Modal open={schemeOpen} onClose={() => setSchemeOpen(false)} title="Схема окрашивания" size="lg">
+        {compact && <div className="saloni-zone-tabs" role="group" aria-label="Зона формулы">
+          {([['level_roots', 'Корни'], ['level_length', 'Длина'], ['level_ends', 'Концы']] as const).map(([field, label]) => (
+            <button type="button" className="saloni-control saloni-control--outline" key={field}
+              aria-pressed={formulaZone === field} onClick={() => setFormulaZone(field)}>{label}</button>
+          ))}
+        </div>}
         <fieldset className="stack-gap" disabled={!masterEditable}>
+          {compact && <label className="field"><span>Уровень тона для выбранной зоны</span>
+            <input key={formulaZone} value={p[formulaZone]} onChange={(e) => setP({ ...p, [formulaZone]: e.target.value })} /></label>}
           <label className="field"><span>Техника</span>
             <input value={p.technique} onChange={(e) => setP({ ...p, technique: e.target.value })} data-testid="p-technique" /></label>
           <label className="field"><span>Коррекция оттенка</span>

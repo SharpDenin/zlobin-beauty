@@ -95,6 +95,7 @@ export type SupplierOrder = {
   destination_branch_id?: string | null
   supplier_org_id?: string
   buyer_org_id?: string
+  desired_at?: string | null
   estimated_delivery_at?: string | null
   paid_at?: string | null
   created_at: string

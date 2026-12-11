@@ -6,7 +6,7 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { apiRequest, ApiError, API_BASE_URL, apiErrorFromResponse, networkApiError } from '@/shared/api/client'
 import { hasSupplierAccess, hasSupplierRepAccess, useAuth } from '@/features/auth/AuthProvider'
-import { fetchSuppliers } from '@/shared/lib/commerce'
+import { fetchSuppliers, type OrgItem } from '@/shared/lib/commerce'
 import { statusLabel } from '@/shared/lib/status'
 import { MediaImage } from '@/shared/ui/MediaImage'
 import { EmptyState } from '@/shared/ui/EmptyState'
@@ -14,16 +14,16 @@ import { ErrorBanner } from '@/shared/ui/ErrorBanner'
 import { Hint } from '@/shared/ui/Hint'
 import { toast } from '@/shared/ui/Toast'
 import { ManualDyeStockForm } from '@/pages/ManualDyeStockForm'
-
-type OrgItem = {
-  organization: { id: string; name: string }
-}
+import { MobileStockOrder, matchesStockSearch } from '@/pages/MobileStockOrder'
+import { useMobileLayout } from '@/shared/ui/useMobileLayout'
 
 type Location = { id: string; name: string; kind: string }
 type StockItem = {
   product_id: string
   brand: string
   product_name: string
+  sku?: string
+  volume_label?: string
   available: number
   qty_reserved?: number
   qty_incoming?: number
@@ -104,13 +104,16 @@ export function WarehousePage() {
   const [stockQ, setStockQ] = useState('')
   const [stockStatus, setStockStatus] = useState('')
   const [dyeOpen, setDyeOpen] = useState(false)
+  const [mobileOrder, setMobileOrder] = useState<string | null>(null)
+  const compact = useMobileLayout()
 
   const orgs = useQuery({
     queryKey: ['orgs-mine'],
     queryFn: () => apiRequest<{ items: OrgItem[] }>('/v1/organizations/mine', { token: accessToken }),
     enabled: Boolean(accessToken),
   })
-  const orgId = orgs.data?.items[0]?.organization.id
+  const activeOrg = orgs.data?.items[0]
+  const orgId = activeOrg?.organization.id
 
   const locations = useQuery({
     queryKey: ['commerce-locations', orgId],
@@ -361,15 +364,27 @@ export function WarehousePage() {
   }
 
   const activeLoc = locationId || locations.data?.items[0]?.id || ''
+  const canOrder = Boolean(activeLoc && !supplierMode && !repMode
+    && activeOrg?.roles?.some((role) => ['owner', 'admin', 'master'].includes(role)))
+
+  if (compact && mobileOrder !== null && canOrder) {
+    return <MobileStockOrder token={accessToken} orgId={orgId} locationId={activeLoc}
+      buyerName={activeOrg?.organization.name ?? 'Текущая организация'} branches={activeOrg?.branches ?? []}
+      locationName={locations.data?.items.find((item) => item.id === activeLoc)?.name ?? 'Выбранный склад'}
+      suppliers={suppliers.data ?? []} initialSearch={mobileOrder} onBack={() => {
+        setMobileOrder(null)
+        requestAnimationFrame(() => document.getElementById('warehouse-stock')?.scrollIntoView({ block: 'start' }))
+      }} />
+  }
 
   return (
-    <main className="page stack">
-      <div className="row between">
+    <main className="page stack saloni-warehouse">
+      <div className="row between saloni-warehouse-title">
         <h1>Склад</h1>
         <Hint id="supplier-warehouse" title="Остатки">Остатки, резерв и статусы товаров. Представитель видит доступность для визитов.</Hint>
         {(supplierMode || repMode) && <Link className="btn btn-secondary" to={supplierMode ? '/supplier' : '/rep'}>Панель</Link>}
       </div>
-      <p className="muted">
+      <p className="muted saloni-warehouse-title">
         {repMode
           ? 'Остатки склада поставщика, ручная корректировка и связь с доставками.'
           : 'Остатки, резерв и движения по складу.'}
@@ -383,7 +398,7 @@ export function WarehousePage() {
       <ErrorBanner error={error} fallbackTitle="Не удалось выполнить операцию склада" />
       {ok && <p className="muted" role="status">{ok}</p>}
 
-      <section className="card stack">
+      <section className="card stack saloni-warehouse-location">
         <h2>Место хранения</h2>
         {locations.data && locations.data.items.length === 0 && (
           <button className="btn btn-primary" type="button" disabled={ensureLocation.isPending} onClick={() => ensureLocation.mutate()}>
@@ -392,14 +407,14 @@ export function WarehousePage() {
         )}
         {locations.data && locations.data.items.length > 0 && (
           <div className="field">
-            <label htmlFor="loc">Склад</label>
+            <label htmlFor="loc">{compact && !supplierMode && !repMode ? 'Филиал / склад' : 'Склад'}</label>
             <select
               id="loc"
               value={activeLoc}
               onChange={(e) => setLocationId(e.target.value)}
             >
               {locations.data.items.map((l) => (
-                <option key={l.id} value={l.id}>{l.name} ({l.kind})</option>
+                <option key={l.id} value={l.id}>{l.name}{compact ? '' : ` (${l.kind})`}</option>
               ))}
             </select>
           </div>
@@ -535,19 +550,20 @@ export function WarehousePage() {
         </section>
       )}
 
-      <section className="card stack">
+      <section className="card stack saloni-warehouse-stock" id="warehouse-stock">
         <h2>Остатки</h2>
+        {compact && canOrder && <button className="btn btn-primary" type="button" onClick={() => setMobileOrder(stockQ)}>Новый заказ</button>}
         <div className="row">
           <div className="field" style={{ flex: 1 }}>
-            <label>Поиск</label>
-            <input value={stockQ} onChange={(e) => setStockQ(e.target.value)} placeholder="Товар или бренд" />
+            <label htmlFor="warehouse-search">Поиск</label>
+            <input id="warehouse-search" type="search" value={stockQ} onChange={(e) => setStockQ(e.target.value)} placeholder="Артикул, оттенок или название" />
           </div>
           <div className="field">
-            <label>Статус</label>
-            <select value={stockStatus} onChange={(e) => setStockStatus(e.target.value)}>
+            <label htmlFor="warehouse-stock-filter">Статус</label>
+            <select id="warehouse-stock-filter" value={stockStatus} onChange={(e) => setStockStatus(e.target.value)}>
               <option value="">Все</option>
               <option value="sufficient">Достаточный запас</option>
-              <option value="low">Низкий запас</option>
+              <option value="low">Мало в наличии</option>
               <option value="critical">Критично</option>
               <option value="out">Нет в наличии</option>
             </select>
@@ -559,8 +575,7 @@ export function WarehousePage() {
         <div className="product-grid">
           {stock.data?.items
             .filter((s) => {
-              const q = stockQ.trim().toLowerCase()
-              if (q && !`${s.brand} ${s.product_name}`.toLowerCase().includes(q)) return false
+              if (!matchesStockSearch(stockQ, s.brand, s.product_name, s.sku, s.volume_label)) return false
               if (stockStatus === 'sufficient') return s.status === 'sufficient'
               if (stockStatus === 'low') return s.status === 'low' || s.status === 'critical'
               if (stockStatus && s.status !== stockStatus) return false
@@ -576,13 +591,16 @@ export function WarehousePage() {
                     <MediaImage mediaId={s.photo_media_id} token={accessToken} alt={s.product_name} fallback={(s.brand || s.product_name).slice(0, 2).toUpperCase()} />
                   </div>
                   <strong>{s.product_name}</strong>
-                  <p className="muted">{s.brand}</p>
+                  <p className="muted">{[s.brand, s.sku].filter(Boolean).join(' · ')}</p>
                   <span className={`badge ${s.status === 'out' || s.status === 'critical' ? 'badge-danger' : s.status === 'low' ? 'badge-warning' : 'badge-success'}`}>{simple}</span>
                   <p>
                     доступно {s.available}
                     {(supplierMode || repMode) ? ` · резерв ${s.qty_reserved ?? 0}` : ''}
                     {(supplierMode || repMode) && s.qty_incoming ? ` · в пути ${s.qty_incoming}` : ''}
                   </p>
+                  {compact && canOrder && (s.status === 'low' || s.status === 'critical' || s.status === 'out') && (
+                    <button className="btn btn-secondary" type="button" onClick={() => setMobileOrder(s.sku || s.product_name)}>Пополнить</button>
+                  )}
                 </article>
               )
             })}
@@ -622,7 +640,7 @@ export function WarehousePage() {
         </section>
       )}
 
-      {activeLoc && criticalItems.length > 0 && !supplierMode && !repMode && (
+      {!compact && activeLoc && criticalItems.length > 0 && !supplierMode && !repMode && (
         <section className="card stack">
           <h2>Заказ поставщику (критический остаток)</h2>
           <p className="muted">Выберите поставщика из каталога или оформите заказ в разделе «Косметика».</p>

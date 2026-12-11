@@ -17,6 +17,7 @@ import {
   longPressMoved,
   minutesFromMidnight,
   minutesToHHMM,
+  prefersReducedMotion,
   resolveDayWorkWindow,
   weekdayIndex,
   zonedYmd,
@@ -60,6 +61,7 @@ type Props = {
   onEventClick: (id: string) => void
   onEventLongPress?: (id: string) => void
   onCreateSlot?: (start: Date) => void
+  onCreateEvent?: (start: Date) => void
   onLongPressEmpty?: (start: Date) => void
   onIntervalSlotTap?: (slotMin: number) => void
   onSaveInterval?: () => void
@@ -119,6 +121,7 @@ export function CalendarMobile({
   onEventClick,
   onEventLongPress,
   onCreateSlot,
+  onCreateEvent,
   onLongPressEmpty,
   onIntervalSlotTap,
   onSaveInterval,
@@ -182,7 +185,7 @@ export function CalendarMobile({
 
   useEffect(() => {
     const selected = stripRef.current?.querySelector('[aria-current="date"]')
-    selected?.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' })
+    selected?.scrollIntoView({ inline: 'center', block: 'nearest', behavior: prefersReducedMotion() ? 'instant' : 'smooth' })
   }, [ymd])
 
   useEffect(() => {
@@ -211,7 +214,7 @@ export function CalendarMobile({
         listRef.current?.querySelector('.cal-slot-event') ??
         listRef.current?.querySelector('.cal-slot-row.is-free') ??
         null
-      target?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+      target?.scrollIntoView({ block: 'start', behavior: prefersReducedMotion() ? 'instant' : 'smooth' })
     })
   }, [loading, monthMode, ymd, slots.length])
 
@@ -449,13 +452,13 @@ export function CalendarMobile({
         <header className="cal-mobile-head cal-mobile-head--day">
           <div className="cal-mobile-day-nav" role="group" aria-label="Навигация по дате">
             <button type="button" className="btn btn-ghost btn-compact cal-touch" onClick={onPrev} aria-label="Назад">
-              Назад
+              ‹
             </button>
             <button type="button" className="btn btn-secondary btn-compact cal-touch" onClick={onToday}>
               Сегодня
             </button>
             <button type="button" className="btn btn-ghost btn-compact cal-touch" onClick={onNext} aria-label="Вперёд">
-              Вперёд
+              ›
             </button>
             <button
               type="button"
@@ -541,8 +544,8 @@ export function CalendarMobile({
           title="Выходной"
           text="В этот день график закрыт. Можно открыть другой день или добавить личное событие."
           action={
-            onCreateSlot ? (
-              <button type="button" className="btn" onClick={() => onCreateSlot(selectedDate)}>
+            onCreateEvent ? (
+              <button type="button" className="btn" onClick={() => onCreateEvent(selectedDate)}>
                 Добавить событие
               </button>
             ) : undefined
@@ -758,7 +761,9 @@ export function CalendarMobile({
                   <span className="cal-slot-free-label">
                     {intervalSelecting
                       ? (inInterval ? 'В выбранном интервале' : 'Свободное время')
-                      : freeSlotLabel}
+                      : ymd < todayYmd || (isToday && slotMin <= nowMin)
+                        ? `Прошедшее время · ${dayContextLabel}`
+                        : freeSlotLabel}
                   </span>
                   <span className="chev" aria-hidden>›</span>
                 </button>

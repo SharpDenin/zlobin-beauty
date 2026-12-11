@@ -518,6 +518,9 @@ export function ClientCardPage() {
           </div>
           <div className="stack-sm client-card-hero-meta">
             <strong data-testid="client-card-name">{card.display_name}</strong>
+            {Boolean(card.allergies?.trim()) && (
+              <p className="saloni-only-mobile saloni-alert" role="note">Аллергии: {card.allergies}</p>
+            )}
             <p className="muted" data-testid="client-card-age">
               {[age != null ? `${age} ${age === 1 ? 'год' : age < 5 ? 'года' : 'лет'}` : null, card.birth_date ? formatBirth(card.birth_date) : null]
                 .filter(Boolean)

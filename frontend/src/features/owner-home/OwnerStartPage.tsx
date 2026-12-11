@@ -35,6 +35,7 @@ import {
 } from '@/features/owner-home/owner-home-helpers'
 import { formatLocalInTimezone, ymdInTimezone, zonedDayBoundsUtc } from '@/shared/lib/time'
 import { resolveServiceTimezone } from '@/shared/lib/service-timezone'
+import { useMobileLayout } from '@/shared/ui/useMobileLayout'
 import '@/features/owner-home/owner-home.css'
 
 type OwnerAppointment = {
@@ -124,6 +125,7 @@ export function OwnerStartPage() {
   const [photoLightbox, setPhotoLightbox] = useState(false)
   const audience = homeAudience(cabinet.kind)
   const showSchedule = homeShowsSchedule(cabinet.kind)
+  const mobile = useMobileLayout()
 
   const orgID = cabinet.selectedOrg?.organization.id
   const salonName = cabinet.selectedOrg?.organization.name || user?.display_name || 'Мой салон'
@@ -380,6 +382,18 @@ export function OwnerStartPage() {
           )}
         </section>
 
+        {showSchedule && mobile && (
+          <section className="saloni-summary saloni-only-mobile owner-start-next" aria-label="Ближайшая запись">
+            <h2>Ближайшая запись</h2>
+            {nextAppt ? (
+              <Link to={`/appointments/${nextAppt.id}`}>
+                {formatLocalInTimezone(nextAppt.starts_at, apptTz(nextAppt), { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })} · {nextAppt.service_name}
+              </Link>
+            ) : <p>Нет предстоящих записей</p>}
+            {cabinet.can('calendar') && <Link className="btn btn-primary" to="/calendar">Открыть расписание</Link>}
+          </section>
+        )}
+
         {audience === 'salon' && cabinet.can('reports') && (
           <section className="owner-start-kpis" aria-label="Показатели дня">
             <div>
@@ -504,14 +518,14 @@ export function OwnerStartPage() {
               </Link>
             )}
 
-            <Link className="owner-start-cta" to="/calendar">
+            {!mobile && <Link className="owner-start-cta" to="/calendar">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <rect x="3" y="5" width="18" height="16" rx="2" />
                 <path d="M3 10h18M8 3v4M16 3v4" />
               </svg>
               <span>Открыть расписание</span>
               <span className="owner-start-chevron" aria-hidden="true">›</span>
-            </Link>
+            </Link>}
           </section>
         )}
 

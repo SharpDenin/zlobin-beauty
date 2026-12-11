@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 
 	"github.com/google/uuid"
@@ -18,7 +19,9 @@ func (s *Store) Ping(ctx context.Context) error { return s.pool.Ping(ctx) }
 
 const orgCols = `id, name, description, type, status, published, logo_media_id, delivery_note, masters_see_client_contacts, city, address_line, created_by, created_at, updated_at`
 const branchCols = `id, organization_id, name, city, address_line, phone, timezone, cancel_window_hours, auto_confirm, published,
-pickup_enabled, latitude, longitude, working_hours_note, photo_media_id, active, created_at, updated_at`
+pickup_enabled, latitude, longitude, working_hours_note, photo_media_id,
+offers_coworking, chair_count, cabinet_count, facilities, facilities_other, consumables,
+active, created_at, updated_at`
 
 func scanOrg(row pgx.Row) (*domain.Organization, error) {
 	var o domain.Organization
@@ -33,16 +36,44 @@ func scanOrg(row pgx.Row) (*domain.Organization, error) {
 
 func scanBranch(row pgx.Row) (*domain.Branch, error) {
 	var b domain.Branch
+	var facilitiesRaw, consumablesRaw []byte
 	if err := row.Scan(&b.ID, &b.OrganizationID, &b.Name, &b.City, &b.AddressLine, &b.Phone, &b.Timezone,
 		&b.CancelWindowHours, &b.AutoConfirm, &b.Published,
-		&b.PickupEnabled, &b.Latitude, &b.Longitude, &b.WorkingHoursNote, &b.PhotoMediaID, &b.Active,
-		&b.CreatedAt, &b.UpdatedAt); err != nil {
+		&b.PickupEnabled, &b.Latitude, &b.Longitude, &b.WorkingHoursNote, &b.PhotoMediaID,
+		&b.OffersCoworking, &b.ChairCount, &b.CabinetCount, &facilitiesRaw, &b.FacilitiesOther, &consumablesRaw,
+		&b.Active, &b.CreatedAt, &b.UpdatedAt); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, nil
 		}
 		return nil, err
 	}
+	b.Facilities = map[string]bool{}
+	if len(facilitiesRaw) > 0 {
+		_ = json.Unmarshal(facilitiesRaw, &b.Facilities)
+	}
+	if len(consumablesRaw) > 0 {
+		_ = json.Unmarshal(consumablesRaw, &b.Consumables)
+	}
+	if b.Consumables.Custom == nil {
+		b.Consumables.Custom = []string{}
+	}
 	return &b, nil
+}
+
+func encodeBranchJSON(b domain.Branch) (facilities []byte, consumables []byte, err error) {
+	fac := b.Facilities
+	if fac == nil {
+		fac = map[string]bool{}
+	}
+	facilities, err = json.Marshal(fac)
+	if err != nil {
+		return nil, nil, err
+	}
+	consumables, err = json.Marshal(b.Consumables)
+	if err != nil {
+		return nil, nil, err
+	}
+	return facilities, consumables, nil
 }
 
 // CreateOrgWithOwner creates organization + owner membership atomically.
@@ -60,14 +91,21 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`, org.ID, org.Name, org.
 		return err
 	}
 	if branch != nil {
+		fac, cons, encErr := encodeBranchJSON(*branch)
+		if encErr != nil {
+			return encErr
+		}
 		_, err = tx.Exec(ctx, `
 INSERT INTO branches(id, organization_id, name, city, address_line, phone, timezone, cancel_window_hours, auto_confirm, published,
-pickup_enabled, latitude, longitude, working_hours_note, photo_media_id, active, created_at, updated_at)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
+pickup_enabled, latitude, longitude, working_hours_note, photo_media_id,
+offers_coworking, chair_count, cabinet_count, facilities, facilities_other, consumables,
+active, created_at, updated_at)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)`,
 			branch.ID, branch.OrganizationID, branch.Name, branch.City, branch.AddressLine, branch.Phone, branch.Timezone,
 			branch.CancelWindowHours, branch.AutoConfirm, branch.Published,
-			branch.PickupEnabled, branch.Latitude, branch.Longitude, branch.WorkingHoursNote, branch.PhotoMediaID, true,
-			branch.CreatedAt, branch.UpdatedAt)
+			branch.PickupEnabled, branch.Latitude, branch.Longitude, branch.WorkingHoursNote, branch.PhotoMediaID,
+			branch.OffersCoworking, branch.ChairCount, branch.CabinetCount, fac, branch.FacilitiesOther, cons,
+			true, branch.CreatedAt, branch.UpdatedAt)
 		if err != nil {
 			return err
 		}
@@ -87,14 +125,21 @@ func (s *Store) CreateOrgWithBranchAndOwner(ctx context.Context, org domain.Orga
 }
 
 func (s *Store) CreateBranch(ctx context.Context, branch domain.Branch) error {
-	_, err := s.pool.Exec(ctx, `
+	fac, cons, err := encodeBranchJSON(branch)
+	if err != nil {
+		return err
+	}
+	_, err = s.pool.Exec(ctx, `
 INSERT INTO branches(id, organization_id, name, city, address_line, phone, timezone, cancel_window_hours, auto_confirm, published,
-pickup_enabled, latitude, longitude, working_hours_note, photo_media_id, active, created_at, updated_at)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
+pickup_enabled, latitude, longitude, working_hours_note, photo_media_id,
+offers_coworking, chair_count, cabinet_count, facilities, facilities_other, consumables,
+active, created_at, updated_at)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)`,
 		branch.ID, branch.OrganizationID, branch.Name, branch.City, branch.AddressLine, branch.Phone, branch.Timezone,
 		branch.CancelWindowHours, branch.AutoConfirm, branch.Published,
-		branch.PickupEnabled, branch.Latitude, branch.Longitude, branch.WorkingHoursNote, branch.PhotoMediaID, true,
-		branch.CreatedAt, branch.UpdatedAt)
+		branch.PickupEnabled, branch.Latitude, branch.Longitude, branch.WorkingHoursNote, branch.PhotoMediaID,
+		branch.OffersCoworking, branch.ChairCount, branch.CabinetCount, fac, branch.FacilitiesOther, cons,
+		true, branch.CreatedAt, branch.UpdatedAt)
 	return err
 }
 
@@ -263,12 +308,20 @@ ORDER BY city, name`)
 }
 
 func (s *Store) UpdateBranch(ctx context.Context, branch domain.Branch) error {
+	fac, cons, err := encodeBranchJSON(branch)
+	if err != nil {
+		return err
+	}
 	tag, err := s.pool.Exec(ctx, `
 UPDATE branches SET name=$2, city=$3, address_line=$4, phone=$5, timezone=$6, published=$7,
-pickup_enabled=$8, latitude=$9, longitude=$10, working_hours_note=$11, photo_media_id=$12, active=$13, updated_at=$14
+pickup_enabled=$8, latitude=$9, longitude=$10, working_hours_note=$11, photo_media_id=$12,
+offers_coworking=$13, chair_count=$14, cabinet_count=$15, facilities=$16, facilities_other=$17, consumables=$18,
+active=$19, updated_at=$20
 WHERE id=$1`,
 		branch.ID, branch.Name, branch.City, branch.AddressLine, branch.Phone, branch.Timezone, branch.Published,
-		branch.PickupEnabled, branch.Latitude, branch.Longitude, branch.WorkingHoursNote, branch.PhotoMediaID, branch.Active, branch.UpdatedAt)
+		branch.PickupEnabled, branch.Latitude, branch.Longitude, branch.WorkingHoursNote, branch.PhotoMediaID,
+		branch.OffersCoworking, branch.ChairCount, branch.CabinetCount, fac, branch.FacilitiesOther, cons,
+		branch.Active, branch.UpdatedAt)
 	if err != nil {
 		return err
 	}
@@ -276,6 +329,12 @@ WHERE id=$1`,
 		return pgx.ErrNoRows
 	}
 	return nil
+}
+
+func (s *Store) CountBranchPhotos(ctx context.Context, branchID uuid.UUID) (int, error) {
+	var n int
+	err := s.pool.QueryRow(ctx, `SELECT count(*) FROM branch_photos WHERE branch_id=$1`, branchID).Scan(&n)
+	return n, err
 }
 
 // --- branch photos ---

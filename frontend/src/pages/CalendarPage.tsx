@@ -11,7 +11,7 @@ import ruLocale from '@fullcalendar/core/locales/ru'
 import type { DateSelectArg, DatesSetArg, EventClickArg, EventContentArg, EventDropArg, EventInput } from '@fullcalendar/core'
 import type { EventResizeDoneArg } from '@fullcalendar/interaction'
 import { apiRequest } from '@/shared/api/client'
-import { useAuth } from '@/features/auth/AuthProvider'
+import { hasMasterAccess, useAuth } from '@/features/auth/AuthProvider'
 import { useCabinet } from '@/shared/lib/cabinet'
 import { branchLabel } from '@/shared/lib/branch-label'
 import { appointmentStatusLabel, statusBadgeClass } from '@/shared/lib/status'
@@ -28,6 +28,7 @@ import { Modal } from '@/shared/ui/Modal'
 import { ErrorBanner } from '@/shared/ui/ErrorBanner'
 import { EmptyState } from '@/shared/ui/EmptyState'
 import { toast } from '@/shared/ui/Toast'
+import { TitleSuggestInput } from '@/shared/ui/TitleSuggestInput'
 import {
   appointmentToneClass,
   calendarColorClass,
@@ -71,6 +72,7 @@ import { CalendarMastersWeek, weekStartFromDate } from '@/pages/CalendarMastersW
 import { CalendarOwnerMasterFilter } from '@/pages/CalendarOwnerMasterFilter'
 import { ownerMasterIdsForBranch } from '@/pages/calendar-owner-masters'
 import { CalendarMobile } from '@/pages/CalendarMobile'
+import { CalendarBookingDialog } from '@/pages/CalendarBookingDialog'
 import { CalendarMoveCopyDialog } from '@/pages/CalendarMoveCopyDialog'
 import { RescheduleDialog } from '@/pages/RescheduleDialog'
 import { ScheduleEditor, type ScheduleEditorTab } from '@/features/schedule/ScheduleEditor'
@@ -293,6 +295,7 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
   selectedDateRef.current = selectedDate
   const [error, setError] = useState<unknown>(null)
   const [editorOpen, setEditorOpen] = useState(false)
+  const [bookingSlot, setBookingSlot] = useState<Date | null>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [selected, setSelected] = useState<CalendarSelection | null>(null)
   const [rescheduleOpen, setRescheduleOpen] = useState(false)
@@ -386,7 +389,7 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
   }, [embedded, readOnlyOverlay, compact, currentView])
 
   const selectedBranch = salonBranches.find((b) => b.id === branchFilter) ?? salonBranches[0]
-  const salonTimezone = resolveServiceTimezone(selectedBranch?.timezone, selectedBranch?.city)
+  const salonTimezone = resolveServiceTimezone(selectedBranch?.timezone, selectedBranch?.city || (compact ? user?.city : undefined))
 
   const effectiveRange = useMemo(() => {
     const validated = validateDisplayRange(displayRangePref.from, displayRangePref.to)
@@ -1526,6 +1529,28 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
     setEditorOpen(true)
   }
 
+  function openMobileSlot(date: Date, masterUserId?: string) {
+    if (readOnlyOverlay) return
+    const isAssignedMaster = hasMasterAccess(user) && (!masterUserId || masterUserId === user?.id)
+    if (compact && isAssignedMaster) {
+      const wallTime = new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
+      if (Date.parse(datetimeLocalToIso(wallTime, salonTimezone)) > Date.now()) {
+        setBookingSlot(date)
+        return
+      }
+    }
+    openCreateAt(date, masterUserId)
+  }
+
+  function openMasterDay(masterUserId: string) {
+    if (!compact) {
+      navigate(`/masters/${masterUserId}`)
+      return
+    }
+    setOwnerMasterIds([masterUserId])
+    changeView('timeGridDay')
+  }
+
   function submitCreate() {
     if (!blockStart || !blockEnd) return
     if (blockEnd <= blockStart) {
@@ -1783,6 +1808,21 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
     })
   }, [loading, showMobileDayList, showOwnerBoard, salonTimezone])
 
+  const titleSuggestions = useMemo(() => {
+    const fromCats = palette.map((c) => c.label)
+    const fromHistory = (blocks.data?.items ?? []).map((b) => String(b.title || '').trim()).filter(Boolean)
+    const defaults = ['Личное время', 'Перерыв', 'Задача', 'Доставка', 'Встреча']
+    const seen = new Set<string>()
+    const out: string[] = []
+    for (const t of [...defaults, ...fromCats, ...fromHistory]) {
+      const key = t.toLocaleLowerCase('ru')
+      if (!t || seen.has(key)) continue
+      seen.add(key)
+      out.push(t)
+    }
+    return out
+  }, [palette, blocks.data?.items])
+
   const colorTokenPicker = (value: string, onPick: (token: string) => void) => (
     <div className="calendar-color-token-grid" role="listbox" aria-label="Цвет">
       {CALENDAR_COLOR_TOKENS.map((token) => (
@@ -1801,7 +1841,15 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
 
   const editorForm = (
     <>
-      <div className="field"><label htmlFor="cal-block-title">Название</label><input id="cal-block-title" value={blockTitle} onChange={(e) => setBlockTitle(e.target.value)} autoFocus aria-required="true" /></div>
+      <TitleSuggestInput
+        id="cal-block-title"
+        label="Название"
+        value={blockTitle}
+        onChange={setBlockTitle}
+        suggestions={titleSuggestions}
+        autoFocus
+        required
+      />
       <div className="field">
         <label htmlFor="cal-block-cat">{isRepPlanner ? 'Категория' : 'Услуга / тип'}</label>
         <select id="cal-block-cat" value={blockCat} onChange={(e) => { setBlockCat(e.target.value); setBlockColor(normalizeCalendarColor(category(e.target.value).color, e.target.value)) }}>
@@ -1893,7 +1941,13 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
         <p className="muted">Событие только для просмотра.</p>
       ) : (
         <>
-          <div className="field"><label htmlFor="cal-edit-title">Название</label><input id="cal-edit-title" value={blockTitle} onChange={(e) => setBlockTitle(e.target.value)} /></div>
+          <TitleSuggestInput
+            id="cal-edit-title"
+            label="Название"
+            value={blockTitle}
+            onChange={setBlockTitle}
+            suggestions={titleSuggestions}
+          />
           <div className="field">
             <label htmlFor="cal-edit-cat">{isRepPlanner ? 'Категория' : 'Услуга / тип'}</label>
             <select id="cal-edit-cat" value={blockCat} onChange={(e) => setBlockCat(e.target.value)}>
@@ -2114,7 +2168,9 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
 
         {showOwnerBoard ? (
           <div className="cal-owner-schedule-head">
-            <h2 className="cal-owner-schedule-title" data-testid="calendar-owner-schedule-title">Расписание</h2>
+            <h2 className="cal-owner-schedule-title" data-testid="calendar-owner-schedule-title">
+              {compact ? selectedDate.toLocaleDateString('ru-RU', { timeZone: salonTimezone, day: 'numeric', month: 'long', weekday: 'short' }) : 'Расписание'}
+            </h2>
             <div className="cal-mobile-day-nav cal-chrome-day-nav" role="group" aria-label="Навигация по дате">
               <button
                 type="button"
@@ -2122,7 +2178,7 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
                 onClick={() => (showMastersWeek ? shiftPeriod(-1) : shiftDay(-1))}
                 aria-label="Назад"
               >
-                Назад
+                {compact ? '‹' : 'Назад'}
               </button>
               <button type="button" className="btn btn-secondary btn-compact cal-touch" data-testid="calendar-owner-today" onClick={() => goToDate(new Date())}>
                 Сегодня
@@ -2133,7 +2189,7 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
                 onClick={() => (showMastersWeek ? shiftPeriod(1) : shiftDay(1))}
                 aria-label="Вперёд"
               >
-                Вперёд
+                {compact ? '›' : 'Вперёд'}
               </button>
             </div>
           </div>
@@ -2147,18 +2203,21 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
               onClick={() => shiftPeriod(-1)}
               aria-label="Назад"
             >
-              Назад
+              ‹
             </button>
             <button type="button" className="btn btn-secondary btn-compact cal-touch" onClick={() => goToDate(new Date())}>
               Сегодня
             </button>
+            <span className="cal-mobile-day-label" aria-live="polite">
+              {selectedDate.toLocaleDateString('ru-RU', { timeZone: salonTimezone, month: 'short', day: 'numeric' })}
+            </span>
             <button
               type="button"
               className="btn btn-ghost btn-compact cal-touch"
               onClick={() => shiftPeriod(1)}
               aria-label="Вперёд"
             >
-              Вперёд
+              ›
             </button>
           </div>
         ) : null}
@@ -2206,7 +2265,8 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
             navigator.vibrate?.(10)
           }}
           onEventResize={readOnlyOverlay ? undefined : applyGridResize}
-          onCreateSlot={readOnlyOverlay ? undefined : openCreateAt}
+          onCreateSlot={readOnlyOverlay ? undefined : openMobileSlot}
+          onCreateEvent={readOnlyOverlay ? undefined : openCreateAt}
           onLongPressEmpty={readOnlyOverlay ? undefined : (d) => {
             setSheetSlot(d)
             setSheet('empty')
@@ -2248,8 +2308,9 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
             navigator.vibrate?.(10)
           }}
           onEventResize={readOnlyOverlay ? undefined : applyGridResize}
-          onCreateSlot={readOnlyOverlay ? undefined : (start, masterUserId) => openCreateAt(start, masterUserId)}
-          onMasterClick={(id) => navigate(`/masters/${id}`)}
+          onCreateSlot={readOnlyOverlay ? undefined : openMobileSlot}
+          onMasterClick={openMasterDay}
+          compact={compact}
         />
       ) : null}
 
@@ -2264,7 +2325,8 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
             openEventById(id)
             setSheet(null)
           }}
-          onMasterClick={(id) => navigate(`/masters/${id}`)}
+          onMasterClick={openMasterDay}
+          compact={compact}
         />
       ) : null}
 
@@ -2659,13 +2721,20 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
           >
             Создать блок
           </button>
-          <button type="button" className="btn btn-secondary" onClick={() => { setSheet(null); if (sheetSlot) openCreateAt(sheetSlot) }}>
-            Добавить запись
-          </button>
+          {hasMasterAccess(user) && !ownerMode && (
+            <button type="button" className="btn btn-secondary" onClick={() => { setSheet(null); if (sheetSlot) openMobileSlot(sheetSlot) }}>
+              Добавить запись
+            </button>
+          )}
           <Link className="btn btn-ghost" to="/clients" onClick={() => setSheet(null)}>Записать клиента</Link>
           <button type="button" className="btn btn-ghost" onClick={() => setSheet(null)}>Отмена</button>
         </div>
       </Drawer>
+
+      {bookingSlot && (
+        <CalendarBookingDialog token={accessToken} slot={bookingSlot} timezone={salonTimezone}
+          clients={clients.data?.items ?? []} onClose={() => setBookingSlot(null)} />
+      )}
 
       <Drawer
         open={schedulePanelOpen}

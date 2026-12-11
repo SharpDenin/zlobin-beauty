@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useLocation } from 'react-router-dom'
 import { useAuth } from '@/features/auth/AuthProvider'
 import { useMessengerOptional } from '@/features/messenger/MessengerProvider'
 import {
@@ -44,12 +45,14 @@ function looksLikePhone(q: string) {
 }
 
 export function ContactsPage() {
-  const { accessToken } = useAuth()
+  const { accessToken, user } = useAuth()
   const messenger = useMessengerOptional()
+  const location = useLocation()
   const qc = useQueryClient()
   const [q, setQ] = useState('')
   const [selected, setSelected] = useState<Contact | null>(null)
   const [addOpen, setAddOpen] = useState(false)
+  const [qrOpen, setQrOpen] = useState(() => Boolean((location.state as { openQr?: boolean } | null)?.openQr))
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [searchHits, setSearchHits] = useState<ContactSearchHit[]>([])
   const [searching, setSearching] = useState(false)
@@ -256,6 +259,9 @@ export function ContactsPage() {
             clearable
             className="contacts-search-field"
           />
+          <button className="btn btn-secondary" type="button" data-testid="contacts-my-qr" onClick={() => setQrOpen(true)}>
+            Мой QR
+          </button>
           <button className="btn btn-primary" type="button" onClick={() => setAddOpen(true)}>
             Добавить
           </button>
@@ -401,6 +407,33 @@ export function ContactsPage() {
         }
       >
         <p>Контакт исчезнет из адресной книги. Переписка сохранится.</p>
+      </Modal>
+
+      <Modal open={qrOpen} onClose={() => setQrOpen(false)} title="Мой QR для контактов" size="md">
+        {user?.id ? (
+          <div className="stack invite-qr-block" data-testid="contacts-qr-modal">
+            <p className="muted">Покажите QR — после скана откроется кнопка «Добавить в список контактов».</p>
+            {(() => {
+              const url = `${window.location.origin}/contacts/add/${user.id}?name=${encodeURIComponent(user.display_name || 'Salon-X')}`
+              return (
+                <>
+                  <img
+                    alt="QR для добавления в контакты"
+                    width={240}
+                    height={240}
+                    src={`https://api.qrserver.com/v1/create-qr-code/?size=240x240&margin=12&data=${encodeURIComponent(url)}`}
+                  />
+                  <p className="muted break-all">{url}</p>
+                  <button className="btn btn-secondary" type="button" onClick={() => void navigator.clipboard.writeText(url)}>
+                    Скопировать ссылку
+                  </button>
+                </>
+              )
+            })()}
+          </div>
+        ) : (
+          <p className="muted">Нужна авторизация</p>
+        )}
       </Modal>
     </main>
   )

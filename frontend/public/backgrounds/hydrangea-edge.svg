@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="260" height="120" viewBox="0 0 260 120">
+  <defs>
+    <path id="floret" d="M0 0C-17-1-18-15-9-17-4-18 0-13 0-6c1-8 9-14 14-9 5 5 0 14-8 15 9 2 14 9 9 14-6 6-14 1-15-9-2 9-11 13-16 7C-20 6-10-1 0 0Z" fill="#cfe6e2" fill-opacity=".08" stroke="#cfe6e2" stroke-opacity=".22" stroke-width=".75"/>
+  </defs>
+  <g>
+    <use href="#floret" transform="translate(145 31) rotate(24) scale(.8)"/>
+    <use href="#floret" transform="translate(173 17) rotate(59) scale(1.1)"/>
+    <use href="#floret" transform="translate(202 11) rotate(15) scale(.96)"/>
+    <use href="#floret" transform="translate(225 33) rotate(54) scale(1.05)"/>
+    <use href="#floret" transform="translate(245 10) rotate(8) scale(1.15)"/>
+    <use href="#floret" transform="translate(172 48) rotate(30) scale(.9)"/>
+    <use href="#floret" transform="translate(198 43) rotate(70) scale(.94)"/>
+    <use href="#floret" transform="translate(248 49) rotate(45) scale(.81)"/>
+    <use href="#floret" transform="translate(187 72) rotate(80) scale(.8)"/>
+    <use href="#floret" transform="translate(215 63) rotate(25) scale(.85)"/>
+    <use href="#floret" transform="translate(236 80) rotate(51) scale(1.02)"/>
+    <use href="#floret" transform="translate(256 105) rotate(17) scale(.9)"/>
+    <use href="#floret" transform="translate(209 95) rotate(65) scale(.8)"/>
+  </g>
+</svg>

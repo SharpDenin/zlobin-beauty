@@ -223,12 +223,14 @@ func (a *API) listChairs(w http.ResponseWriter, r *http.Request) {
 func (a *API) createChair(w http.ResponseWriter, r *http.Request) {
 	claims, _ := httpx.ClaimsFrom(r.Context())
 	var req struct {
-		OrganizationID string `json:"organization_id"`
-		BranchID       string `json:"branch_id"`
-		Name           string `json:"name"`
-		Description    string `json:"description"`
-		ListedForRent  bool   `json:"listed_for_rent"`
-		RentNote       string `json:"rent_note"`
+		OrganizationID string   `json:"organization_id"`
+		BranchID       string   `json:"branch_id"`
+		Name           string   `json:"name"`
+		Description    string   `json:"description"`
+		ListedForRent  bool     `json:"listed_for_rent"`
+		RentNote       string   `json:"rent_note"`
+		SpaceKind      string   `json:"space_kind"`
+		PhotoMediaIDs  []string `json:"photo_media_ids"`
 	}
 	if err := httpx.DecodeJSON(r, &req); err != nil {
 		httpx.WriteError(w, r, a.log, apperr.Validation("invalid json body"))
@@ -244,7 +246,16 @@ func (a *API) createChair(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, a.log, apperr.Validation("invalid branch_id"))
 		return
 	}
-	item, err := a.svc.CreateChair(r.Context(), claims.UserID, orgID, branchID, req.Name, req.Description, req.ListedForRent, req.RentNote)
+	photos, err := parseUUIDList(req.PhotoMediaIDs)
+	if err != nil {
+		httpx.WriteError(w, r, a.log, apperr.Validation("invalid photo_media_ids"))
+		return
+	}
+	item, err := a.svc.CreateChair(r.Context(), service.CreateChairInput{
+		Actor: claims.UserID, OrgID: orgID, BranchID: branchID,
+		Name: req.Name, Description: req.Description, ListedForRent: req.ListedForRent,
+		RentNote: req.RentNote, SpaceKind: req.SpaceKind, PhotoMediaIDs: photos,
+	})
 	if err != nil {
 		httpx.WriteError(w, r, a.log, err)
 		return
@@ -260,17 +271,32 @@ func (a *API) patchChair(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Name          *string `json:"name"`
-		Description   *string `json:"description"`
-		Status        *string `json:"status"`
-		ListedForRent *bool   `json:"listed_for_rent"`
-		RentNote      *string `json:"rent_note"`
+		Name          *string  `json:"name"`
+		Description   *string  `json:"description"`
+		Status        *string  `json:"status"`
+		ListedForRent *bool    `json:"listed_for_rent"`
+		RentNote      *string  `json:"rent_note"`
+		SpaceKind     *string  `json:"space_kind"`
+		PhotoMediaIDs []string `json:"photo_media_ids"`
 	}
 	if err := httpx.DecodeJSON(r, &req); err != nil {
 		httpx.WriteError(w, r, a.log, apperr.Validation("invalid json body"))
 		return
 	}
-	item, err := a.svc.UpdateChair(r.Context(), claims.UserID, id, req.Name, req.Description, req.Status, req.ListedForRent, req.RentNote)
+	in := service.UpdateChairInput{
+		Actor: claims.UserID, ChairID: id,
+		Name: req.Name, Description: req.Description, Status: req.Status,
+		ListedForRent: req.ListedForRent, RentNote: req.RentNote, SpaceKind: req.SpaceKind,
+	}
+	if req.PhotoMediaIDs != nil {
+		photos, err := parseUUIDList(req.PhotoMediaIDs)
+		if err != nil {
+			httpx.WriteError(w, r, a.log, apperr.Validation("invalid photo_media_ids"))
+			return
+		}
+		in.PhotoMediaIDs = &photos
+	}
+	item, err := a.svc.UpdateChair(r.Context(), in)
 	if err != nil {
 		httpx.WriteError(w, r, a.log, err)
 		return
@@ -284,7 +310,7 @@ func (a *API) marketplaceChairs(w http.ResponseWriter, r *http.Request) {
 	if claims != nil {
 		actor = claims.UserID
 	}
-	items, err := a.svc.ListMarketplaceChairs(r.Context(), actor)
+	items, err := a.svc.ListMarketplaceChairs(r.Context(), actor, r.URL.Query().Get("space_kind"))
 	if err != nil {
 		httpx.WriteError(w, r, a.log, err)
 		return
@@ -490,12 +516,33 @@ func chairDTOs(items []domain.SalonChair) []map[string]any {
 }
 
 func chairDTO(c domain.SalonChair) map[string]any {
+	photos := make([]string, 0, len(c.PhotoMediaIDs))
+	for _, id := range c.PhotoMediaIDs {
+		photos = append(photos, id.String())
+	}
 	return map[string]any{
 		"id": c.ID.String(), "organization_id": c.OrganizationID.String(), "branch_id": c.BranchID.String(),
 		"name": c.Name, "description": c.Description, "status": c.Status,
 		"listed_for_rent": c.ListedForRent, "rent_note": c.RentNote,
+		"space_kind": c.SpaceKind, "photo_media_ids": photos,
 		"created_at": c.CreatedAt, "updated_at": c.UpdatedAt,
 	}
+}
+
+func parseUUIDList(raw []string) ([]uuid.UUID, error) {
+	out := make([]uuid.UUID, 0, len(raw))
+	for _, s := range raw {
+		s = strings.TrimSpace(s)
+		if s == "" {
+			continue
+		}
+		id, err := uuid.Parse(s)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, nil
 }
 
 func chairPtrDTO(c *domain.SalonChair) any {

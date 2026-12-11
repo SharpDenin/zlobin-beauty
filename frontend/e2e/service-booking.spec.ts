@@ -86,7 +86,7 @@ test.describe('service-card-first booking (SVC-01 / BOOK-01)', () => {
       }
       await slot.click()
       const booking = page.locator('#mp-booking')
-      const toConfirm = booking.getByRole('button', { name: /К подтверждению|Далее/i })
+      const toConfirm = booking.getByRole('button', { name: /Проверить запись|К подтверждению|Далее/i })
       if (await toConfirm.count()) await toConfirm.first().click()
       const confirm = booking.getByRole('button', { name: /Подтвердить запись|Подтвердить|Отправить/i })
       await expect(confirm.first()).toBeVisible({ timeout: 10_000 })
@@ -288,13 +288,15 @@ test.describe('service-card-first booking (SVC-01 / BOOK-01)', () => {
     await expect(page.locator('#mp-booking')).toBeVisible({ timeout: 15_000 })
     await expect(page.getByText(fixed!.name).first()).toBeVisible({ timeout: 10_000 })
 
-    const card = page.locator('.occurrence-card').filter({ hasText: occurrence.title || 'E2E сеанс' }).first()
+    const card = page.locator('.occurrence-card, [data-testid="mp-occurrence"]').filter({ hasText: occurrence.title || 'E2E сеанс' }).first()
     await expect(card).toBeVisible({ timeout: 15_000 })
     await card.click()
     const booking = page.locator('#mp-booking')
-    await expect(booking.getByRole('heading', { name: 'Итого' })).toBeVisible({ timeout: 10_000 })
-    await booking.getByRole('button', { name: /Подтвердить запись/i }).click()
-    await expect(page.getByRole('heading', { name: 'Запись отправлена' })).toBeVisible({ timeout: 15_000 })
+    const review = booking.getByRole('button', { name: 'Проверить запись' })
+    if (await review.count()) await review.click()
+    await expect(booking.getByRole('heading', { name: /Итого|Проверка записи/ })).toBeVisible({ timeout: 10_000 })
+    await booking.getByRole('button', { name: /Подтвердить запись|Отправить заявку/i }).click()
+    await expect(page.getByRole('heading', { name: /Запись отправлена|Статус записи/ })).toBeVisible({ timeout: 15_000 })
     await expect(page.getByText(/ожидает подтверждения мастера/i).first()).toBeVisible()
 
     const client = await apiLogin(email)

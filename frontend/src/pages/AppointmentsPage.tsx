@@ -1,9 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { apiRequest } from '@/shared/api/client'
 import { userError } from '@/shared/lib/app-error'
 import { hasMasterAccess, useAuth } from '@/features/auth/AuthProvider'
+import { deviceTimeZone } from '@/shared/lib/service-timezone'
+import { datetimeLocalToIso, isoToDatetimeLocal } from '@/shared/lib/time'
 import { AppointmentCard } from '@/shared/ui/AppointmentCard'
 import { EmptyState } from '@/shared/ui/EmptyState'
 import { ErrorBanner } from '@/shared/ui/ErrorBanner'
@@ -30,7 +32,11 @@ type Appointment = {
   client_card_viewed?: boolean
   allergy_test_recommended?: boolean
   first_visit_with_master?: boolean
+  booked_for_note?: string
 }
+
+type ClientRow = { id: string; user_id: string; display_name: string }
+type MasterService = { id: string; name: string; duration_minutes: number }
 
 export function AppointmentsPage() {
   const { accessToken, user } = useAuth()
@@ -40,6 +46,13 @@ export function AppointmentsPage() {
   const [actionError, setActionError] = useState<string | null>(null)
   const [rejectId, setRejectId] = useState<string | null>(null)
   const [rejectReason, setRejectReason] = useState('Не могу принять запись')
+  const [manualOpen, setManualOpen] = useState(false)
+  const [manualClientId, setManualClientId] = useState('')
+  const [manualServiceId, setManualServiceId] = useState('')
+  const [manualStarts, setManualStarts] = useState(() =>
+    isoToDatetimeLocal(new Date(Date.now() - 60 * 60 * 1000).toISOString(), deviceTimeZone()),
+  )
+  const [manualNote, setManualNote] = useState('')
   const qc = useQueryClient()
 
   const query = useQuery({
@@ -51,6 +64,21 @@ export function AppointmentsPage() {
     },
     enabled: Boolean(accessToken),
   })
+
+  const clients = useQuery({
+    queryKey: ['clients-mine-manual'],
+    queryFn: () => apiRequest<{ items: ClientRow[] }>('/v1/clients/mine', { token: accessToken }),
+    enabled: Boolean(accessToken && canMaster && manualOpen),
+  })
+
+  const meMaster = useQuery({
+    queryKey: ['me-master-manual'],
+    queryFn: () =>
+      apiRequest<{ master: { id: string }; services: MasterService[] }>('/v1/me/master', { token: accessToken }),
+    enabled: Boolean(accessToken && canMaster && manualOpen),
+  })
+
+  const services = useMemo(() => meMaster.data?.services ?? [], [meMaster.data?.services])
 
   const unhide = useMutation({
     mutationFn: (id: string) =>
@@ -90,6 +118,34 @@ export function AppointmentsPage() {
     onError: (e) => setActionError(userError(e, 'Не удалось отклонить запись')),
   })
 
+  const manualEntry = useMutation({
+    mutationFn: () => {
+      const masterId = meMaster.data?.master.id
+      if (!masterId) throw new Error('Нет профиля мастера')
+      return apiRequest('/v1/appointments', {
+        token: accessToken,
+        body: {
+          master_id: masterId,
+          service_id: manualServiceId,
+          client_user_id: manualClientId,
+          starts_at: datetimeLocalToIso(manualStarts),
+          source: 'manual_entry',
+          complete_now: true,
+          booked_for_note: manualNote.trim() || undefined,
+        },
+      })
+    },
+    onSuccess: async () => {
+      toast.success('Запись внесена')
+      setManualOpen(false)
+      setManualNote('')
+      setActionError(null)
+      await qc.invalidateQueries({ queryKey: ['appointments'] })
+      await qc.invalidateQueries({ queryKey: ['calendar-appointments'] })
+    },
+    onError: (e) => setActionError(userError(e, 'Не удалось внести запись')),
+  })
+
   return (
     <main className="page stack">
       <PageHeader
@@ -110,14 +166,26 @@ export function AppointmentsPage() {
                 </label>
               </div>
             ) : null}
-            <button
-              type="button"
-              className={`btn btn-compact ${archive ? 'btn-primary' : 'btn-secondary'}`}
-              data-testid="appointments-archive-toggle"
-              onClick={() => setArchive((v) => !v)}
-            >
-              {archive ? 'К активным' : 'Архив'}
-            </button>
+            <div className="row gap wrap">
+              {canMaster && role === 'master' && !archive && (
+                <button
+                  type="button"
+                  className="btn btn-primary btn-compact"
+                  data-testid="appointments-manual-entry"
+                  onClick={() => { setManualOpen(true); setActionError(null) }}
+                >
+                  Внести запись
+                </button>
+              )}
+              <button
+                type="button"
+                className={`btn btn-compact ${archive ? 'btn-primary' : 'btn-secondary'}`}
+                data-testid="appointments-archive-toggle"
+                onClick={() => setArchive((v) => !v)}
+              >
+                {archive ? 'К активным' : 'Архив'}
+              </button>
+            </div>
           </div>
         }
       />
@@ -144,14 +212,19 @@ export function AppointmentsPage() {
               ? 'Скрытые записи появятся здесь.'
               : role === 'client'
                 ? 'Выберите мастера и удобное время.'
-                : 'Создайте запись в календаре — она появится здесь.'
+                : 'Внесите запись вручную или создайте в календаре.'
           }
           action={
             archive
               ? <button className="btn btn-secondary" type="button" onClick={() => setArchive(false)}>К активным</button>
               : role === 'client'
                 ? <Link className="btn btn-primary" to="/search">Найти мастера</Link>
-                : <Link className="btn btn-primary" to="/calendar">Создать запись</Link>
+                : (
+                  <div className="row gap wrap">
+                    <button className="btn btn-primary" type="button" onClick={() => setManualOpen(true)}>Внести запись</button>
+                    <Link className="btn btn-secondary" to="/calendar">Календарь</Link>
+                  </div>
+                )
           }
         />
       )}
@@ -168,7 +241,13 @@ export function AppointmentsPage() {
             to={`/appointments/${a.id}${archive ? '?from=archive' : ''}`}
             serviceName={visitGroupTitle(group)}
             personName={role === 'master' ? a.client_display_name : a.master_display_name}
-            subtitle={group.combined ? 'Визит из двух услуг' : undefined}
+            subtitle={
+              group.combined
+                ? 'Визит из двух услуг'
+                : a.booked_for_note
+                  ? `Для: ${a.booked_for_note}`
+                  : undefined
+            }
             status={a.status}
             startsAt={a.starts_at}
             locationTimezone={a.location_timezone}
@@ -250,6 +329,76 @@ export function AppointmentsPage() {
         <div className="field">
           <label htmlFor="reject-reason">Причина</label>
           <textarea id="reject-reason" value={rejectReason} onChange={(e) => setRejectReason(e.target.value)} />
+        </div>
+      </Modal>
+
+      <Modal
+        open={manualOpen}
+        onClose={() => setManualOpen(false)}
+        title="Внести запись"
+        size="md"
+        label="Ручное внесение записи"
+      >
+        <div className="stack" data-testid="manual-appointment-form">
+          <p className="muted">Для визита вне приложения — укажите клиента, услугу и время. Запись сохранится как выполненная.</p>
+          {(clients.isLoading || meMaster.isLoading) && <div className="state-box">Загрузка…</div>}
+          <div className="field">
+            <label htmlFor="manual-client">Клиент</label>
+            <select
+              id="manual-client"
+              data-testid="manual-client"
+              value={manualClientId}
+              onChange={(e) => setManualClientId(e.target.value)}
+            >
+              <option value="">Выберите клиента</option>
+              {(clients.data?.items ?? []).map((c) => (
+                <option key={c.id} value={c.user_id}>{c.display_name}</option>
+              ))}
+            </select>
+          </div>
+          <div className="field">
+            <label htmlFor="manual-service">Услуга</label>
+            <select
+              id="manual-service"
+              data-testid="manual-service"
+              value={manualServiceId}
+              onChange={(e) => setManualServiceId(e.target.value)}
+            >
+              <option value="">Выберите услугу</option>
+              {services.map((s) => (
+                <option key={s.id} value={s.id}>{s.name}</option>
+              ))}
+            </select>
+          </div>
+          <div className="field">
+            <label htmlFor="manual-starts">Дата и время</label>
+            <input
+              id="manual-starts"
+              data-testid="manual-starts"
+              type="datetime-local"
+              value={manualStarts}
+              onChange={(e) => setManualStarts(e.target.value)}
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="manual-note">Комментарий</label>
+            <input
+              id="manual-note"
+              data-testid="manual-note"
+              value={manualNote}
+              onChange={(e) => setManualNote(e.target.value)}
+              placeholder="Необязательно"
+            />
+          </div>
+          <button
+            className="btn btn-primary"
+            type="button"
+            data-testid="manual-submit"
+            disabled={manualEntry.isPending || !manualClientId || !manualServiceId || !manualStarts || !meMaster.data?.master.id}
+            onClick={() => manualEntry.mutate()}
+          >
+            {manualEntry.isPending ? 'Сохраняем…' : 'Сохранить запись'}
+          </button>
         </div>
       </Modal>
     </main>

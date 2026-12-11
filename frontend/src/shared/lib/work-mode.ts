@@ -28,6 +28,13 @@ export type WorkModeInterval = {
   city?: GeoCity | null
 }
 
+export type SpaceKind = 'chair' | 'cabinet'
+
+export const SPACE_KIND_LABELS: Record<SpaceKind, string> = {
+  chair: 'Место',
+  cabinet: 'Кабинет',
+}
+
 export type SalonChair = {
   id: string
   organization_id: string
@@ -37,6 +44,8 @@ export type SalonChair = {
   status: string
   listed_for_rent: boolean
   rent_note: string
+  space_kind?: SpaceKind
+  photo_media_ids?: string[]
 }
 
 export type ChairLease = {

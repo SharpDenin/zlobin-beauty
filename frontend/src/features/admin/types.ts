@@ -11,6 +11,22 @@ export type AdminUser = {
   subscription?: { plan: string; status: string; trial_ends_at?: string; paid_until?: string }
 }
 
+export type AdminMigration = {
+  id: string
+  status: string
+  source_url: string
+  comment: string
+  amount_rub: number
+  draft_user_id: string
+  admin_notes?: string
+  created_at: string
+  updated_at?: string
+  claimed_at?: string | null
+  claim_url?: string
+  claim_expires_at?: string
+  draft_user?: AdminUser
+}
+
 export type AdminOrg = {
   id: string
   name: string

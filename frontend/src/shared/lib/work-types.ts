@@ -9,13 +9,14 @@ export const WORK_TYPE_ALIASES: Record<string, string> = {
 }
 
 const LABELS: Record<string, string> = {
-  private_practice: 'Частный мастер',
+  private_practice: 'Свободный мастер',
   percentage_based: 'На процентах',
   mobile_service: 'Выездной мастер',
   chair_rental: 'На аренде',
+  coworking: 'На коворкинге',
   // Legacy display only (not selectable)
-  independent: 'Частный мастер',
-  private_master: 'Частный мастер',
+  independent: 'Свободный мастер',
+  private_master: 'Свободный мастер',
   mobile_master: 'Выездной мастер',
   renter: 'На аренде',
   chair_master: 'На аренде',
@@ -49,6 +50,11 @@ export const CANONICAL_WORK_TYPE_OPTIONS = [
     value: 'chair_rental',
     label: LABELS.chair_rental,
     description: 'Арендуете рабочее место (кресло) в салоне.',
+  },
+  {
+    value: 'coworking',
+    label: LABELS.coworking,
+    description: 'Работаете в коворкинге / общем пространстве с другими мастерами.',
   },
 ] as const
 

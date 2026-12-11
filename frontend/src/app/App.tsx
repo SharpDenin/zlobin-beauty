@@ -12,6 +12,7 @@ import { VerifyEmailPage } from '@/pages/VerifyEmailPage'
 import { InvitePage } from '@/pages/InvitePage'
 import { InviteClientAcceptPage } from '@/pages/InviteClientAcceptPage'
 import { InviteClientPage } from '@/pages/InviteClientPage'
+import { ContactAddPage } from '@/pages/ContactAddPage'
 import { HomePage } from '@/pages/HomePage'
 import { SearchPage } from '@/pages/SearchPage'
 import { MasterPage } from '@/pages/MasterPage'
@@ -38,6 +39,8 @@ import { RepPage } from '@/pages/RepPage'
 import { AdminCatalogsPage } from '@/pages/AdminCatalogsPage'
 import { AdminDashboardPage } from '@/features/admin/AdminDashboardPage'
 import { AdminUserDetailPage, AdminUsersPage } from '@/features/admin/AdminUsersPage'
+import { AdminMigrationDetailPage, AdminMigrationsPage } from '@/features/admin/AdminMigrationsPage'
+import { MigrateClaimPage } from '@/pages/MigrateClaimPage'
 import {
   AdminAppointmentDetailPage,
   AdminAppointmentsPage,
@@ -124,11 +127,13 @@ export function App() {
           <Routes>
             <Route path="/login" element={<LoginRoute />} />
             <Route path="/register" element={<RegisterPage />} />
+            <Route path="/migrate/claim/:token" element={<MigrateClaimPage />} />
             <Route path="/forgot-password" element={<ForgotPasswordPage />} />
             <Route path="/reset-password" element={<ResetPasswordPage />} />
             <Route path="/verify-email" element={<VerifyEmailPage />} />
             <Route path="/invite/client/:token" element={<InviteClientAcceptPage />} />
             <Route path="/invite/:token" element={<InvitePage />} />
+            <Route path="/contacts/add/:userId" element={<ContactAddPage />} />
             <Route element={<RequireAuth />}>
               <Route element={<AppShell />}>
                 <Route path="/" element={<HomePage />} />
@@ -178,6 +183,8 @@ export function App() {
                   <Route path="/admin" element={<AdminDashboardPage />} />
                   <Route path="/admin/users" element={<AdminUsersPage />} />
                   <Route path="/admin/users/:id" element={<AdminUserDetailPage />} />
+                  <Route path="/admin/migrations" element={<AdminMigrationsPage />} />
+                  <Route path="/admin/migrations/:id" element={<AdminMigrationDetailPage />} />
                   <Route path="/admin/organizations" element={<AdminOrganizationsPage />} />
                   <Route path="/admin/organizations/:id" element={<AdminOrganizationDetailPage />} />
                   <Route path="/admin/masters" element={<AdminMastersPage />} />

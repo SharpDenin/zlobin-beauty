@@ -266,9 +266,9 @@ export function cabinetLabel(kind: CabinetKind) {
     case 'platform_admin':
       return 'Администрирование платформы'
     case 'supplier':
-      return 'Поставщик'
+      return 'Руководитель поставщика'
     case 'supplier_rep':
-      return 'Представитель'
+      return 'Торговый представитель'
     case 'salon_owner':
       return 'Владелец салона'
     case 'chain_owner':
@@ -276,13 +276,13 @@ export function cabinetLabel(kind: CabinetKind) {
     case 'salon_admin':
       return 'Администратор салона'
     case 'chair_master':
-      return 'Коворкинг рабочего места'
+      return 'На аренде'
     case 'mobile_master':
       return 'Выездной мастер'
     case 'salon_employee':
       return 'Мастер салона'
     case 'private_master':
-      return 'Частный мастер'
+      return 'Свободный мастер'
     default:
       return 'Salon-X'
   }
@@ -374,6 +374,7 @@ export function navForCabinet(
     const primary: NavLink[] = [
       { to: '/admin', label: 'Сводка', end: true },
       { to: '/admin/users', label: 'Пользователи' },
+      { to: '/admin/migrations', label: 'Переносы' },
       { to: '/admin/organizations', label: 'Организации' },
       { to: '/more', label: 'Ещё' },
     ]
@@ -555,7 +556,7 @@ export function navForCabinet(
   const salonChildren: NavLink[] = []
   if (check('staff')) {
     salonChildren.push({ to: '/staff', label: 'Команда' })
-    salonChildren.push({ to: '/staff/invite', label: 'Пригласить мастера' })
+    salonChildren.push({ to: '/staff?invite=1', label: 'Пригласить мастера' })
   }
   if (check('salon_settings')) salonChildren.push({ to: '/salon/settings', label: 'Настройки салона' })
   salonChildren.push({ to: '/chairs', label: 'Коворкинг рабочего места' })

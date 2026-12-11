@@ -22,6 +22,7 @@ type Props = {
   loading?: boolean
   onEventClick: (id: string) => void
   onMasterClick?: (masterUserId: string) => void
+  compact?: boolean
 }
 
 const WEEKDAY_LABELS = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'] as const
@@ -81,6 +82,7 @@ export function CalendarMastersWeek({
   loading,
   onEventClick,
   onMasterClick,
+  compact,
 }: Props) {
   const days = useMemo(() => {
     const start = startOfWeekMonday(weekStart, timezone)
@@ -147,7 +149,7 @@ export function CalendarMastersWeek({
                   className="cal-masters-week-master-btn cal-touch"
                   data-testid={`calendar-master-open-${m.userId}`}
                   onClick={() => onMasterClick?.(m.userId)}
-                  aria-label={`Открыть карточку мастера ${m.name}`}
+                  aria-label={compact ? `Открыть день мастера ${m.name}` : `Открыть карточку мастера ${m.name}`}
                 >
                   {m.photoUrl ? (
                     <img className="cal-masters-avatar" src={m.photoUrl} alt="" loading="lazy" decoding="async" />

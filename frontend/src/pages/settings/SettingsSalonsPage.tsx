@@ -189,6 +189,27 @@ export function SettingsSalonsPage() {
   )
 }
 
+type OrgClosePreflight = {
+  organization_id: string
+  organization_name: string
+  status: string
+  published: boolean
+  already_closed: boolean
+  active_branches: number
+  future_appointments: number
+  masters_affected: number
+  can_close: boolean
+  blockers: Array<{ code: string; label: string; count: number; href?: string }>
+}
+
+type OrgCloseResult = {
+  organization_id: string
+  status: string
+  published: boolean
+  branches_closed: number
+  cancelled_appointments: number
+}
+
 function SalonManagePanel({
   item,
   token,
@@ -206,11 +227,20 @@ function SalonManagePanel({
   const [branchCity, setBranchCity] = useState(item.organization.city || 'Красноярск')
   const [branchAddress, setBranchAddress] = useState(item.organization.address_line || '')
   const [branchPhone, setBranchPhone] = useState('')
+  const [closeOrgOpen, setCloseOrgOpen] = useState(false)
+  const [confirmCloseOrg, setConfirmCloseOrg] = useState(false)
+  const [closeOrgResult, setCloseOrgResult] = useState<OrgCloseResult | null>(null)
 
   const orgReady = useQuery({
     queryKey: ['org-readiness', orgId],
     queryFn: () => apiRequest<Readiness>(`/v1/organizations/${orgId}/readiness`, { token }),
     enabled: Boolean(token && orgId),
+  })
+
+  const orgCloseInfo = useQuery({
+    queryKey: ['org-close-preflight', orgId],
+    queryFn: () => apiRequest<OrgClosePreflight>(`/v1/organizations/${orgId}/close/preflight`, { token }),
+    enabled: Boolean(token && orgId && closeOrgOpen && !closeOrgResult),
   })
 
   const publishOrg = useMutation({
@@ -250,6 +280,34 @@ function SalonManagePanel({
     },
     onError: (e) => setError(formatUserError(e, 'Не удалось создать филиал')),
   })
+
+  const closeOrg = useMutation({
+    mutationFn: () =>
+      apiRequest<OrgCloseResult>(`/v1/organizations/${orgId}/close`, {
+        method: 'POST',
+        token,
+      }),
+    onSuccess: async (res) => {
+      setCloseOrgResult(res)
+      setError(null)
+      toast.success('Салон закрыт')
+    },
+    onError: (e) => setError(formatUserError(e, 'Не удалось закрыть салон')),
+  })
+
+  const orgPf = orgCloseInfo.data
+  const orgBlocked = (orgPf?.blockers?.length ?? 0) > 0 || orgPf?.can_close === false
+
+  function dismissCloseOrgModal() {
+    const done = closeOrgResult?.status === 'closed'
+    setCloseOrgOpen(false)
+    setConfirmCloseOrg(false)
+    setCloseOrgResult(null)
+    if (done) {
+      void onChanged()
+      onClose()
+    }
+  }
 
   return (
     <div className="card stack" data-testid="settings-salon-manage">
@@ -330,6 +388,98 @@ function SalonManagePanel({
           Создать филиал
         </button>
       </div>
+
+      <div className="stack-sm" data-testid="settings-close-salon-block">
+        <h4>Закрыть салон</h4>
+        <p className="muted">Все филиалы будут закрыты, салон снят с публикации. История сохранится.</p>
+        <button
+          type="button"
+          className="btn btn-secondary"
+          data-testid="settings-close-salon"
+          onClick={() => { setCloseOrgOpen(true); setConfirmCloseOrg(false); setCloseOrgResult(null); setError(null) }}
+        >
+          Закрыть салон
+        </button>
+      </div>
+
+      <Modal
+        open={closeOrgOpen}
+        onClose={dismissCloseOrgModal}
+        title="Закрытие салона"
+        size="md"
+        closeOnBackdrop={!closeOrg.isPending}
+      >
+        {orgCloseInfo.isLoading && !closeOrgResult && <div className="state-box">Проверяем последствия…</div>}
+        {orgCloseInfo.isError && !closeOrgResult && (
+          <ErrorBanner error={orgCloseInfo.error} fallbackTitle="Не удалось загрузить проверку" />
+        )}
+        {orgPf && !closeOrgResult && (
+          <div className="stack" data-testid="org-close-preflight">
+            <p>
+              Салон <strong style={{ overflowWrap: 'anywhere' }}>{orgPf.organization_name}</strong>
+            </p>
+            <ul className="stack-sm" style={{ margin: 0, paddingLeft: 18 }}>
+              <li>Активных филиалов: {orgPf.active_branches}</li>
+              <li>Будущих записей к отмене: {orgPf.future_appointments}</li>
+              <li>Затронутых мастеров: {orgPf.masters_affected}</li>
+            </ul>
+            {orgBlocked && (orgPf.blockers?.length ?? 0) > 0 && (
+              <div className="stack-sm" data-testid="org-close-blockers">
+                <p className="muted">Закрытие недоступно, пока не завершены операции:</p>
+                <ul style={{ margin: 0, paddingLeft: 18 }}>
+                  {orgPf.blockers.map((b) => (
+                    <li key={b.code}>
+                      {b.label}: {b.count}
+                      {b.href ? <>{' '}<Link to={b.href}>Открыть</Link></> : null}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {!orgBlocked && orgPf.can_close && (
+              <label className="row gap" style={{ alignItems: 'flex-start' }}>
+                <input
+                  type="checkbox"
+                  data-testid="org-close-confirm"
+                  checked={confirmCloseOrg}
+                  onChange={(e) => setConfirmCloseOrg(e.target.checked)}
+                  style={{ marginTop: 4, minWidth: 20, minHeight: 20 }}
+                />
+                <span>
+                  Понимаю: все филиалы будут закрыты, будущие записи отменены, салон станет недоступен. Данные сохранятся.
+                </span>
+              </label>
+            )}
+            {orgPf.already_closed && <p className="muted">Салон уже закрыт.</p>}
+          </div>
+        )}
+        {closeOrgResult && (
+          <div className="stack-sm" data-testid="org-close-result">
+            <p className="state-box success" role="status">
+              Салон закрыт. Филиалов закрыто: {closeOrgResult.branches_closed}
+              {closeOrgResult.cancelled_appointments
+                ? `. Отменено записей: ${closeOrgResult.cancelled_appointments}`
+                : ''}
+            </p>
+          </div>
+        )}
+        <div className="row gap wrap" style={{ marginTop: 12 }}>
+          <button type="button" className="btn btn-secondary" onClick={dismissCloseOrgModal} disabled={closeOrg.isPending}>
+            {closeOrgResult ? 'Готово' : 'Отмена'}
+          </button>
+          {!closeOrgResult && !orgBlocked && orgPf?.can_close && (
+            <button
+              type="button"
+              className="btn btn-primary"
+              data-testid="org-close-submit"
+              disabled={!confirmCloseOrg || closeOrg.isPending}
+              onClick={() => closeOrg.mutate()}
+            >
+              {closeOrg.isPending ? 'Закрываем…' : 'Закрыть салон'}
+            </button>
+          )}
+        </div>
+      </Modal>
     </div>
   )
 }

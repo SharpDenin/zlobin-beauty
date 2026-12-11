@@ -67,20 +67,28 @@ type UpdateOrgInput struct {
 }
 
 type UpdateBranchInput struct {
-	ActorID          uuid.UUID
-	BranchID         uuid.UUID
-	Name             *string
-	City             *string
-	AddressLine      *string
-	Phone            *string
-	Timezone         *string
-	Published        *bool
-	PickupEnabled    *bool
-	Latitude         *float64
-	Longitude        *float64
-	WorkingHoursNote *string
-	PhotoMediaID     *uuid.UUID
-	ClearPhotoMedia  bool
+	ActorID           uuid.UUID
+	BranchID          uuid.UUID
+	Name              *string
+	City              *string
+	AddressLine       *string
+	Phone             *string
+	Timezone          *string
+	Published         *bool
+	PickupEnabled     *bool
+	Latitude          *float64
+	Longitude         *float64
+	WorkingHoursNote  *string
+	PhotoMediaID      *uuid.UUID
+	ClearPhotoMedia   bool
+	OffersCoworking   *bool
+	ChairCount        *int
+	CabinetCount      *int
+	Facilities        map[string]bool
+	FacilitiesOther   *string
+	Consumables       *domain.BranchConsumables
+	SetFacilities     bool
+	SetConsumables    bool
 }
 
 func (s *Service) Create(ctx context.Context, in CreateOrgInput) (*OrgBundle, error) {
@@ -572,6 +580,67 @@ func (s *Service) UpdateBranch(ctx context.Context, in UpdateBranchInput) (*doma
 	} else if in.PhotoMediaID != nil {
 		b.PhotoMediaID = in.PhotoMediaID
 	}
+	if in.OffersCoworking != nil {
+		b.OffersCoworking = *in.OffersCoworking
+	}
+	if in.ChairCount != nil {
+		if *in.ChairCount < 0 {
+			return nil, apperr.Validation("chair_count must be >= 0")
+		}
+		b.ChairCount = *in.ChairCount
+	}
+	if in.CabinetCount != nil {
+		if *in.CabinetCount < 0 {
+			return nil, apperr.Validation("cabinet_count must be >= 0")
+		}
+		b.CabinetCount = *in.CabinetCount
+	}
+	if in.SetFacilities {
+		b.Facilities = in.Facilities
+		if b.Facilities == nil {
+			b.Facilities = map[string]bool{}
+		}
+	}
+	if in.FacilitiesOther != nil {
+		b.FacilitiesOther = strings.TrimSpace(*in.FacilitiesOther)
+	}
+	if in.SetConsumables && in.Consumables != nil {
+		c := *in.Consumables
+		if c.Custom == nil {
+			c.Custom = []string{}
+		}
+		cleaned := make([]string, 0, len(c.Custom))
+		for _, item := range c.Custom {
+			item = strings.TrimSpace(item)
+			if item != "" {
+				cleaned = append(cleaned, item)
+			}
+		}
+		c.Custom = cleaned
+		b.Consumables = c
+	}
+	if b.OffersCoworking {
+		if b.ChairCount < 1 && b.CabinetCount < 1 {
+			return nil, apperr.Validation("укажите количество кресел или кабинетов для коворкинга")
+		}
+		hasFacility := false
+		for _, on := range b.Facilities {
+			if on {
+				hasFacility = true
+				break
+			}
+		}
+		if !hasFacility && strings.TrimSpace(b.FacilitiesOther) == "" {
+			return nil, apperr.Validation("укажите состав помещения (санузел, подсобка и т.д.)")
+		}
+		photos, err := s.store.CountBranchPhotos(ctx, b.ID)
+		if err != nil {
+			return nil, apperr.Internal(err)
+		}
+		if photos < 1 && b.PhotoMediaID == nil {
+			return nil, apperr.Validation("добавьте хотя бы одно фото филиала для коворкинга")
+		}
+	}
 	b.UpdatedAt = s.now().UTC()
 	if err := s.store.UpdateBranch(ctx, *b); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -580,6 +649,38 @@ func (s *Service) UpdateBranch(ctx context.Context, in UpdateBranchInput) (*doma
 		return nil, apperr.Internal(err)
 	}
 	return b, nil
+}
+
+// BranchCoworkingReady reports whether the branch may list coworking spaces.
+func (s *Service) BranchCoworkingReady(ctx context.Context, branchID uuid.UUID) (bool, error) {
+	b, err := s.store.GetBranch(ctx, branchID)
+	if err != nil {
+		return false, apperr.Internal(err)
+	}
+	if b == nil {
+		return false, apperr.NotFound("branch not found")
+	}
+	if !b.OffersCoworking {
+		return false, nil
+	}
+	if b.ChairCount < 1 && b.CabinetCount < 1 {
+		return false, nil
+	}
+	hasFacility := false
+	for _, on := range b.Facilities {
+		if on {
+			hasFacility = true
+			break
+		}
+	}
+	if !hasFacility && strings.TrimSpace(b.FacilitiesOther) == "" {
+		return false, nil
+	}
+	photos, err := s.store.CountBranchPhotos(ctx, b.ID)
+	if err != nil {
+		return false, apperr.Internal(err)
+	}
+	return photos > 0 || b.PhotoMediaID != nil, nil
 }
 
 func (s *Service) ListPickupBranches(ctx context.Context, city string) ([]domain.Branch, error) {

@@ -40,6 +40,8 @@ func main() {
 	})
 
 	mux.Handle("/v1/auth/", identity)
+	mux.Handle("/v1/account-migrations", identity)
+	mux.Handle("/v1/account-migrations/", identity)
 	mux.Handle("/v1/me/subscription", identity)
 	mux.Handle("/v1/me/subscription/", identity)
 	mux.Handle("/v1/me/referral-progress", identity)
@@ -55,7 +57,7 @@ func main() {
 	mux.Handle("/v1/admin/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
 		switch {
-		case p == "/v1/admin/stats" || strings.HasPrefix(p, "/v1/admin/users") || strings.HasPrefix(p, "/v1/admin/audit-log"):
+		case p == "/v1/admin/stats" || strings.HasPrefix(p, "/v1/admin/users") || strings.HasPrefix(p, "/v1/admin/audit-log") || strings.HasPrefix(p, "/v1/admin/account-migrations"):
 			identity.ServeHTTP(w, r)
 		case strings.HasPrefix(p, "/v1/admin/organizations") || strings.HasPrefix(p, "/v1/admin/suppliers"):
 			organizations.ServeHTTP(w, r)

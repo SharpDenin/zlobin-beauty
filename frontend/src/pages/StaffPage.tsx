@@ -1,19 +1,34 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { apiRequest } from '@/shared/api/client'
 import { formatUserError } from '@/shared/lib/app-error'
 import { useAuth } from '@/features/auth/AuthProvider'
 import { useCabinet } from '@/shared/lib/cabinet'
 import { useBuyerOrg } from '@/shared/lib/commerce'
+import { inviteRoleLabel, inviteStatusLabel } from '@/shared/lib/invite-status'
 import { statusBadgeClass } from '@/shared/lib/status'
 import { Hint } from '@/shared/ui/Hint'
 import { ErrorBanner } from '@/shared/ui/ErrorBanner'
+import { Modal } from '@/shared/ui/Modal'
+import { Drawer } from '@/shared/ui/Drawer'
 import { TimeSelect } from '@/shared/ui/TimeSelect'
 import { toast } from '@/shared/ui/Toast'
 
 type Member = { id: string; user_id?: string; role: string; status: string }
 type HoursItem = { weekday: number; start_minute: number; end_minute: number }
+type InviteRow = {
+  id: string
+  role: string
+  expires_at: string
+  max_uses: number
+  use_count: number
+  revoked_at?: string | null
+  created_at: string
+  status: string
+  accepted_at?: string
+  accepted_display_name?: string
+}
 
 const WEEKDAYS = ['Вс', 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб']
 
@@ -25,20 +40,56 @@ function timeToMinutes(v: string) {
   return (h || 0) * 60 + (m || 0)
 }
 
+function roleLabel(role: string) {
+  if (role === 'owner') return 'Владелец'
+  if (role === 'admin') return 'Администратор'
+  return 'Мастер'
+}
+
 export function StaffPage() {
   const { accessToken } = useAuth()
   const qc = useQueryClient()
   const cabinet = useCabinet()
   const { buyerOrgId, buyerOrg, orgs } = useBuyerOrg()
+  const [searchParams, setSearchParams] = useSearchParams()
+  const [inviteOpen, setInviteOpen] = useState(() => searchParams.get('invite') === '1')
   const [inviteEmail, setInviteEmail] = useState('')
   const [inviteRole, setInviteRole] = useState('master')
   const [error, setError] = useState<string | null>(null)
   const [ok, setOk] = useState<string | null>(null)
-  const [scheduleUserId, setScheduleUserId] = useState<string | null>(null)
+  const [selectedMember, setSelectedMember] = useState<Member | null>(null)
   const [hoursDraft, setHoursDraft] = useState<Array<{ weekday: number; start: string; end: string; enabled: boolean }>>(
     [1, 2, 3, 4, 5].map((d) => ({ weekday: d, start: '10:00', end: '19:00', enabled: true })),
   )
   const [dayOff, setDayOff] = useState('')
+  const [activeUrl, setActiveUrl] = useState<string | null>(null)
+  const [inviteTab, setInviteTab] = useState<'qr' | 'email'>('qr')
+
+  const scheduleUserId = selectedMember?.role === 'master' ? selectedMember.user_id ?? null : null
+
+  useEffect(() => {
+    if (searchParams.get('invite') === '1') {
+      setInviteOpen(true)
+    }
+  }, [searchParams])
+
+  function openInvite() {
+    setInviteOpen(true)
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev)
+      next.set('invite', '1')
+      return next
+    }, { replace: true })
+  }
+
+  function closeInvite() {
+    setInviteOpen(false)
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev)
+      next.delete('invite')
+      return next
+    }, { replace: true })
+  }
 
   const staff = useQuery({
     queryKey: ['staff', buyerOrgId],
@@ -82,6 +133,12 @@ export function StaffPage() {
     if (m.role !== 'master') return true
     const bid = m.user_id ? branchByUser[m.user_id] : ''
     return !bid || bid === selectedBranchId
+  })
+
+  const invites = useQuery({
+    queryKey: ['salon-invites', buyerOrgId],
+    queryFn: () => apiRequest<{ items: InviteRow[] }>(`/v1/organizations/${buyerOrgId}/invites`, { token: accessToken }),
+    enabled: Boolean(accessToken && buyerOrgId && inviteOpen),
   })
 
   const hoursQ = useQuery({
@@ -152,6 +209,35 @@ export function StaffPage() {
     onError: (e) => setError(formatUserError(e, 'Не удалось пригласить')),
   })
 
+  const createQr = useMutation({
+    mutationFn: () =>
+      apiRequest<{ url: string; token: string; id?: string }>(`/v1/organizations/${buyerOrgId}/invites`, {
+        token: accessToken,
+        body: { role: 'master', hours: 72, max_uses: 1 },
+      }),
+    onSuccess: async (res) => {
+      setActiveUrl(res.url)
+      setOk('QR создан. Одноразовый, действует 72 часа.')
+      setError(null)
+      await qc.invalidateQueries({ queryKey: ['salon-invites', buyerOrgId] })
+    },
+    onError: (e) => setError(formatUserError(e, 'Не удалось создать приглашение')),
+  })
+
+  const revoke = useMutation({
+    mutationFn: (inviteId: string) =>
+      apiRequest(`/v1/organizations/${buyerOrgId}/invites/${inviteId}/revoke`, {
+        method: 'POST',
+        token: accessToken,
+      }),
+    onSuccess: async () => {
+      setOk('Приглашение отозвано')
+      setActiveUrl(null)
+      await qc.invalidateQueries({ queryKey: ['salon-invites', buyerOrgId] })
+    },
+    onError: (e) => setError(formatUserError(e, 'Не удалось отозвать приглашение')),
+  })
+
   const disable = useMutation({
     mutationFn: (userId: string) =>
       apiRequest(`/v1/organizations/${buyerOrgId}/staff/disable`, {
@@ -160,6 +246,8 @@ export function StaffPage() {
       }),
     onSuccess: async () => {
       await qc.invalidateQueries({ queryKey: ['staff'] })
+      setSelectedMember(null)
+      toast.success('Сотрудник отключён')
     },
   })
 
@@ -177,105 +265,250 @@ export function StaffPage() {
   if (orgs.isLoading) return <main className="page"><div className="state-box">Загрузка…</div></main>
   if (!buyerOrgId) return <main className="page"><div className="empty-state"><h2>Нужен салон</h2></div></main>
 
+  const inviteItems = invites.data?.items ?? []
+  const activeInvites = inviteItems.filter((i) => i.status === 'active')
+  const memberName = selectedMember
+    ? (nameByUser[selectedMember.user_id ?? ''] || roleLabel(selectedMember.role))
+    : ''
+
   return (
     <main className="page stack">
-      <h1>Команда салона <Hint id="owner-staff" title="Команда">Приглашайте мастеров и администраторов. Расписание сотрудника открывается здесь, без входа в чужой профиль.</Hint></h1>
-      <p className="muted" data-testid="staff-branch-context">{buyerOrg?.organization.name}{cabinet.selectedBranch ? ` · ${cabinet.selectedBranch.name}` : ''}</p>
+      <div className="row between wrap gap">
+        <div className="stack-sm">
+          <h1>Команда салона <Hint id="owner-staff" title="Команда">Состав салона. Приглашение — по кнопке, карточка сотрудника открывается по нажатию.</Hint></h1>
+          <p className="muted" data-testid="staff-branch-context">{buyerOrg?.organization.name}{cabinet.selectedBranch ? ` · ${cabinet.selectedBranch.name}` : ''}</p>
+        </div>
+        <button className="btn btn-primary" type="button" data-testid="open-invite-master" onClick={openInvite}>
+          Пригласить
+        </button>
+      </div>
       {cabinet.can('salon_settings') && (
         <p><Link to="/salon/settings">Настройки салона и контакты клиентов</Link></p>
       )}
-      {error && <ErrorBanner error={error} />}
-      {ok && <div className="state-box success">{ok}</div>}
-      <section className="card stack">
-        <h2>Пригласить мастера по QR</h2>
-        <p className="muted">Отдельный экран с крупным QR: мастер регистрируется и сразу попадает в ваш салон.</p>
-        <Link className="btn btn-primary" to="/staff/invite" data-testid="open-invite-master">Открыть страницу приглашения</Link>
-      </section>
-      <section className="card stack">
-        <h2>Добавить сотрудника по email</h2>
-        <p className="muted">Приглашение по email уже зарегистрированного пользователя.</p>
-        <div className="field">
-          <label htmlFor="invite-email">Email</label>
-          <input id="invite-email" value={inviteEmail} onChange={(e) => setInviteEmail(e.target.value)} placeholder="admin1@demo.local" />
-        </div>
-        <div className="field">
-          <label htmlFor="invite-role">Роль</label>
-          <select id="invite-role" value={inviteRole} onChange={(e) => setInviteRole(e.target.value)}>
-            <option value="master">Мастер</option>
-            <option value="admin">Администратор</option>
-          </select>
-        </div>
-        <button className="btn btn-primary" type="button" disabled={invite.isPending || inviteEmail.trim().length < 5} onClick={() => invite.mutate()}>
-          Пригласить
-        </button>
-      </section>
+      {error && !inviteOpen && !selectedMember && <ErrorBanner error={error} />}
+      {ok && !inviteOpen && !selectedMember && <div className="state-box success">{ok}</div>}
+
       <div className="list">
-        {visibleStaff.map((m) => (
-          <article key={m.id} className="list-item row between">
-            <div>
-              <strong>{nameByUser[m.user_id ?? ''] || (m.role === 'owner' ? 'Владелец' : m.role === 'admin' ? 'Администратор' : 'Мастер')}</strong>
-              <p className="muted">
-                {m.role === 'owner' ? 'Владелец' : m.role === 'admin' ? 'Администратор' : 'Мастер'}
-                {' · '}
-                <span className={`badge ${statusBadgeClass(m.status)}`}>{m.status === 'active' ? 'Активен' : 'Отключён'}</span>
-              </p>
-            </div>
-            <div className="row">
-              {m.role === 'master' && m.user_id && (
-                <button className="btn btn-secondary btn-compact" type="button" onClick={() => setScheduleUserId(m.user_id!)}>Расписание</button>
-              )}
-              {m.status === 'active' && m.role !== 'owner' && m.user_id && (
-                <button className="btn btn-secondary btn-compact" type="button" onClick={() => disable.mutate(m.user_id!)}>Отключить</button>
-              )}
-            </div>
-          </article>
-        ))}
+        {staff.isLoading && <div className="state-box">Загрузка…</div>}
+        {!staff.isLoading && visibleStaff.length === 0 && (
+          <div className="empty-state">
+            <h2>Пока никого нет</h2>
+            <p className="muted">Пригласите мастера по QR или добавьте сотрудника по email.</p>
+          </div>
+        )}
+        {visibleStaff.map((m) => {
+          const name = nameByUser[m.user_id ?? ''] || roleLabel(m.role)
+          return (
+            <article
+              key={m.id}
+              className="list-item row between"
+              role="button"
+              tabIndex={0}
+              data-testid={`staff-member-${m.user_id ?? m.id}`}
+              onClick={() => { setSelectedMember(m); setError(null); setOk(null) }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault()
+                  setSelectedMember(m)
+                  setError(null)
+                  setOk(null)
+                }
+              }}
+            >
+              <div>
+                <strong>{name}</strong>
+                <p className="muted">
+                  {roleLabel(m.role)}
+                  {' · '}
+                  <span className={`badge ${statusBadgeClass(m.status)}`}>{m.status === 'active' ? 'Активен' : 'Отключён'}</span>
+                </p>
+              </div>
+              <span className="muted" aria-hidden="true">›</span>
+            </article>
+          )
+        })}
       </div>
 
-      {scheduleUserId && (
-        <section className="card stack" data-testid="staff-schedule">
-          <div className="row between">
-            <h2>Расписание · {nameByUser[scheduleUserId] || 'Мастер'}</h2>
-            <button className="btn btn-secondary btn-compact" type="button" onClick={() => setScheduleUserId(null)}>Закрыть</button>
+      <Modal
+        open={inviteOpen}
+        onClose={closeInvite}
+        size="lg"
+        title="Пригласить в команду"
+        label="Приглашение в команду"
+      >
+        <div className="stack" data-testid="invite-master-page">
+          {error && <ErrorBanner error={error} />}
+          {ok && <div className="state-box success" role="status">{ok}</div>}
+
+          <div className="segmented segmented--2" role="group" aria-label="Способ приглашения">
+            <label className={inviteTab === 'qr' ? 'is-active' : ''}>
+              <input type="radio" name="invite-tab" checked={inviteTab === 'qr'} onChange={() => setInviteTab('qr')} />
+              QR-код
+            </label>
+            <label className={inviteTab === 'email' ? 'is-active' : ''}>
+              <input type="radio" name="invite-tab" checked={inviteTab === 'email'} onChange={() => setInviteTab('email')} />
+              По email
+            </label>
           </div>
-          <p className="muted">Рабочие часы по дням недели. Если есть записи вне новых часов, изменение будет отклонено.</p>
-          {hoursQ.isLoading && <div className="state-box">Загрузка часов…</div>}
-          {hoursDraft.map((h) => (
-            <div className="schedule-hours-row" key={h.weekday}>
-              <label className="field-check schedule-hours-day">
-                <input type="checkbox" checked={h.enabled} onChange={(e) => setHoursDraft((cur) => cur.map((x) => x.weekday === h.weekday ? { ...x, enabled: e.target.checked } : x))} />
-                <span>{WEEKDAYS[h.weekday]}</span>
-              </label>
-              <div className="field-pair">
-                <div className="field">
-                  <label className="visually-hidden" htmlFor={`staff-h-start-${h.weekday}`}>С</label>
-                  <TimeSelect
-                    id={`staff-h-start-${h.weekday}`}
-                    value={h.start}
-                    disabled={!h.enabled}
-                    onChange={(start) => setHoursDraft((cur) => cur.map((x) => x.weekday === h.weekday ? { ...x, start } : x))}
+
+          {inviteTab === 'qr' ? (
+            <div className="stack invite-qr-block">
+              <p className="muted">Покажите QR мастеру. После регистрации он привяжется к вашему салону.</p>
+              {activeUrl ? (
+                <>
+                  <img
+                    alt="QR для регистрации мастера"
+                    width={240}
+                    height={240}
+                    src={`https://api.qrserver.com/v1/create-qr-code/?size=240x240&margin=12&data=${encodeURIComponent(activeUrl)}`}
                   />
+                  <p className="muted break-all">{activeUrl}</p>
+                  <div className="row wrap gap">
+                    <button className="btn btn-secondary" type="button" onClick={() => void navigator.clipboard.writeText(activeUrl)}>Скопировать ссылку</button>
+                    <button className="btn btn-primary" type="button" disabled={createQr.isPending} onClick={() => createQr.mutate()}>
+                      Новый QR
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <button className="btn btn-primary" type="button" disabled={createQr.isPending} onClick={() => createQr.mutate()}>
+                  {createQr.isPending ? 'Создаём…' : 'Создать QR'}
+                </button>
+              )}
+
+              <div className="stack-sm">
+                <h3>Активные</h3>
+                {invites.isLoading && <div className="state-box">Загрузка…</div>}
+                {activeInvites.length === 0 && !invites.isLoading && <p className="muted">Нет активных QR.</p>}
+                <div className="list">
+                  {activeInvites.map((inv) => (
+                    <article key={inv.id} className="list-item row between">
+                      <div>
+                        <strong>{inviteRoleLabel(inv.role)}</strong>
+                        <p className="muted">до {new Date(inv.expires_at).toLocaleString('ru-RU')}</p>
+                      </div>
+                      <button className="btn btn-secondary btn-compact" type="button" disabled={revoke.isPending} onClick={() => revoke.mutate(inv.id)}>
+                        Отозвать
+                      </button>
+                    </article>
+                  ))}
                 </div>
-                <div className="field">
-                  <label className="visually-hidden" htmlFor={`staff-h-end-${h.weekday}`}>До</label>
-                  <TimeSelect
-                    id={`staff-h-end-${h.weekday}`}
-                    value={h.end}
-                    disabled={!h.enabled}
-                    onChange={(end) => setHoursDraft((cur) => cur.map((x) => x.weekday === h.weekday ? { ...x, end } : x))}
-                  />
+              </div>
+
+              <div className="stack-sm" data-testid="invite-master-history">
+                <h3>История</h3>
+                {inviteItems.length === 0 && !invites.isLoading && <p className="muted">История пока пуста.</p>}
+                <div className="list">
+                  {inviteItems.map((inv) => (
+                    <article key={inv.id} className="list-item stack-sm">
+                      <div className="row between wrap gap">
+                        <strong>{inviteRoleLabel(inv.role)}</strong>
+                        <span className="badge">{inviteStatusLabel(inv.status)}</span>
+                      </div>
+                      <p className="muted" style={{ margin: 0 }}>
+                        {new Date(inv.created_at).toLocaleString('ru-RU')}
+                        {inv.accepted_display_name ? ` · ${inv.accepted_display_name}` : ''}
+                      </p>
+                    </article>
+                  ))}
                 </div>
               </div>
             </div>
-          ))}
-          <button className="btn btn-primary" type="button" disabled={saveHours.isPending} onClick={() => saveHours.mutate()}>Сохранить часы</button>
-          <div className="field">
-            <label>Выходной (ваш календарь)</label>
-            <input type="date" value={dayOff} onChange={(e) => setDayOff(e.target.value)} />
+          ) : (
+            <div className="stack">
+              <p className="muted">Добавление уже зарегистрированного пользователя по email.</p>
+              <div className="field">
+                <label htmlFor="invite-email">Email</label>
+                <input id="invite-email" value={inviteEmail} onChange={(e) => setInviteEmail(e.target.value)} placeholder="admin1@demo.local" />
+              </div>
+              <div className="field">
+                <label htmlFor="invite-role">Роль</label>
+                <select id="invite-role" value={inviteRole} onChange={(e) => setInviteRole(e.target.value)}>
+                  <option value="master">Мастер</option>
+                  <option value="admin">Администратор</option>
+                </select>
+              </div>
+              <button className="btn btn-primary" type="button" disabled={invite.isPending || inviteEmail.trim().length < 5} onClick={() => invite.mutate()}>
+                Пригласить
+              </button>
+            </div>
+          )}
+        </div>
+      </Modal>
+
+      <Drawer
+        open={Boolean(selectedMember)}
+        onClose={() => setSelectedMember(null)}
+        title={memberName || 'Сотрудник'}
+        label="Карточка сотрудника"
+      >
+        {selectedMember && (
+          <div className="stack" data-testid="staff-member-card">
+            {error && <ErrorBanner error={error} />}
+            {ok && <div className="state-box success">{ok}</div>}
+            <p className="muted">
+              {roleLabel(selectedMember.role)}
+              {' · '}
+              <span className={`badge ${statusBadgeClass(selectedMember.status)}`}>
+                {selectedMember.status === 'active' ? 'Активен' : 'Отключён'}
+              </span>
+            </p>
+
+            {selectedMember.status === 'active' && selectedMember.role !== 'owner' && selectedMember.user_id && (
+              <button
+                className="btn btn-secondary"
+                type="button"
+                onClick={() => disable.mutate(selectedMember.user_id!)}
+                disabled={disable.isPending}
+              >
+                Отключить
+              </button>
+            )}
+
+            {scheduleUserId && (
+              <section className="stack" data-testid="staff-schedule">
+                <h3>Расписание</h3>
+                <p className="muted">Рабочие часы по дням недели. Если есть записи вне новых часов, изменение будет отклонено.</p>
+                {hoursQ.isLoading && <div className="state-box">Загрузка часов…</div>}
+                {hoursDraft.map((h) => (
+                  <div className="schedule-hours-row" key={h.weekday}>
+                    <label className="field-check schedule-hours-day">
+                      <input type="checkbox" checked={h.enabled} onChange={(e) => setHoursDraft((cur) => cur.map((x) => x.weekday === h.weekday ? { ...x, enabled: e.target.checked } : x))} />
+                      <span>{WEEKDAYS[h.weekday]}</span>
+                    </label>
+                    <div className="field-pair">
+                      <div className="field">
+                        <label className="visually-hidden" htmlFor={`staff-h-start-${h.weekday}`}>С</label>
+                        <TimeSelect
+                          id={`staff-h-start-${h.weekday}`}
+                          value={h.start}
+                          disabled={!h.enabled}
+                          onChange={(start) => setHoursDraft((cur) => cur.map((x) => x.weekday === h.weekday ? { ...x, start } : x))}
+                        />
+                      </div>
+                      <div className="field">
+                        <label className="visually-hidden" htmlFor={`staff-h-end-${h.weekday}`}>До</label>
+                        <TimeSelect
+                          id={`staff-h-end-${h.weekday}`}
+                          value={h.end}
+                          disabled={!h.enabled}
+                          onChange={(end) => setHoursDraft((cur) => cur.map((x) => x.weekday === h.weekday ? { ...x, end } : x))}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                ))}
+                <button className="btn btn-primary" type="button" disabled={saveHours.isPending} onClick={() => saveHours.mutate()}>Сохранить часы</button>
+                <div className="field">
+                  <label htmlFor="staff-day-off">Выходной</label>
+                  <input id="staff-day-off" type="date" value={dayOff} onChange={(e) => setDayOff(e.target.value)} />
+                </div>
+                <button className="btn btn-secondary" type="button" disabled={!dayOff || saveDayOff.isPending} onClick={() => saveDayOff.mutate()}>Добавить выходной</button>
+              </section>
+            )}
           </div>
-          <button className="btn btn-secondary" type="button" disabled={!dayOff || saveDayOff.isPending} onClick={() => saveDayOff.mutate()}>Добавить выходной</button>
-        </section>
-      )}
+        )}
+      </Drawer>
     </main>
   )
 }

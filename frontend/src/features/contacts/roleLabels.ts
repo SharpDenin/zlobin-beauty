@@ -5,8 +5,8 @@ const ROLE_LABELS: Record<string, string> = {
   salon_admin: 'администратор салона',
   salon_employee: 'сотрудник салона',
   employee: 'сотрудник салона',
-  supplier: 'поставщик',
-  supplier_rep: 'представитель поставщика',
+  supplier: 'руководитель поставщика',
+  supplier_rep: 'торговый представитель',
   system_admin: 'администратор',
 }
 

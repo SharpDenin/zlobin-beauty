@@ -466,6 +466,20 @@ export function DashboardPage() {
         </div>
       </section>
 
+      {upcoming[0] && (
+        <section className="saloni-summary saloni-only-mobile dash-mobile-next" aria-label="Ближайшая запись">
+          <h2>Ближайшая запись</h2>
+          <AppointmentCard
+            to={`/appointments/${upcoming[0].id}`}
+            serviceName={upcoming[0].service_name}
+            personName={upcoming[0].client_display_name}
+            status={upcoming[0].status}
+            startsAt={upcoming[0].starts_at}
+            locationTimezone={upcoming[0].location_timezone}
+            locationCity={upcoming[0].location_city}
+          />
+        </section>
+      )}
       {/* 2. Key actions */}
       <nav className="dash-key-actions" aria-label="Быстрые действия" data-testid="dashboard-key-actions">
         {cabinet.can('calendar') && <Link className="btn btn-secondary" to="/calendar">Календарь</Link>}

@@ -12,8 +12,11 @@ import { MediaImage } from '@/shared/ui/MediaImage'
 import { ErrorBanner } from '@/shared/ui/ErrorBanner'
 import { EmptyState } from '@/shared/ui/EmptyState'
 import { useToast } from '@/shared/ui/Toast'
+import { useMobileLayout } from '@/shared/ui/useMobileLayout'
 import { useMessenger } from '@/features/messenger/MessengerProvider'
-import { MultiServiceBookingDialog } from '@/pages/MultiServiceBookingDialog'
+import { MobileBooking } from '@/pages/MobileBooking'
+import { MultiServiceBookingDialog, type BookedVisitLeg } from '@/pages/MultiServiceBookingDialog'
+import { appointmentStatusLabel } from '@/shared/lib/status'
 import { canJoinMultiService } from '@/pages/visit-plan-helpers'
 import {
   PortfolioCategoryChips,
@@ -39,6 +42,7 @@ type Service = {
   duration_minutes: number
   price_minor: number
   price_display: string
+  currency?: string
   description?: string
   booking_mode?: BookingMode | string
   photo_media_id?: string | null
@@ -56,6 +60,7 @@ type MasterDetails = {
     profession_types?: { id: string; slug: string; name: string }[]
     photo_media_id?: string | null
     organization_id?: string
+    branch_id?: string | null
     experience_years?: number
     rating_avg?: number
     rating_count?: number
@@ -83,6 +88,8 @@ type Occurrence = {
 type BookedAppointment = {
   id: string
   status?: string
+  starts_at?: string
+  ends_at?: string
   location_name?: string
   location_city?: string
   location_address?: string
@@ -167,6 +174,7 @@ export function MasterPage() {
   const [error, setError] = useState<string | null>(null)
   const [done, setDone] = useState(false)
   const [booked, setBooked] = useState<BookedAppointment | null>(null)
+  const [bookedLegs, setBookedLegs] = useState<BookedVisitLeg[]>([])
   const [multiOpen, setMultiOpen] = useState(false)
   const [aboutExpanded, setAboutExpanded] = useState(false)
   const [portfolioCategory, setPortfolioCategory] = useState('Все')
@@ -175,6 +183,9 @@ export function MasterPage() {
   const [viewerIndex, setViewerIndex] = useState(0)
   const [bookingFocus, setBookingFocus] = useState(false)
   const [serviceDeepLinkHandled, setServiceDeepLinkHandled] = useState(false)
+  const [bookedForOther, setBookedForOther] = useState(false)
+  const [bookedForNote, setBookedForNote] = useState('')
+  const compact = useMobileLayout()
   const idempotencyKeyRef = useRef<string | null>(null)
 
   const masterQuery = useQuery({
@@ -199,6 +210,12 @@ export function MasterPage() {
     setServiceDeepLinkHandled(false)
     setServiceId('')
     setStep(0)
+    setDone(false)
+    setBooked(null)
+    setBookedLegs([])
+    setBookedForOther(false)
+    setBookedForNote('')
+    idempotencyKeyRef.current = null
   }, [id])
 
   useEffect(() => {
@@ -233,10 +250,12 @@ export function MasterPage() {
       next.delete('serviceId')
       setSearchParams(next, { replace: true })
     }
-    requestAnimationFrame(() => {
-      document.getElementById('mp-booking')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-    })
-  }, [masterQuery.data, searchParams, serviceDeepLinkHandled, toast, setSearchParams])
+    if (!compact) {
+      requestAnimationFrame(() => {
+        document.getElementById('mp-booking')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      })
+    }
+  }, [compact, masterQuery.data, searchParams, serviceDeepLinkHandled, toast, setSearchParams])
 
   const isFixed = selectedService?.booking_mode === 'fixed_window'
   const steps = isFixed ? FIXED_STEPS : FLEX_STEPS
@@ -247,7 +266,15 @@ export function MasterPage() {
       apiRequest<SlotsResponse>(
         `/v1/masters/${masterQuery.data!.master.user_id}/slots?date=${date}&duration_minutes=${selectedService!.duration_minutes}`,
       ),
-    enabled: Boolean(masterQuery.data?.master.user_id && selectedService && !isFixed && (step >= 2 || bookingFocus)),
+    enabled: Boolean(masterQuery.data?.master.user_id && selectedService && !isFixed && (step >= 2 || bookingFocus || (compact && step >= 1))),
+  })
+
+  const branchId = masterQuery.data?.master.branch_id
+  const bookingBranch = useQuery({
+    queryKey: ['booking-branch', branchId],
+    queryFn: () => apiRequest<{ name: string; city: string; address_line: string; timezone?: string }>(`/v1/branches/${encodeURIComponent(branchId!)}`),
+    enabled: compact && Boolean(branchId && selectedService && step >= 1),
+    retry: false,
   })
 
   const occurrencesQuery = useQuery({
@@ -282,17 +309,24 @@ export function MasterPage() {
       if (!idempotencyKeyRef.current) {
         idempotencyKeyRef.current = crypto.randomUUID()
       }
+      if (bookedForOther && !bookedForNote.trim()) {
+        throw new ApiError('Укажите, кого записываете', 'validation_error', 400)
+      }
       const body = isFixed
         ? {
             master_id: masterId,
             service_id: serviceId,
             occurrence_id: occurrenceId,
             starts_at: selectedOccurrence!.starts_at,
+            booked_for_other: bookedForOther,
+            booked_for_note: bookedForOther ? bookedForNote.trim() : undefined,
           }
         : {
             master_id: masterId,
             service_id: serviceId,
             starts_at: slot,
+            booked_for_other: bookedForOther,
+            booked_for_note: bookedForOther ? bookedForNote.trim() : undefined,
           }
       return apiRequest<BookedAppointment>('/v1/appointments', {
         token: accessToken,
@@ -381,14 +415,14 @@ export function MasterPage() {
   }
 
   function selectSlot(startsAt: string) {
-    idempotencyKeyRef.current = null
+    if (slot !== startsAt) idempotencyKeyRef.current = null
     setSlot(startsAt)
     setError(null)
     setStep(3)
   }
 
   function selectOccurrence(oid: string) {
-    idempotencyKeyRef.current = null
+    if (occurrenceId !== oid) idempotencyKeyRef.current = null
     setOccurrenceId(oid)
     setError(null)
     setStep(2)
@@ -397,6 +431,118 @@ export function MasterPage() {
   function starsLabel(n: number) {
     const full = Math.max(0, Math.min(5, Math.round(n)))
     return '★'.repeat(full) + '☆'.repeat(5 - full)
+  }
+
+  const multiBooking = !isSelf && selectedService && master.organization_id && (
+    <MultiServiceBookingDialog
+      open={multiOpen}
+      onClose={() => setMultiOpen(false)}
+      token={accessToken}
+      organizationId={master.organization_id}
+      firstService={selectedService}
+      onSuccess={(items) => {
+        setDone(true)
+        setBookedLegs(items)
+        setMessage('Визит из двух услуг создан')
+      }}
+    />
+  )
+
+  if (compact && done && bookedLegs.length > 0) {
+    return (
+      <main className="saloni-mobile-screen">
+        <div className="saloni-mobile-body">
+          <h1>Визит из двух услуг создан</h1>
+          {bookedLegs.map((leg) => (
+            <section className="saloni-summary" key={leg.id}>
+              <h2>{leg.service_name || 'Услуга'}</h2>
+              {leg.starts_at && <p>{formatDualTime(leg.starts_at, resolveServiceTimezone(leg.location_timezone), { withDate: true })}</p>}
+              {leg.status && <p role="status">{leg.status === 'pending_confirmation' ? 'Ожидает подтверждения мастера' : appointmentStatusLabel(leg.status)}</p>}
+            </section>
+          ))}
+        </div>
+        <footer className="saloni-actions"><Link className="saloni-control saloni-control--primary" to="/appointments">Мои записи</Link></footer>
+      </main>
+    )
+  }
+
+  if (compact && !isSelf && selectedService && (step >= 1 || done) && (!done || booked)) {
+    const stage = done ? 'result' : step === confirmStep ? 'review' : 'time'
+    const timeStep = isFixed ? 1 : 2
+    const locationUnverified = isFixed || ['mobile_service', 'mobile_master'].includes(master.work_type || '')
+    const selectableOccurrence = selectedOccurrence?.status === 'scheduled' && selectedOccurrence.remaining > 0
+      ? selectedOccurrence : null
+    const selection = done && booked?.starts_at && booked.ends_at
+      ? { starts_at: booked.starts_at, ends_at: booked.ends_at }
+      : isFixed ? (stage === 'time' ? selectableOccurrence : selectedOccurrence) : slotsQuery.data?.items.find((item) => item.starts_at === slot)
+        ?? (stage !== 'time' && summaryStartsAt && summaryEndsAt ? { starts_at: summaryStartsAt, ends_at: summaryEndsAt } : null)
+    return (
+      <>
+        <MobileBooking
+          stage={stage}
+          service={selectedService}
+          master={master.display_name}
+          city={booked?.location_city || bookingBranch.data?.city || master.city}
+          branch={booked?.location_name || bookingBranch.data?.name}
+          address={summaryAddress || (locationUnverified ? undefined : bookingBranch.data?.address_line)}
+          locationHint={locationUnverified && !summaryAddress ? 'Точный адрес не указан' : undefined}
+          fixed={isFixed}
+          date={date}
+          dates={nearbyDates(date)}
+          earliestDate={ymdLocalParts(new Date())}
+          timezone={booked?.location_timezone || selectedOccurrence?.timezone || slotsQuery.data?.timezone || bookingBranch.data?.timezone || slotsTz}
+          selectionId={isFixed ? occurrenceId : slot}
+          selection={selection}
+          slots={slotsQuery.data?.items ?? []}
+          busy={busyBlocks}
+          sessions={occurrencesQuery.data?.items ?? []}
+          loading={isFixed ? occurrencesQuery.isLoading : slotsQuery.isLoading}
+          availabilityError={isFixed
+            ? occurrencesQuery.isError ? userError(occurrencesQuery.error, 'Не удалось загрузить сеансы') : undefined
+            : slotsQuery.isError ? userError(slotsQuery.error, 'Не удалось получить свободное время') : undefined}
+          submissionError={error}
+          forOther={bookedForOther}
+          note={bookedForNote}
+          saving={book.isPending}
+          result={booked}
+          resultMessage={message}
+          onBack={() => {
+            setError(null)
+            if (stage === 'review') setStep(timeStep)
+            else {
+              setStep(0)
+              requestAnimationFrame(() => document.getElementById('mp-booking')?.scrollIntoView({ block: 'start' }))
+            }
+          }}
+          onDate={(next) => {
+            if (next === date) return
+            idempotencyKeyRef.current = null
+            setDate(next)
+            setSlot('')
+            setError(null)
+          }}
+          onSelect={(next) => {
+            if (next !== (isFixed ? occurrenceId : slot)) idempotencyKeyRef.current = null
+            if (isFixed) setOccurrenceId(next)
+            else setSlot(next)
+            setError(null)
+          }}
+          onReview={() => { if (selection) setStep(confirmStep) }}
+          onForOther={(value) => {
+            setBookedForOther(value)
+            if (!value) setBookedForNote('')
+          }}
+          onNote={setBookedForNote}
+          onSubmit={() => book.mutate()}
+          alternate={accessToken && canJoinMultiService(selectedService) && master.organization_id && !isFixed && (
+            <button type="button" className="saloni-control" data-testid="add-second-service" onClick={() => setMultiOpen(true)}>
+              Добавить вторую услугу
+            </button>
+          )}
+        />
+        {multiBooking}
+      </>
+    )
   }
 
   if (done) {
@@ -649,6 +795,7 @@ export function MasterPage() {
                 className={`mp-service-row ${serviceId === s.id ? 'is-selected' : ''}`}
                 data-testid="mp-service"
                 onClick={() => {
+                  if (serviceId !== s.id) idempotencyKeyRef.current = null
                   setServiceId(s.id)
                   syncServiceParam(s.id)
                   setSlot('')
@@ -952,13 +1099,37 @@ export function MasterPage() {
                 </div>
               </dl>
             </article>
+            <label className="field-check" data-testid="booked-for-other">
+              <input
+                type="checkbox"
+                checked={bookedForOther}
+                onChange={(e) => {
+                  setBookedForOther(e.target.checked)
+                  if (!e.target.checked) setBookedForNote('')
+                }}
+              />
+              <span>Записываю не себя</span>
+            </label>
+            {bookedForOther && (
+              <div className="field">
+                <label htmlFor="booked-for-note">Кого записываете</label>
+                <input
+                  id="booked-for-note"
+                  data-testid="booked-for-note"
+                  value={bookedForNote}
+                  onChange={(e) => setBookedForNote(e.target.value)}
+                  placeholder="Имя или комментарий"
+                  required
+                />
+              </div>
+            )}
             {error && <ErrorBanner error={error} />}
             <div className="row">
               <button className="btn btn-secondary" type="button" onClick={() => setStep(isFixed ? 1 : 2)}>Назад</button>
               <button
                 className="btn btn-primary"
                 type="button"
-                disabled={!canConfirm || book.isPending}
+                disabled={!canConfirm || book.isPending || (bookedForOther && !bookedForNote.trim())}
                 onClick={() => book.mutate()}
               >
                 {book.isPending ? 'Создаём…' : 'Подтвердить запись'}
@@ -970,19 +1141,7 @@ export function MasterPage() {
         )}
       </section>
 
-      {!isSelf && selectedService && master.organization_id && (
-        <MultiServiceBookingDialog
-          open={multiOpen}
-          onClose={() => setMultiOpen(false)}
-          token={accessToken}
-          organizationId={master.organization_id}
-          firstService={selectedService}
-          onSuccess={() => {
-            setDone(true)
-            setMessage('Визит из двух услуг создан')
-          }}
-        />
-      )}
+      {multiBooking}
 
       <section className="stack">
         <h2 className="mp-section-title">Отзывы</h2>

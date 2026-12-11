@@ -63,6 +63,8 @@ func (a *API) Routes(mux *http.ServeMux, jwtSecret string) {
 	mux.Handle("GET /v1/branches/{branchID}/close/preflight", auth(http.HandlerFunc(a.branchClosePreflight)))
 	mux.Handle("POST /v1/branches/{branchID}/close", auth(http.HandlerFunc(a.branchClose)))
 	mux.Handle("GET /v1/branch-close-jobs/{jobID}", auth(http.HandlerFunc(a.getBranchCloseJob)))
+	mux.Handle("GET /v1/organizations/{orgID}/close/preflight", auth(http.HandlerFunc(a.orgClosePreflight)))
+	mux.Handle("POST /v1/organizations/{orgID}/close", auth(http.HandlerFunc(a.orgClose)))
 	mux.Handle("PATCH /v1/branches/{branchID}", auth(http.HandlerFunc(a.updateBranch)))
 	mux.Handle("POST /v1/branches/{branchID}/photos", auth(http.HandlerFunc(a.addBranchPhoto)))
 	mux.Handle("DELETE /v1/branches/{branchID}/photos/{photoID}", auth(http.HandlerFunc(a.deleteBranchPhoto)))
@@ -78,6 +80,7 @@ func (a *API) Routes(mux *http.ServeMux, jwtSecret string) {
 	mux.HandleFunc("GET /v1/internal/users/{userID}/owned-organizations", a.internalOwnedOrganizations)
 	mux.HandleFunc("POST /v1/internal/users/{userID}/deactivate-memberships", a.internalDeactivateMemberships)
 	mux.HandleFunc("GET /v1/internal/branches/{branchID}/publication", a.branchPublication)
+	mux.HandleFunc("GET /v1/internal/branches/{branchID}/coworking", a.internalBranchCoworking)
 	mux.HandleFunc("GET /v1/internal/organizations/{orgID}/contact-policy", a.internalContactPolicy)
 	mux.HandleFunc("GET /v1/internal/organizations/{orgID}/members", a.internalOrgMembers)
 	mux.HandleFunc("GET /v1/internal/organizations/{orgID}", a.internalOrg)
@@ -197,6 +200,38 @@ func (a *API) branchPublication(w http.ResponseWriter, r *http.Request) {
 		"branch_published": b.Published,
 		"org_published":    org.Published,
 		"branch_active":    b.Active,
+	})
+}
+
+func (a *API) internalBranchCoworking(w http.ResponseWriter, r *http.Request) {
+	expected := a.internalToken
+	if expected == "" || r.Header.Get("X-Internal-Token") != expected {
+		httpx.WriteError(w, r, a.log, apperr.Unauthorized("invalid internal token"))
+		return
+	}
+	branchID, err := uuid.Parse(r.PathValue("branchID"))
+	if err != nil {
+		httpx.WriteError(w, r, a.log, apperr.Validation("invalid branch id"))
+		return
+	}
+	b, err := a.svc.GetBranch(r.Context(), branchID)
+	if err != nil {
+		httpx.WriteError(w, r, a.log, err)
+		return
+	}
+	ready, err := a.svc.BranchCoworkingReady(r.Context(), branchID)
+	if err != nil {
+		httpx.WriteError(w, r, a.log, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, map[string]any{
+		"offers_coworking": b.OffersCoworking,
+		"ready":            ready,
+		"chair_count":      b.ChairCount,
+		"cabinet_count":    b.CabinetCount,
+		"facilities":       b.Facilities,
+		"facilities_other": b.FacilitiesOther,
+		"consumables":      b.Consumables,
 	})
 }
 
@@ -366,6 +401,12 @@ type patchBranchReq struct {
 	Longitude        *float64 `json:"longitude"`
 	WorkingHoursNote *string  `json:"working_hours_note"`
 	PhotoMediaID     *string  `json:"photo_media_id"`
+	OffersCoworking  *bool    `json:"offers_coworking"`
+	ChairCount       *int     `json:"chair_count"`
+	CabinetCount     *int     `json:"cabinet_count"`
+	Facilities       map[string]bool `json:"facilities"`
+	FacilitiesOther  *string  `json:"facilities_other"`
+	Consumables      *domain.BranchConsumables `json:"consumables"`
 }
 
 func (a *API) updateBranch(w http.ResponseWriter, r *http.Request) {
@@ -386,6 +427,16 @@ func (a *API) updateBranch(w http.ResponseWriter, r *http.Request) {
 		Phone: req.Phone, Timezone: req.Timezone, Published: req.Published,
 		PickupEnabled: req.PickupEnabled, Latitude: req.Latitude, Longitude: req.Longitude,
 		WorkingHoursNote: req.WorkingHoursNote,
+		OffersCoworking: req.OffersCoworking, ChairCount: req.ChairCount, CabinetCount: req.CabinetCount,
+		FacilitiesOther: req.FacilitiesOther,
+	}
+	if req.Facilities != nil {
+		in.Facilities = req.Facilities
+		in.SetFacilities = true
+	}
+	if req.Consumables != nil {
+		in.Consumables = req.Consumables
+		in.SetConsumables = true
 	}
 	if req.PhotoMediaID != nil {
 		if *req.PhotoMediaID == "" {
@@ -512,6 +563,68 @@ func (a *API) getBranchCloseJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.JSON(w, http.StatusOK, branchCloseJobDTO(job))
+}
+
+func (a *API) orgClosePreflight(w http.ResponseWriter, r *http.Request) {
+	claims, _ := httpx.ClaimsFrom(r.Context())
+	orgID, err := uuid.Parse(r.PathValue("orgID"))
+	if err != nil {
+		httpx.WriteError(w, r, a.log, apperr.Validation("invalid organization id"))
+		return
+	}
+	out, err := a.svc.OrgClosePreflight(r.Context(), claims.UserID, orgID)
+	if err != nil {
+		httpx.WriteError(w, r, a.log, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, orgClosePreflightDTO(out))
+}
+
+func (a *API) orgClose(w http.ResponseWriter, r *http.Request) {
+	claims, _ := httpx.ClaimsFrom(r.Context())
+	orgID, err := uuid.Parse(r.PathValue("orgID"))
+	if err != nil {
+		httpx.WriteError(w, r, a.log, apperr.Validation("invalid organization id"))
+		return
+	}
+	res, err := a.svc.CloseOrganization(r.Context(), claims.UserID, orgID)
+	if err != nil {
+		httpx.WriteError(w, r, a.log, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, map[string]any{
+		"organization_id":         res.OrganizationID.String(),
+		"status":                  res.Status,
+		"published":               res.Published,
+		"branches_closed":         res.BranchesClosed,
+		"cancelled_appointments":  res.CancelledAppointments,
+	})
+}
+
+func orgClosePreflightDTO(p *domain.OrgClosePreflight) map[string]any {
+	blockers := make([]map[string]any, 0, len(p.Blockers))
+	for _, b := range p.Blockers {
+		blockers = append(blockers, map[string]any{
+			"code": b.Code, "label": b.Label, "count": b.Count, "href": b.Href,
+		})
+	}
+	branches := make([]map[string]any, 0, len(p.Branches))
+	for i := range p.Branches {
+		branches = append(branches, branchClosePreflightDTO(&p.Branches[i]))
+	}
+	return map[string]any{
+		"organization_id":      p.OrganizationID.String(),
+		"organization_name":    p.OrganizationName,
+		"status":               p.Status,
+		"published":            p.Published,
+		"already_closed":       p.AlreadyClosed,
+		"active_branches":      p.ActiveBranches,
+		"future_appointments":  p.FutureAppointments,
+		"masters_affected":     p.MastersAffected,
+		"blockers":             blockers,
+		"can_close":            p.CanClose,
+		"branches":             branches,
+	}
 }
 
 func branchClosePreflightDTO(p *domain.BranchClosePreflight) map[string]any {
@@ -662,12 +775,18 @@ func branchDTO(b domain.Branch) map[string]any {
 	if b.Longitude != nil {
 		lng = *b.Longitude
 	}
+	fac := b.Facilities
+	if fac == nil {
+		fac = map[string]bool{}
+	}
 	return map[string]any{
 		"id": b.ID.String(), "organization_id": b.OrganizationID.String(), "name": b.Name,
 		"city": b.City, "address_line": b.AddressLine, "phone": b.Phone, "timezone": b.Timezone,
 		"cancel_window_hours": b.CancelWindowHours, "auto_confirm": b.AutoConfirm, "published": b.Published,
 		"pickup_enabled": b.PickupEnabled, "latitude": lat, "longitude": lng,
 		"working_hours_note": b.WorkingHoursNote, "photo_media_id": photo,
+		"offers_coworking": b.OffersCoworking, "chair_count": b.ChairCount, "cabinet_count": b.CabinetCount,
+		"facilities": fac, "facilities_other": b.FacilitiesOther, "consumables": b.Consumables,
 		"active": b.Active,
 	}
 }

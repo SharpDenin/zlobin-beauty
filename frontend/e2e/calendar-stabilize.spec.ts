@@ -193,7 +193,7 @@ test.describe('calendar stabilization', () => {
       bookedStarts = (await slot.innerText()).trim()
       await slot.click()
       const booking = page.locator('#mp-booking')
-      const toConfirm = booking.getByRole('button', { name: /К подтверждению|Далее/i })
+      const toConfirm = booking.getByRole('button', { name: /Проверить запись|К подтверждению|Далее/i })
       if (await toConfirm.count()) await toConfirm.first().click()
       // Duration still shown on confirm
       await expect(booking.getByText(/мин/i).first()).toBeVisible()

@@ -45,6 +45,7 @@ export type VisitPlansResponse = {
 }
 
 export type ListedAppointment = {
+  booked_for_note?: string
   id: string
   service_name: string
   status: string

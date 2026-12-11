@@ -58,6 +58,12 @@ export type RegisterInput = {
   invite_token?: string
 }
 
+export type AuthTokensResponse = {
+  access_token: string
+  refresh_token: string
+  user: User
+}
+
 type AuthState = {
   user: User | null
   accessToken: string | null
@@ -65,6 +71,8 @@ type AuthState = {
   loading: boolean
   login: (email: string, password: string) => Promise<User>
   register: (input: RegisterInput) => Promise<User>
+  /** Apply tokens from claim / impersonate without a password login. */
+  acceptSession: (res: AuthTokensResponse) => User
   logout: () => Promise<void>
   updateUser: (user: User) => void
 }
@@ -280,7 +288,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  function applyAuth(res: AuthResponse) {
+  function applyAuth(res: AuthTokensResponse) {
     loggingOutRef.current = false
     clearSessionEnded()
     queryClient.clear() // never show another user's cached data
@@ -309,6 +317,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           body: input,
           skipAuthRefresh: true,
         })
+        applyAuth(res)
+        return res.user
+      },
+      acceptSession(res) {
         applyAuth(res)
         return res.user
       },

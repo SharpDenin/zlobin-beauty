@@ -77,7 +77,10 @@ func (s *Service) professionSlugsForTypes(ctx context.Context, types []domain.Pr
 	return out, nil
 }
 
+const maxCustomSpecializationLen = 48
+
 // resolveSpecializations validates tags against the catalog for selected profession slugs.
+// Catalog tags are preferred; free-form custom tags are allowed (length-bounded).
 // Legacy tags already stored on the profile are grandfathered while profession types stay unchanged.
 func resolveSpecializations(submitted []string, slugs []string, existing *domain.MasterProfile, typesChanged bool) ([]string, error) {
 	unique := domain.UniqueSpecializations(submitted)
@@ -114,7 +117,18 @@ func resolveSpecializations(submitted []string, slugs []string, existing *domain
 				continue
 			}
 		}
-		return nil, apperr.Validation("specialization is not allowed for selected profession types")
+		custom := domain.NormalizeSpecializationTag(tag)
+		if custom == "" {
+			continue
+		}
+		if len([]rune(custom)) > maxCustomSpecializationLen {
+			return nil, apperr.Validation("specialization is too long")
+		}
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+		out = append(out, custom)
 	}
 	if out == nil {
 		out = []string{}

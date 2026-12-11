@@ -159,6 +159,14 @@ export function overlayEscapeDepth() {
   return escapeStack.length
 }
 
+/** Close the topmost overlay (Modal/Drawer). Returns true if one was dismissed. */
+export function dismissTopOverlay(): boolean {
+  const top = escapeStack[escapeStack.length - 1]
+  if (!top) return false
+  top()
+  return true
+}
+
 /**
  * Recover from a stuck lock after navigation / remount when no overlay remains in the DOM.
  * Safe to call on route changes; no-op while overlays are open.

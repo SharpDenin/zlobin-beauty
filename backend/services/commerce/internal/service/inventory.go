@@ -35,7 +35,8 @@ func (s *Service) requireLocationWrite(ctx context.Context, actor uuid.UUID, loc
 		}
 		return s.requireMembership(ctx, loc.OrganizationID, actor, "owner", "admin", "master")
 	}
-	return s.requireMembership(ctx, loc.OrganizationID, actor, "owner", "admin", "master")
+	// Supplier warehouse: owner/admin plus field reps (manual receipt/adjust on visits).
+	return s.requireMembership(ctx, loc.OrganizationID, actor, "owner", "admin", "master", "rep")
 }
 
 func (s *Service) EnsureMasterLocation(ctx context.Context, actor, orgID uuid.UUID) (*domain.StockLocation, error) {

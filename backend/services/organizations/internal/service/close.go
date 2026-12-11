@@ -538,3 +538,122 @@ func (s *Service) postMarketplaceClose(ctx context.Context, branchID, orgID uuid
 	}
 	return nil
 }
+
+// OrgClosePreflight aggregates blockers across all active branches of a salon.
+func (s *Service) OrgClosePreflight(ctx context.Context, actor, orgID uuid.UUID) (*domain.OrgClosePreflight, error) {
+	if err := s.requireOwnerAdmin(ctx, orgID, actor); err != nil {
+		return nil, err
+	}
+	org, err := s.store.GetOrg(ctx, orgID)
+	if err != nil {
+		return nil, apperr.Internal(err)
+	}
+	if org == nil {
+		return nil, apperr.NotFound("organization not found")
+	}
+	out := &domain.OrgClosePreflight{
+		OrganizationID:   org.ID,
+		OrganizationName: org.Name,
+		Status:           org.Status,
+		Published:        org.Published,
+		AlreadyClosed:    org.Status == domain.OrganizationStatusClosed,
+		Blockers:         []domain.BranchCloseBlocker{},
+		Branches:         []domain.BranchClosePreflight{},
+	}
+	if out.AlreadyClosed {
+		out.CanClose = false
+		return out, nil
+	}
+	branches, err := s.store.ListBranches(ctx, orgID)
+	if err != nil {
+		return nil, apperr.Internal(err)
+	}
+	seenBlocker := map[string]domain.BranchCloseBlocker{}
+	for _, b := range branches {
+		if !b.Active {
+			continue
+		}
+		out.ActiveBranches++
+		pre, err := s.BranchClosePreflight(ctx, actor, b.ID)
+		if err != nil {
+			return nil, err
+		}
+		out.Branches = append(out.Branches, *pre)
+		out.FutureAppointments += pre.FutureAppointments
+		out.MastersAffected += pre.MastersAffected
+		for _, bl := range pre.Blockers {
+			key := bl.Code + "|" + bl.Href
+			if existing, ok := seenBlocker[key]; ok {
+				existing.Count += bl.Count
+				seenBlocker[key] = existing
+				continue
+			}
+			seenBlocker[key] = bl
+		}
+	}
+	for _, bl := range seenBlocker {
+		out.Blockers = append(out.Blockers, bl)
+	}
+	sort.Slice(out.Blockers, func(i, j int) bool { return out.Blockers[i].Code < out.Blockers[j].Code })
+	out.CanClose = len(out.Blockers) == 0
+	return out, nil
+}
+
+// CloseOrganization soft-closes the salon: closes all active branches, unpublishes, marks status closed.
+func (s *Service) CloseOrganization(ctx context.Context, actor, orgID uuid.UUID) (*domain.OrgCloseResult, error) {
+	pre, err := s.OrgClosePreflight(ctx, actor, orgID)
+	if err != nil {
+		return nil, err
+	}
+	if pre.AlreadyClosed {
+		return &domain.OrgCloseResult{
+			OrganizationID: orgID,
+			Status:         domain.OrganizationStatusClosed,
+			Published:      false,
+		}, nil
+	}
+	if !pre.CanClose {
+		return nil, apperr.Conflict("organization close blocked by unfinished operations").WithDetails(map[string]any{
+			"blockers": pre.Blockers,
+		})
+	}
+
+	cancelled := 0
+	closed := 0
+	for _, b := range pre.Branches {
+		if !b.Active && b.AlreadyClosed {
+			continue
+		}
+		job, err := s.CloseBranch(ctx, actor, b.BranchID)
+		if err != nil {
+			return nil, err
+		}
+		if job != nil && job.Status == domain.BranchCloseCompleted {
+			closed++
+			if len(job.ResultJSON) > 0 {
+				var res map[string]any
+				if json.Unmarshal(job.ResultJSON, &res) == nil {
+					if n, ok := res["cancelled_appointments"].(float64); ok {
+						cancelled += int(n)
+					}
+				}
+			}
+		}
+	}
+
+	now := s.now().UTC()
+	if err := s.store.CloseOrganization(ctx, orgID, now); err != nil {
+		return nil, apperr.Internal(err)
+	}
+	if _, err := s.store.DeactivateMembershipsForOrg(ctx, orgID); err != nil {
+		return nil, apperr.Internal(err)
+	}
+
+	return &domain.OrgCloseResult{
+		OrganizationID:        orgID,
+		Status:                domain.OrganizationStatusClosed,
+		Published:             false,
+		BranchesClosed:        closed,
+		CancelledAppointments: cancelled,
+	}, nil
+}

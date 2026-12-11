@@ -1,0 +1,286 @@
+:root {
+  --saloni-canvas: #eaf1f2;
+  --saloni-paper: #f7fbfb;
+  --saloni-nav: #163c3d;
+  --saloni-primary: #175750;
+  --saloni-on-primary: #fff;
+  --saloni-selected: #cfe6e2;
+  --saloni-text: #132c30;
+  --saloni-secondary: #466063;
+  --saloni-stroke: #617b7d;
+  --saloni-divider: #c4d2d3;
+  --saloni-danger: #9e3434;
+  --saloni-target: 48px;
+}
+
+.saloni-mobile-screen {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-height: 100dvh;
+  background: var(--saloni-canvas);
+  color: var(--saloni-text);
+  color-scheme: light;
+  --color-text: var(--saloni-text);
+  --color-text-primary: var(--saloni-text);
+  --color-text-secondary: var(--saloni-secondary);
+  --color-text-muted: var(--saloni-secondary);
+  --color-danger: var(--saloni-danger);
+}
+
+.saloni-mobile-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: env(safe-area-inset-top, 0px) max(var(--space-4), env(safe-area-inset-right)) 0 max(var(--space-4), env(safe-area-inset-left));
+  min-height: calc(var(--saloni-target) + env(safe-area-inset-top, 0px));
+  color: var(--saloni-on-primary);
+  background: var(--saloni-nav) url('/backgrounds/hydrangea-edge.svg') right center / auto 100% no-repeat;
+}
+
+.saloni-mobile-body {
+  display: grid;
+  align-content: start;
+  gap: var(--space-4);
+  flex: 1;
+  min-width: 0;
+  padding: var(--space-4) max(var(--space-4), env(safe-area-inset-right)) var(--space-5) max(var(--space-4), env(safe-area-inset-left));
+}
+
+.saloni-mobile-body :is(h1, h2, p, dl, dd) { margin: 0; }
+.saloni-mobile-body h1 { font-size: clamp(1.6rem, 6vw, 2rem); line-height: 1.15; }
+.saloni-mobile-body h2 { font-size: var(--text-lg); }
+.saloni-mobile-body > :focus-visible { outline-offset: 3px; }
+
+.saloni-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: var(--z-sticky);
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3) max(var(--space-4), env(safe-area-inset-right)) max(var(--space-3), env(safe-area-inset-bottom)) max(var(--space-4), env(safe-area-inset-left));
+  background: var(--saloni-paper);
+  color: var(--saloni-text);
+  border-top: 1px solid var(--saloni-divider);
+}
+
+.saloni-actions p { margin: 0; }
+/* On keyboards that overlay the layout viewport, keep the field scrollable
+   and put the footer back in flow while typing. */
+.saloni-mobile-screen:has(:is(input:not([type=checkbox]):not([type=radio]), textarea):focus) .saloni-actions {
+  position: static;
+}
+
+.saloni-control {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: var(--saloni-target);
+  min-width: var(--saloni-target);
+  padding: var(--space-2) var(--space-3);
+  text-align: center;
+  font: inherit;
+  font-weight: 650;
+  color: var(--saloni-primary);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 0;
+  text-decoration: none;
+}
+
+.saloni-control--primary { color: var(--saloni-on-primary); background: var(--saloni-primary); }
+.saloni-control--outline { color: var(--saloni-text); background: var(--saloni-paper); border-color: var(--saloni-stroke); }
+.saloni-control--outline[aria-pressed='true'] { background: var(--saloni-selected); border-color: var(--saloni-primary); box-shadow: inset 0 -2px var(--saloni-primary); }
+.saloni-control:disabled { color: var(--saloni-secondary); background: var(--saloni-selected); cursor: default; }
+.saloni-control:focus-visible, .saloni-input:focus-visible { outline: 2px solid var(--saloni-primary); outline-offset: 2px; }
+.saloni-mobile-bar .saloni-control { color: inherit; padding-inline: 0 var(--space-2); }
+.saloni-mobile-bar .saloni-control:focus-visible { outline-color: var(--saloni-on-primary); }
+
+.saloni-input {
+  width: 100%;
+  min-width: 0;
+  min-height: var(--saloni-target);
+  padding: var(--space-2) var(--space-3);
+  font-size: 16px;
+  color: var(--saloni-text);
+  background: var(--saloni-paper);
+  border: 1px solid var(--saloni-stroke);
+  border-radius: 0;
+}
+
+.saloni-summary {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-3);
+  background: var(--saloni-paper);
+}
+
+.saloni-summary > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.saloni-summary hr { width: 100%; margin: 0; border: 0; border-top: 1px solid var(--saloni-divider); }
+.saloni-meta { color: var(--saloni-secondary); }
+.saloni-stack { display: grid; gap: var(--space-2); min-width: 0; }
+.saloni-date-row { display: flex; gap: var(--space-2); overflow-x: auto; padding: 3px; margin: -3px; }
+.saloni-date-row button { flex: 0 0 auto; flex-direction: column; gap: 0; }
+.saloni-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(88px, 1fr)); gap: var(--space-2); }
+.saloni-check { display: flex; align-items: center; gap: var(--space-2); min-height: var(--saloni-target); }
+.saloni-check input { width: 20px; height: 20px; accent-color: var(--saloni-primary); }
+.saloni-alert { padding: var(--space-3); color: var(--saloni-danger); background: var(--saloni-paper); border-inline-start: 3px solid currentColor; }
+.saloni-order-fields { border: 0; padding: 0; margin: 0; }
+.saloni-order-offers { max-height: 256px; overflow-y: auto; background: var(--saloni-paper); }
+.saloni-control.saloni-order-offer { width: 100%; justify-content: space-between; text-align: start; border-bottom: 1px solid var(--saloni-divider); }
+.saloni-order-offer small { display: block; color: var(--saloni-secondary); }
+.saloni-order-offer > span:last-child { white-space: nowrap; }
+.saloni-order-qty { width: 6rem; text-align: end; }
+.saloni-order-remove { justify-self: start; color: var(--saloni-danger); padding-inline: 0; }
+
+@media (max-width: 767px) {
+  body {
+    color-scheme: light;
+    --color-background: var(--saloni-canvas);
+    --color-background-elevated: var(--saloni-paper);
+    --color-bg: var(--saloni-canvas);
+    --color-bg-accent: var(--saloni-selected);
+    --color-surface: var(--saloni-paper);
+    --color-surface-elevated: var(--saloni-paper);
+    --color-surface-2: var(--saloni-canvas);
+    --color-surface-secondary: var(--saloni-canvas);
+    --color-surface-soft: var(--saloni-canvas);
+    --color-surface-3: var(--saloni-selected);
+    --color-text-primary: var(--saloni-text);
+    --color-text: var(--saloni-text);
+    --color-text-secondary: var(--saloni-secondary);
+    --color-text-tertiary: var(--saloni-secondary);
+    --color-text-muted: var(--saloni-secondary);
+    --color-border: var(--saloni-divider);
+    --color-border-strong: var(--saloni-stroke);
+    --color-primary: var(--saloni-primary);
+    --color-primary-hover: var(--saloni-nav);
+    --color-primary-soft: var(--saloni-primary);
+    --color-primary-muted: var(--saloni-selected);
+    --color-primary-ink: var(--saloni-on-primary);
+    --color-accent: var(--saloni-primary);
+    --color-accent-hover: var(--saloni-nav);
+    --color-accent-soft: var(--saloni-selected);
+    --color-focus-ring: var(--saloni-stroke);
+    --color-success: #21634b;
+    --color-warning: #744700;
+    --color-danger: var(--saloni-danger);
+    --color-info: #345b70;
+    --gradient-canvas: linear-gradient(var(--saloni-canvas), var(--saloni-canvas));
+    --gradient-primary-button: linear-gradient(var(--saloni-primary), var(--saloni-primary));
+    --gradient-hero: linear-gradient(var(--saloni-paper), var(--saloni-paper));
+    --gradient-image-fallback: linear-gradient(var(--saloni-canvas), var(--saloni-canvas));
+    --glass-lens-fill: color-mix(in srgb, var(--saloni-canvas) 91%, transparent);
+    --glass-lens-fill-fallback: var(--saloni-canvas);
+    --glass-chrome-fill: var(--saloni-paper);
+    --glass-chrome-fill-fallback: var(--saloni-paper);
+    --glass-fill: var(--saloni-paper);
+    --glass-fill-fallback: var(--saloni-paper);
+    --glass-fill-subtle: var(--saloni-canvas);
+    --glass-fill-subtle-fallback: var(--saloni-canvas);
+    --glass-fill-strong: var(--saloni-paper);
+    --glass-fill-strong-fallback: var(--saloni-paper);
+    --glass-work-fill: var(--saloni-canvas);
+    --glass-work-fill-fallback: var(--saloni-canvas);
+    --glass-control-fill: var(--saloni-paper);
+    --glass-control-fill-fallback: var(--saloni-paper);
+    --glass-border: var(--saloni-divider);
+    --glass-border-strong: var(--saloni-stroke);
+    --glass-shadow: none;
+    --shadow-sm: none;
+    --shadow-md: none;
+    --shadow-glow: none;
+    --radius-xs: 0px;
+    --radius-sm: 0px;
+    --radius-md: 0px;
+    --radius-lg: 0px;
+    --control-h: var(--saloni-target);
+    color: var(--saloni-text);
+  }
+  body .shell-main > .topbar {
+    color: var(--saloni-on-primary);
+    background: var(--saloni-nav) url('/backgrounds/hydrangea-edge.svg') right center / auto 100% no-repeat;
+  }
+  .topbar .topbar-menu-btn {
+    color: var(--saloni-on-primary);
+    background: var(--saloni-nav);
+    border-color: var(--saloni-stroke);
+    min-height: var(--saloni-target);
+  }
+  body .btn { min-height: var(--saloni-target); }
+  body :is(.field input:not([type=checkbox]):not([type=radio]), .field select, .field textarea) {
+    border-color: var(--saloni-stroke);
+    font-size: 16px;
+  }
+  .shell-main:has(> .saloni-mobile-screen) > .topbar { display: none; }
+  .saloni-warehouse { display: flex; flex-direction: column; }
+  .saloni-warehouse-title { order: -4; }
+  .saloni-warehouse-location { order: -3; }
+  .saloni-warehouse-stock { order: -2; }
+  .saloni-warehouse-stock > .row { display: grid; }
+  body .calendar-shell :is(.cal-touch, .cal-day-chip, .calendar-view-tabs button, .calendar-chrome .btn) {
+    min-width: var(--saloni-target);
+    min-height: var(--saloni-target);
+  }
+  body .calendar-shell .calendar-view-tabs .chip {
+    flex: 1 0 auto;
+    padding-inline: var(--space-1);
+    border-radius: 0;
+  }
+  body .calendar-shell .cal-slot-time.is-free {
+    min-width: var(--saloni-target);
+    min-height: var(--saloni-target);
+    background: var(--saloni-paper);
+    color: var(--saloni-primary);
+    border: 1px solid var(--saloni-stroke);
+  }
+  body .calendar-shell .cal-slot-body.is-free { min-height: var(--saloni-target); }
+  body .calendar-shell :is(.calendar-chrome, .cal-mobile-chrome, .cal-masters-head, .cal-masters-head-gutter) {
+    background: var(--saloni-paper);
+    box-shadow: none;
+  }
+  body .calendar-shell :is(.cal-slot-row, .cal-masters-gutter, .cal-masters-col, .calendar-wrap) {
+    background-color: var(--saloni-canvas);
+  }
+  body .calendar-shell :is(.cal-slot-event, .fc-event, .cal-masters-event, .cal-day-chip) {
+    border-radius: 0;
+    box-shadow: none;
+  }
+  body .calendar-shell :is(.cal-day-chip.is-selected, .calendar-view-tabs .active) {
+    color: var(--saloni-text);
+    background: var(--saloni-selected);
+    border-color: var(--saloni-primary);
+  }
+  .saloni-zone-tabs {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--space-2);
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    padding-block: var(--space-2);
+    background: var(--saloni-paper);
+  }
+  .saloni-cancel-appointment {
+    padding-top: var(--space-4);
+    border-top: 1px solid var(--saloni-divider);
+  }
+}
+.saloni-only-mobile { display: none; }
+@media (max-width: 767px) {
+  .saloni-only-mobile { display: revert; }
+  .saloni-only-mobile:is(.owner-start-next, .dash-mobile-next) {
+    display: grid;
+    color: var(--saloni-text);
+  }
+  .saloni-desktop-only { display: none; }
+}

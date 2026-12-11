@@ -46,9 +46,26 @@ type Branch struct {
 	Longitude         *float64
 	WorkingHoursNote  string
 	PhotoMediaID      *uuid.UUID
+	OffersCoworking   bool
+	ChairCount        int
+	CabinetCount      int
+	Facilities        map[string]bool
+	FacilitiesOther   string
+	Consumables       BranchConsumables
 	Active            bool
 	CreatedAt         time.Time
 	UpdatedAt         time.Time
+}
+
+// BranchConsumables preset flags + free-form custom items for coworking listings.
+type BranchConsumables struct {
+	Materials bool     `json:"materials"`
+	Towels    bool     `json:"towels"`
+	Collars   bool     `json:"collars"`
+	Gloves    bool     `json:"gloves"`
+	Capes     bool     `json:"capes"`
+	Dye       bool     `json:"dye"`
+	Custom    []string `json:"custom"`
 }
 
 type SupplierRepresentative struct {

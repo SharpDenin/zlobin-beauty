@@ -227,6 +227,10 @@ export function RepPage() {
 
       {section === 'home' && (
         <>
+          <div className="row wrap gap">
+            <Link className="btn btn-secondary btn-compact" to="/warehouse" data-testid="rep-warehouse-link">Склад и остатки</Link>
+            <Link className="btn btn-secondary btn-compact" to="/shop">Маркет</Link>
+          </div>
           {(overdueTasks.length > 0 || nearestDelivery) && (
             <section className="card stack">
               <h2>Важно сейчас</h2>

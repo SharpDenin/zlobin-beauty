@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import { openCalendarControls } from './helpers/calendar'
 
 const client = { id: 'preview-client', email: 'preview@example.test', display_name: 'Анна Смирнова', city: 'Красноярск', roles: ['client'], status: 'active', email_verified: true }
 const master = { id: 'preview-profile', user_id: 'preview-master', display_name: 'Мария Кузнецова', city: 'Красноярск', branch_id: 'preview-branch', specializations: ['Окрашивание'], bio: '' }
@@ -192,12 +193,15 @@ test('calendar free slot opens real booking with existing client and master', as
   await expect(calendar).toBeVisible()
   const nav = page.getByRole('group', { name: 'Навигация по дате' })
   await expect(nav.getByRole('button', { name: 'Сегодня' })).toBeVisible()
-  await expect(page.getByTestId('calendar-view-tabs').getByRole('button', { name: 'Неделя' })).toBeVisible()
+  await expect(page.getByTestId('calendar-view-tabs')).toHaveCount(0)
+  const controls = await openCalendarControls(page)
+  await expect(controls.getByTestId('calendar-view-tabs').getByRole('button', { name: 'Неделя' })).toBeVisible()
+  await controls.getByRole('button', { name: 'Закрыть' }).click()
   for (const control of [nav.getByRole('button', { name: 'Вперёд' }), page.getByRole('button', { name: '+ Событие', exact: true })]) {
-    expect((await control.boundingBox())?.height).toBeGreaterThanOrEqual(48)
+    expect((await control.boundingBox())?.height).toBeGreaterThanOrEqual(44)
   }
-  if (info.project.name === 'android-390') {
-    await page.screenshot({ path: '../docs/mobile-redesign/calendar-after.png', animations: 'disabled' })
+  if (process.env.SALONIX_SCREENSHOTS === '1') {
+    await page.screenshot({ path: info.outputPath('calendar-booking.png'), animations: 'disabled' })
   }
   await nav.getByRole('button', { name: 'Вперёд' }).click()
   await calendar.getByRole('button', { name: '09:00', exact: true }).tap()

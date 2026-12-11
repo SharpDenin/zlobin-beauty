@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
+import { chooseCalendarView, openCalendarControls } from './helpers/calendar'
 
 /**
  * Hardened Salon-X P0 e2e.
@@ -147,13 +148,13 @@ function waitForPlannerBlocksFetch(page: Page) {
 
 async function openListWeekContaining(page: Page, when: Date) {
   const listReady = waitForPlannerBlocksFetch(page)
-  await page.getByRole('button', { name: 'Список' }).click()
+  await chooseCalendarView(page, 'Список')
   await listReady
   await expect(page.locator('.fc-list-empty, .fc-list-event').first()).toBeVisible({ timeout: 15_000 })
   const weeks = listWeeksAhead(new Date(), when)
   for (let i = 0; i < weeks; i++) {
     const nextReady = waitForPlannerBlocksFetch(page)
-    await page.getByRole('button', { name: 'След' }).click()
+    await page.getByRole('button', { name: 'Вперёд', exact: true }).click()
     await nextReady
     await expect(page.locator('.fc-list-empty, .fc-list-event').first()).toBeVisible({ timeout: 15_000 })
   }
@@ -1094,10 +1095,9 @@ test.describe('Salon-X P0 flows (seeded stack)', () => {
     await loginUI(page, 'master1@demo.local')
     await expect(page.getByRole('heading', { name: /Сегодня/ })).toBeVisible({ timeout: 15_000 })
     await page.goto('/calendar')
-    await expect(page.getByRole('button', { name: 'Неделя' })).toBeVisible({ timeout: 15_000 })
-    await expect(page.getByRole('button', { name: 'День' })).toBeVisible()
-    await expect(page.getByRole('button', { name: 'Месяц' })).toBeVisible()
-    await expect(page.getByRole('button', { name: 'Список' })).toBeVisible()
+    await expect(page.getByTestId('calendar-view-tabs')).toHaveCount(0)
+    const controls = await openCalendarControls(page)
+    await expect(controls.getByTestId('calendar-view-tabs').getByRole('button')).toHaveText(['День', 'Неделя', 'Месяц', 'Список'])
   })
 
   test('subscription page shows trial or plan', async ({ page }, info) => {
@@ -1289,7 +1289,6 @@ test.describe('Salon-X P0 flows (seeded stack)', () => {
     }
     await loginUI(page, 'master1@demo.local')
     await page.goto('/calendar')
-    await expect(page.getByRole('button', { name: 'Неделя' })).toBeVisible({ timeout: 15_000 })
     await openListWeekContaining(page, startsAt)
     const row = page.locator('.fc-list-event').filter({ hasText: 'E2E блок планера' }).first()
     await expect(row).toBeVisible({ timeout: 15_000 })
@@ -1305,10 +1304,10 @@ test.describe('Salon-X P0 flows (seeded stack)', () => {
     await loginUI(page, 'chain1@demo.local')
     await page.goto('/calendar')
     await expect(page.getByTestId('calendar-settings')).toHaveCount(0)
+    await openCalendarControls(page)
     await expect(page.getByTestId('calendar-branch-switcher')).toBeVisible({ timeout: 15_000 })
     await expect(page.getByTestId('calendar-branch-switcher').getByRole('option', { name: 'Новосибирск' }).first()).toBeAttached()
     await page.getByTestId('calendar-branch-switcher').selectOption({ label: 'Новосибирск' })
-    await page.getByTestId('calendar-open-settings').click()
     await expect(page.getByTestId('calendar-branch-timezone')).toContainText(/Asia\/Novosibirsk/)
   })
 
@@ -1880,6 +1879,7 @@ test.describe('Salon-X P0 flows (seeded stack)', () => {
     await page.goto('/staff')
     await expect(page.getByText(/Сеть Salon-X \(demo\) · Новосибирск/)).toBeVisible({ timeout: 15_000 })
     await page.goto('/calendar')
+    await openCalendarControls(page)
     await expect(page.getByTestId('calendar-branch-switcher')).toHaveValue(/.+/)
   })
 
@@ -2138,7 +2138,7 @@ test.describe('Salon-X P0 flows (seeded stack)', () => {
     expect(onsite.status, await onsite.clone().text()).toBe(201)
     await loginUI(page, 'master1@demo.local')
     await page.goto('/calendar')
-    await page.getByRole('button', { name: 'Месяц' }).click()
+    await chooseCalendarView(page, 'Месяц')
     await page.getByLabel('Выбрать дату', { exact: true }).fill(day)
     await expect(page.getByText('В салоне').first()).toBeVisible({ timeout: 20_000 })
     await expect(page.getByText('Выезд').first()).toBeVisible()

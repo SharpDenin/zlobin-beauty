@@ -8,10 +8,7 @@ import {
   buildHalfHourSlots,
   calendarColorClass,
   canDragAppointment,
-  eventCoversSlot,
-  eventDurationMinutes,
   eventOverlapsDay,
-  eventSlotSpan,
   formatCalendarNowLabel,
   LONG_PRESS_MS,
   longPressMoved,
@@ -46,6 +43,7 @@ type Props = {
   loading?: boolean
   moving?: boolean
   monthMode?: boolean
+  showDayStrip?: boolean
   intervalSelecting?: boolean
   intervalStartMin?: number | null
   intervalEndMin?: number | null
@@ -76,14 +74,6 @@ function defaultCanResize(e: EventInput) {
   return true
 }
 
-function eventDayMinutes(e: EventInput, timezone: string) {
-  const startIso = String(e.start)
-  const endIso = e.end ? String(e.end) : undefined
-  const startMin = minutesFromMidnight(new Date(startIso), timezone)
-  const endMin = startMin + eventDurationMinutes(startIso, endIso, timezone)
-  return { startMin, endMin }
-}
-
 function wallDateAt(selectedDate: Date, ymd: string, startMin: number) {
   const [y, mo, d] = ymd.split('-').map(Number)
   const local = new Date(selectedDate)
@@ -101,6 +91,7 @@ export function CalendarMobile({
   loading,
   moving,
   monthMode,
+  showDayStrip,
   intervalSelecting,
   intervalStartMin,
   intervalEndMin,
@@ -132,15 +123,20 @@ export function CalendarMobile({
   const [nowLabel, setNowLabel] = useState(() => formatCalendarNowLabel(new Date(), timezone))
   const ymd = zonedYmd(selectedDate, timezone)
   const todayYmd = zonedYmd(new Date(), timezone)
-  const strip = useMemo(() => buildDayStrip(selectedDate, timezone, 14), [selectedDate, timezone])
-  const dayEvents = useMemo(
-    () =>
-      events
-        .filter((e) => e.display !== 'background' && e.extendedProps?.kind !== 'work-mode')
-        .filter((e) => e.start && eventOverlapsDay(String(e.start), e.end ? String(e.end) : undefined, ymd, timezone))
-        .sort((a, b) => String(a.start).localeCompare(String(b.start))),
-    [events, ymd, timezone],
-  )
+  const strip = useMemo(() => showDayStrip ? buildDayStrip(selectedDate, timezone, 14) : [], [showDayStrip, selectedDate, timezone])
+  const dayEventWindows = useMemo(() => events.flatMap((event) => {
+    if (!event.start || event.display === 'background' || event.extendedProps?.kind === 'work-mode') return []
+    const start = new Date(String(event.start))
+    const end = event.end ? new Date(String(event.end)) : new Date(start.getTime() + 30 * 60_000)
+    if (!(end.getTime() > start.getTime())) return []
+    const startDay = zonedYmd(start, timezone)
+    const endDay = zonedYmd(end, timezone)
+    if (startDay > ymd || endDay < ymd) return []
+    const startMin = startDay === ymd ? minutesFromMidnight(start, timezone) : 0
+    const endMin = endDay === ymd ? minutesFromMidnight(end, timezone) : 24 * 60
+    if (endMin <= startMin) return []
+    return [{ event, startMin, endMin, canResize: startDay === ymd && endDay === ymd }]
+  }).sort((a, b) => a.startMin - b.startMin), [events, timezone, ymd])
   const work = useMemo(
     () => resolveDayWorkWindow(ymd, weekdayIndex(selectedDate, timezone), hours, exceptions),
     [ymd, selectedDate, timezone, hours, exceptions],
@@ -156,9 +152,12 @@ export function CalendarMobile({
   }).format(selectedDate)
 
   const slots = useMemo(() => {
-    if (work.status !== 'open') return [] as number[]
-    return buildHalfHourSlots(work.startMin, work.endMin)
-  }, [work])
+    const working = work.status === 'open' ? buildHalfHourSlots(work.startMin, work.endMin) : []
+    if (intervalSelecting) return working
+    // Keep booked events visible even outside working hours, without adding free slots there.
+    const booked = dayEventWindows.map(({ startMin }) => Math.floor(startMin / 30) * 30)
+    return [...new Set([...working, ...booked])].sort((a, b) => a - b)
+  }, [work, dayEventWindows, intervalSelecting])
 
   useEffect(() => {
     scrolledOnce.current = false
@@ -167,7 +166,7 @@ export function CalendarMobile({
   useEffect(() => {
     const selected = stripRef.current?.querySelector('[aria-current="date"]')
     selected?.scrollIntoView({ inline: 'center', block: 'nearest', behavior: prefersReducedMotion() ? 'instant' : 'smooth' })
-  }, [ymd])
+  }, [ymd, showDayStrip])
 
   useEffect(() => {
     if (!isToday) return
@@ -399,7 +398,7 @@ export function CalendarMobile({
       data-testid="calendar-mobile"
       data-day-list="true"
     >
-      <div className="cal-mobile-chrome">
+      {showDayStrip && <div className="cal-mobile-chrome">
         <div className="cal-day-strip" ref={stripRef} role="listbox" aria-label="Дни">
           {strip.map((d) => {
             const selected = d.ymd === ymd
@@ -420,7 +419,7 @@ export function CalendarMobile({
             )
           })}
         </div>
-      </div>
+      </div>}
 
       <div className="cal-mobile-body">
       {intervalSelecting ? (
@@ -447,12 +446,12 @@ export function CalendarMobile({
           <div className="skeleton skeleton-card" />
           <div className="skeleton skeleton-card" />
         </div>
-      ) : work.status === 'unset' && dayEvents.length === 0 ? (
+      ) : work.status === 'unset' && dayEventWindows.length === 0 ? (
         <EmptyState
           title="Рабочий график пока не задан"
           text="Календарь покажет рабочие часы после того, как мастер сохранит расписание."
         />
-      ) : work.status === 'day_off' && dayEvents.length === 0 ? (
+      ) : work.status === 'day_off' && dayEventWindows.length === 0 ? (
         <EmptyState
           title="Выходной"
           text="В этот день график закрыт. Можно открыть другой день или добавить личное событие."
@@ -468,18 +467,10 @@ export function CalendarMobile({
         <ol className="cal-slot-grid" ref={(el) => { listRef.current = el }} aria-label={`Слоты на ${dayContextLabel}`}>
           {work.status === 'day_off' ? (
             <li className="cal-hours-hint muted" role="status">Выходной по графику — показаны существующие события</li>
+          ) : work.status === 'unset' ? (
+            <li className="cal-hours-hint muted" role="status">Рабочий график не задан — показаны существующие события</li>
           ) : null}
-          {(work.status === 'day_off' && slots.length === 0
-            ? Array.from(
-                new Set(
-                  dayEvents.map((e) => {
-                    const m = minutesFromMidnight(new Date(String(e.start)), timezone)
-                    return Math.floor(m / 30) * 30
-                  }),
-                ),
-              ).sort((a, b) => a - b)
-            : slots
-          ).flatMap((slotMin) => {
+          {slots.flatMap((slotMin) => {
             const rows: ReactElement[] = []
             const showNow =
               isToday &&
@@ -512,27 +503,19 @@ export function CalendarMobile({
                 : slotMin >= Math.min(intervalStartMin, intervalEndMin) &&
                   slotMin <= Math.max(intervalStartMin, intervalEndMin))
 
-            const covering = dayEvents.filter((e) =>
-              eventCoversSlot(String(e.start), e.end ? String(e.end) : undefined, slotMin, timezone),
-            )
-            const startingHere = covering.filter((e) => {
-              const startMin = minutesFromMidnight(new Date(String(e.start)), timezone)
-              return Math.floor(startMin / 30) * 30 === slotMin
-            })
+            const covering = dayEventWindows.filter(({ startMin, endMin }) => startMin < slotMin + 30 && endMin > slotMin)
+            const startingHere = covering.filter(({ startMin }) => Math.floor(startMin / 30) * 30 === slotMin)
 
             if (startingHere.length > 0 && !intervalSelecting) {
-              for (const e of startingHere) {
+              for (const { event: e, startMin, endMin, canResize } of startingHere) {
                 const start = String(e.start)
                 const end = e.end ? String(e.end) : start
                 const eid = String(e.id)
-                const dayMins = eventDayMinutes(e, timezone)
                 const isResizing = resizeDraft?.id === eid
-                const liveStart = isResizing ? resizeDraft!.startMin : dayMins.startMin
-                const liveEnd = isResizing ? resizeDraft!.endMin : dayMins.endMin
-                const span = isResizing
-                  ? Math.max(1, Math.ceil((liveEnd - liveStart) / 30))
-                  : eventSlotSpan(start, end, timezone)
-                const showResizeHandles = !monthMode && !intervalSelecting && (canResizeEvent?.(e) ?? defaultCanResize(e))
+                const liveStart = isResizing ? resizeDraft!.startMin : startMin
+                const liveEnd = isResizing ? resizeDraft!.endMin : endMin
+                const span = Math.max(1, Math.ceil((liveEnd - liveStart) / 30))
+                const showResizeHandles = canResize && (canResizeEvent?.(e) ?? defaultCanResize(e))
                 const classes = Array.isArray(e.classNames) ? e.classNames.join(' ') : String(e.classNames ?? '')
                 const colorClass = calendarColorClass(String(e.extendedProps?.color ?? ''), String(e.extendedProps?.category ?? 'task'))
                 const client = String(e.extendedProps?.clientName ?? '')
@@ -571,7 +554,7 @@ export function CalendarMobile({
                           className="cal-resize-handle is-start"
                           role="separator"
                           aria-label="Растянуть начало события"
-                          onPointerDown={(ev) => onResizeHandleDown(ev, 'start', eid, dayMins.startMin, dayMins.endMin)}
+                          onPointerDown={(ev) => onResizeHandleDown(ev, 'start', eid, startMin, endMin)}
                         />
                       ) : null}
                       <button
@@ -608,7 +591,7 @@ export function CalendarMobile({
                           className="cal-resize-handle is-end"
                           role="separator"
                           aria-label="Растянуть окончание события"
-                          onPointerDown={(ev) => onResizeHandleDown(ev, 'end', eid, dayMins.startMin, dayMins.endMin)}
+                          onPointerDown={(ev) => onResizeHandleDown(ev, 'end', eid, startMin, endMin)}
                         />
                       ) : null}
                     </div>

@@ -315,7 +315,7 @@ These are product UI, not debug dumps.
 
 **Mobile:** vertical layout. Cards over tables. Full-screen editors instead of tiny centered modals. Left navigation drawer. Touch targets ≥44px. Calendar, messenger, shop, knowledge, services, and dashboard **must not** be a narrowed desktop page — later phases implement alternate layouts using this rule.
 
-**Calendar:** date navigation, view modes and the available branch/master filters stay in the compact toolbar. Grid range, navigation gestures and schedule editing live behind calendar settings. The grid occupies the remaining viewport and owns its scrolling.
+**Calendar:** a single toolbar row keeps date navigation, Today, settings and the new-event action within reach. Views, branch and master filters, grid range, navigation gestures and the schedule editor entry live in the top drawer. The drawer overlays the grid without resizing it. Select a master in the drawer or by name in the grid to see their calendar in place; their profile is a separate link. Owners who also work as masters can switch to their personal calendar, which is independent of the selected salon branch. The calendar occupies the remaining viewport and owns its scrolling.
 
 ## Forbidden
 

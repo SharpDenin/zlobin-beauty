@@ -157,7 +157,7 @@ describe('resolveCapabilities / legacy owner shell', () => {
     const caps = resolveCapabilities(baseUser(['client']), orgs, {})
     expect(caps.isMaster).toBe(false)
     expect(caps.isSalonOwner).toBe(true)
-    expect(resolveCabinetKind(baseUser(['client']), { orgs, master: {}, interactionMode: 'master' })).toBe('salon_owner')
+    expect(resolveCabinetKind(baseUser(['client']), { orgs, master: {}, interactionMode: 'client' })).toBe('salon_owner')
   })
 
   it('marks chain ops when owning multiple salons via membership only', () => {

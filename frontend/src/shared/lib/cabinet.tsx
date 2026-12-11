@@ -238,7 +238,9 @@ export function resolveCabinetKind(
   if (caps.isSupplier) return 'supplier'
   if (caps.isSupplierRep) return 'supplier_rep'
 
-  if (mode === 'client' && caps.isClient) {
+  // Without master access, 'client' is the provider's fallback, not an explicit
+  // mode switch. Owners and admins still need their membership-backed shell.
+  if (mode === 'client' && caps.isClient && caps.isMaster) {
     return 'client'
   }
 

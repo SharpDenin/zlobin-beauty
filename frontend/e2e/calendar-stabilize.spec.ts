@@ -1,6 +1,7 @@
 import { test, expect, type Page } from '@playwright/test'
 import path from 'node:path'
 import fs from 'node:fs'
+import { chooseCalendarView, openCalendarControls } from './helpers/calendar'
 
 const api = process.env.VITE_API_BASE_URL ?? 'http://localhost:8090'
 const password = process.env.SEED_PASSWORD ?? 'Password123!'
@@ -28,20 +29,8 @@ async function metrics(page: Page) {
     const doc = document.documentElement
     const wrap = document.querySelector('.calendar-wrap, .cal-mobile') as HTMLElement | null
     const scroller = document.querySelector('.fc-scroller') as HTMLElement | null
-    const inHorizontalScrollRail = (el: Element) => {
-      let node: Element | null = el.parentElement
-      while (node) {
-        const style = getComputedStyle(node)
-        const canScrollX = node.scrollWidth > node.clientWidth + 2
-        if (canScrollX && (style.overflowX === 'auto' || style.overflowX === 'scroll')) return true
-        node = node.parentElement
-      }
-      return false
-    }
-    // Tabs may sit in a horizontal scroll rail — off-screen siblings are reachable via swipe, not clipped bugs.
     const clipped = Array.from(document.querySelectorAll('.calendar-chrome :is(button, select, input)'))
       .filter((el) => {
-        if (el.closest('.calendar-view-tabs') && inHorizontalScrollRail(el)) return false
         const r = el.getBoundingClientRect()
         return r.width > 0 && (r.right > window.innerWidth + 1 || r.left < -1)
       })
@@ -53,7 +42,6 @@ async function metrics(page: Page) {
       wrapHeight: wrap ? Math.round(wrap.getBoundingClientRect().height) : 0,
       scrollerCanScroll: scroller ? scroller.scrollHeight > scroller.clientHeight + 2 : null,
       clipped,
-      tabs: Array.from(document.querySelectorAll('.calendar-view-tabs button')).map((b) => (b.textContent || '').trim()),
     }
   })
 }
@@ -77,12 +65,11 @@ test.describe('calendar stabilization', () => {
       await expect(page.getByRole('heading', { name: /календарь|расписание/i }).first()).toBeVisible({ timeout: 20_000 })
 
       const views = ['День', 'Неделя', 'Месяц', 'Список'] as const
-      for (const label of views) {
-        await expect(page.getByRole('button', { name: label, exact: true })).toBeVisible()
-      }
+      const controls = await openCalendarControls(page)
+      await expect(controls.getByTestId('calendar-view-tabs').getByRole('button')).toHaveText([...views])
 
       for (const view of views) {
-        await page.getByRole('button', { name: view, exact: true }).click()
+        await chooseCalendarView(page, view)
         await page.waitForTimeout(350)
         const m = await metrics(page)
         expect(m.overflowX, `${width}/${view} overflowX`).toBe(false)
@@ -93,12 +80,7 @@ test.describe('calendar stabilization', () => {
           expect(m.wrapHeight, `${width}/${view} wrap height`).toBeGreaterThan(180)
         } else {
           await expect(page.getByTestId('calendar-mobile')).toBeVisible()
-          if (view === 'День') {
-            const strip = page.locator('.cal-day-strip')
-            await expect(strip).toBeVisible()
-            const box = await strip.boundingBox()
-            expect(box?.height ?? 0, `${width}/День strip height`).toBeGreaterThan(40)
-          }
+          expect(m.wrapHeight, `${width}/${view} calendar height`).toBeGreaterThan(400)
         }
         await page.screenshot({
           path: path.join(shotDir, `cal-${width}-${view.replace(/\s+/g, '-')}.png`),
@@ -230,7 +212,7 @@ test.describe('calendar stabilization', () => {
     }
 
     await page.goto('/calendar')
-    await page.getByRole('button', { name: 'Список', exact: true }).click()
+    await chooseCalendarView(page, 'Список')
     // Booked slot may fall into the next week relative to "today".
     let foundInCalendar = false
     for (let i = 0; i < 4; i++) {
@@ -239,7 +221,7 @@ test.describe('calendar stabilization', () => {
         foundInCalendar = true
         break
       }
-      await page.getByRole('button', { name: 'След' }).click()
+      await page.getByRole('button', { name: 'Вперёд', exact: true }).click()
       await page.waitForTimeout(400)
     }
     expect(foundInCalendar, 'master calendar list should show the new appointment').toBeTruthy()

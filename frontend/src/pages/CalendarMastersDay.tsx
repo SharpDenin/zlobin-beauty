@@ -342,7 +342,7 @@ export function CalendarMastersDay({
                     className="cal-masters-master-btn cal-touch"
                     data-testid={`calendar-master-open-${m.userId}`}
                     onClick={() => onMasterClick(m.userId)}
-                    aria-label={compact ? `Открыть день мастера ${m.name}` : `Открыть карточку мастера ${m.name}`}
+                    aria-label={`Открыть календарь мастера ${m.name}`}
                   >
                     {m.photoUrl ? (
                       <img className="cal-masters-avatar" src={m.photoUrl} alt="" loading="lazy" decoding="async" />

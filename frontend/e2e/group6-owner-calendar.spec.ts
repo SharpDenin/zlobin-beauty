@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
+import { chooseCalendarView, openCalendarControls } from './helpers/calendar'
 
 const api = process.env.VITE_API_BASE_URL ?? 'http://localhost:8090'
 const password = process.env.SEED_PASSWORD ?? 'Password123!'
@@ -67,59 +68,58 @@ async function assertNoPageOverflow(page: Page) {
   expect(overflow).toBeLessThanOrEqual(1)
 }
 
+async function ensureBranch(page: Page) {
+  const pick = page.getByTestId('calendar-pick-branch')
+  if (!(await pick.isVisible())) return
+  await pick.click()
+  const controls = await openCalendarControls(page)
+  await controls.getByTestId('calendar-branch-switcher').selectOption({ index: 1 })
+  await controls.getByRole('button', { name: 'Закрыть' }).click()
+}
+
 test.describe('Group 6 owner calendar', () => {
-  test('owner day/week boards, master filter, master card', async ({ page }, info) => {
+  test('owner boards, individual master calendar and separate profile', async ({ page }, info) => {
     test.skip(!VIEWPORTS.includes(info.project.name as typeof VIEWPORTS[number]), 'target viewports')
     if (!(await apiHealthy())) test.skip(true, `API unhealthy at ${api}`)
 
     await loginViaStorage(page, 'admin1@demo.local', '/calendar')
     await dismissBlockingOverlays(page)
-    await expect(page.getByTestId('calendar-view-tabs')).toBeVisible({ timeout: 20_000 })
-    await expect(page.getByTestId('calendar-owner-master-filter')).toBeVisible()
+    await expect(page.getByTestId('calendar-view-tabs')).toHaveCount(0)
+    await expect(page.getByTestId('calendar-owner-master-filter')).toHaveCount(0)
     await expect(page.getByTestId('calendar-open-settings')).toBeVisible()
     await expect(page.getByTestId('settings-open-schedule')).toHaveCount(0)
     await expect(page.getByRole('button', { name: '+ Событие' })).toBeVisible()
 
     // Day board (owner multi-master) — already default on mobile for owner.
-    await page.getByTestId('calendar-view-tabs').getByRole('button', { name: 'День' }).click()
-    await dismissBlockingOverlays(page)
+    await chooseCalendarView(page, 'День')
     await expect(page.getByTestId('calendar-masters-day').or(page.getByTestId('calendar-pick-branch'))).toBeVisible({
       timeout: 15_000,
     })
     await assertNoPageOverflow(page)
 
-    if (await page.getByTestId('calendar-pick-branch').isVisible().catch(() => false)) {
-      const branch = page.getByTestId('calendar-branch-switcher')
-      await expect(branch).toBeVisible()
-      const options = branch.locator('option')
-      const count = await options.count()
-      if (count > 1) {
-        await branch.selectOption({ index: 1 })
-      }
-      await dismissBlockingOverlays(page)
-    }
+    await ensureBranch(page)
 
     await expect(page.getByTestId('calendar-masters-day')).toBeVisible({ timeout: 15_000 })
     await expect(page.getByTestId('calendar-period')).toBeVisible()
     await expect(page.getByTestId('calendar-owner-today')).toBeVisible()
 
     // Master filter — all masters
-    await page.getByTestId('calendar-owner-master-filter-trigger').click()
-    await expect(page.getByTestId('calendar-owner-master-all')).toBeChecked()
+    const controls = await openCalendarControls(page)
+    await expect(controls.getByTestId('calendar-owner-master-all')).toHaveAttribute('aria-pressed', 'true')
     await page.keyboard.press('Escape')
 
     // Week board
-    await page.getByTestId('calendar-view-tabs').getByRole('button', { name: 'Неделя' }).click()
+    await chooseCalendarView(page, 'Неделя')
     await expect(page.getByTestId('calendar-masters-week')).toBeVisible({ timeout: 15_000 })
     await assertNoPageOverflow(page)
 
     // Month keeps FC / mobile month (not multi-col week board)
-    await page.getByTestId('calendar-view-tabs').getByRole('button', { name: 'Месяц' }).click()
+    await chooseCalendarView(page, 'Месяц')
     await expect(page.getByTestId('calendar-masters-week')).toHaveCount(0)
     await assertNoPageOverflow(page)
 
-    // Back to day — open a visible master card (prefer a named master over fallback «Мастер»).
-    await page.getByTestId('calendar-view-tabs').getByRole('button', { name: 'День' }).click()
+    // Back to day — open one master's calendar, then visit the profile separately.
+    await chooseCalendarView(page, 'День')
     await expect(page.getByTestId('calendar-masters-day')).toBeVisible({ timeout: 15_000 })
     const buttons = page.locator('[data-testid^="calendar-master-open-"]')
     const n = await buttons.count()
@@ -136,6 +136,10 @@ test.describe('Group 6 owner calendar', () => {
       const masterId = testId?.replace('calendar-master-open-', '') ?? ''
       await target.scrollIntoViewIfNeeded()
       await target.click({ force: true })
+      await expect(buttons).toHaveCount(1)
+      await expect(page).toHaveURL(/\/calendar$/)
+      await openCalendarControls(page)
+      await controls.getByRole('link', { name: 'Профиль мастера' }).click()
       await expect(page).toHaveURL(new RegExp(`/masters/${masterId}`), { timeout: 15_000 })
     }
   })
@@ -146,45 +150,27 @@ test.describe('Group 6 owner calendar', () => {
 
     await loginViaStorage(page, 'admin1@demo.local', '/calendar')
     await dismissBlockingOverlays(page)
-    await page.getByTestId('calendar-view-tabs').getByRole('button', { name: 'День' }).click()
+    await chooseCalendarView(page, 'День')
     await expect(page.getByTestId('calendar-masters-day').or(page.getByTestId('calendar-pick-branch'))).toBeVisible({
       timeout: 20_000,
     })
-    if (await page.getByTestId('calendar-pick-branch').isVisible().catch(() => false)) {
-      const branch = page.getByTestId('calendar-branch-switcher')
-      if ((await branch.locator('option').count()) > 1) await branch.selectOption({ index: 1 })
-      await dismissBlockingOverlays(page)
-    }
+    await ensureBranch(page)
     await expect(page.getByTestId('calendar-masters-day')).toBeVisible({ timeout: 15_000 })
 
     // «Все мастера» — do not open ScheduleEditor as current user
-    await page.getByTestId('calendar-open-settings').click()
-    await page.getByTestId('settings-open-schedule').click()
+    const controls = await openCalendarControls(page)
+    const schedule = controls.getByTestId('settings-open-schedule')
+    await expect(schedule).toBeDisabled()
     await expect(page.getByTestId('schedule-editor')).toHaveCount(0)
-    // Toast is best-effort (short-lived); hard guarantee is no editor opened as self.
-    await expect(page.getByTestId('schedule-editor-target-master')).toHaveCount(0)
 
-    // Pick exactly one master via column header id (stable), then mirror in filter UI.
-    const openBtns = page.locator('[data-testid^="calendar-master-open-"]')
-    await expect(openBtns.first()).toBeVisible({ timeout: 15_000 })
-    const masterId = ((await openBtns.first().getAttribute('data-testid')) ?? '').replace('calendar-master-open-', '')
-    expect(masterId.length).toBeGreaterThan(8)
-
-    await page.getByTestId('calendar-owner-master-filter-trigger').click()
-    await expect(page.locator('.cal-owner-master-filter-panel')).toBeVisible()
-    const masterInputs = page.locator('input[data-testid^="calendar-owner-master-"]:not([data-testid="calendar-owner-master-all"])')
+    const masterInputs = controls.getByTestId('calendar-owner-master-filter').getByRole('checkbox')
+    await expect(masterInputs.first()).toBeVisible()
     const masterCount = await masterInputs.count()
-    test.skip(masterCount < 1, 'no branch masters to target')
+    const masterId = ((await masterInputs.first().getAttribute('data-testid')) ?? '').replace('calendar-owner-master-', '')
+    expect(masterId.length).toBeGreaterThan(8)
+    await masterInputs.first().check()
 
-    // From «Все»: DOM click avoids flaky detach on narrow viewports
-    await page.getByTestId(`calendar-owner-master-${masterId}`).evaluate((el) => (el as HTMLInputElement).click())
-    await page.keyboard.press('Escape')
-    await expect(page.getByTestId('calendar-owner-master-filter-trigger')).not.toHaveText('Все мастера', {
-      timeout: 8_000,
-    })
-
-    await page.getByTestId('calendar-open-settings').click()
-    await page.getByTestId('settings-open-schedule').click()
+    await schedule.click()
     await expect(page.getByTestId('schedule-editor')).toBeVisible({ timeout: 10_000 })
     await expect(page.getByTestId('schedule-editor')).toHaveAttribute('data-schedule-target', masterId)
     await expect(page.getByTestId('schedule-editor-target-master')).toHaveText(masterId)
@@ -194,14 +180,10 @@ test.describe('Group 6 owner calendar', () => {
     await expect(page.getByTestId('schedule-editor')).toHaveCount(0)
 
     // Multi-select: add second master → block again
-    if (masterCount >= 2 && (await openBtns.count()) >= 2) {
-      const secondId = ((await openBtns.nth(1).getAttribute('data-testid')) ?? '').replace('calendar-master-open-', '')
-      await page.getByTestId('calendar-owner-master-filter-trigger').click()
-      await expect(page.locator('.cal-owner-master-filter-panel')).toBeVisible()
-      await page.getByTestId(`calendar-owner-master-${secondId}`).evaluate((el) => (el as HTMLInputElement).click())
-      await page.keyboard.press('Escape')
-      await page.getByTestId('calendar-open-settings').click()
-      await page.getByTestId('settings-open-schedule').click()
+    if (masterCount >= 2) {
+      await openCalendarControls(page)
+      await masterInputs.nth(1).check()
+      await expect(schedule).toBeDisabled()
       await expect(page.getByTestId('schedule-editor')).toHaveCount(0)
       await expect(page.getByTestId('schedule-editor-target-master')).toHaveCount(0)
     }
@@ -214,14 +196,15 @@ test.describe('Group 6 owner calendar', () => {
     // employee1 is seeded as salon staff master (role=master), not an org owner.
     await loginViaStorage(page, 'employee1@demo.local', '/calendar')
     await dismissBlockingOverlays(page)
-    await expect(page.getByTestId('calendar-view-tabs')).toBeVisible({ timeout: 20_000 })
+    await expect(page.getByTestId('calendar-view-tabs')).toHaveCount(0)
     await expect(page.getByRole('heading', { name: /мой календарь/i }).first()).toBeVisible({ timeout: 15_000 })
     await expect(page.getByTestId('calendar-owner-master-filter')).toHaveCount(0)
     await expect(page.getByTestId('calendar-masters-day')).toHaveCount(0)
     await expect(page.getByTestId('calendar-masters-week')).toHaveCount(0)
-    await expect(page.getByRole('button', { name: 'Список', exact: true })).toBeVisible()
+    const controls = await openCalendarControls(page)
+    await expect(controls.getByRole('button', { name: 'Список', exact: true })).toBeVisible()
 
-    await page.getByTestId('calendar-view-tabs').getByRole('button', { name: 'День' }).click()
+    await chooseCalendarView(page, 'День')
     await expect(
       page.getByTestId('calendar-mobile').or(page.locator('.calendar-shell.is-mobile-fc')).or(page.locator('.calendar-wrap .fc')).first(),
     ).toBeVisible({ timeout: 15_000 })
@@ -234,14 +217,14 @@ test.describe('Group 6 owner calendar', () => {
     await expect(page.getByTestId('schedule-editor')).toHaveAttribute('data-schedule-target', 'self')
     await page.getByRole('button', { name: 'Закрыть' }).last().click()
 
-    await page.getByTestId('calendar-view-tabs').getByRole('button', { name: 'Неделя' }).click()
+    await chooseCalendarView(page, 'Неделя')
     await expect(page.getByTestId('calendar-masters-week')).toHaveCount(0)
     await assertNoPageOverflow(page)
 
-    await page.getByTestId('calendar-view-tabs').getByRole('button', { name: 'Месяц' }).click()
+    await chooseCalendarView(page, 'Месяц')
     await assertNoPageOverflow(page)
 
-    await page.getByTestId('calendar-view-tabs').getByRole('button', { name: 'Список' }).click()
+    await chooseCalendarView(page, 'Список')
     await assertNoPageOverflow(page)
   })
 })

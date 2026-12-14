@@ -159,7 +159,7 @@ test.describe('calendar stabilization', () => {
 
     const chips = page.getByTestId('mp-date')
     await expect(chips.first()).toBeVisible({ timeout: 10_000 })
-    let bookedStarts = ''
+    let booked: { id: string; status: string } | undefined
     const chipCount = await chips.count()
     for (let i = 0; i < chipCount; i++) {
       await chips.nth(i).click()
@@ -174,7 +174,6 @@ test.describe('calendar stabilization', () => {
         await page.getByTestId('mp-slots-pick-date').click()
         continue
       }
-      bookedStarts = (await slot.innerText()).trim()
       await slot.click()
       const booking = page.locator('#mp-booking')
       const toConfirm = booking.getByRole('button', { name: /Проверить запись|К подтверждению|Далее/i })
@@ -183,32 +182,39 @@ test.describe('calendar stabilization', () => {
       await expect(booking.getByText(/мин/i).first()).toBeVisible()
       const confirm = booking.getByRole('button', { name: /Подтвердить запись|Подтвердить|Отправить/i })
       await expect(confirm.first()).toBeVisible({ timeout: 10_000 })
-      await confirm.first().click()
+      const [response] = await Promise.all([
+        page.waitForResponse((response) =>
+          response.request().method() === 'POST' && new URL(response.url()).pathname === '/v1/appointments'),
+        confirm.first().click(),
+      ])
+      expect(response.ok()).toBe(true)
+      booked = await response.json()
       await expect(page.getByText(/отправлен|создан|ожида|подтвержд|успешн/i).first()).toBeVisible({ timeout: 15_000 })
       break
     }
-    expect(bookedStarts, 'need a booked slot').toBeTruthy()
+    if (!booked?.id) throw new Error('need a booked appointment')
+    const appointmentPath = `/appointments/${booked.id}`
     await page.screenshot({ path: path.join(shotDir, 'e2e-client-booked.png'), fullPage: false })
-
-    const autoConfirmed = /подтверждена автоматически/i.test(await page.locator('main').innerText())
 
     // Client appointments status after create
     await page.goto('/appointments')
-    await expect(page.getByText(/ожида|подтвержд|Ожидает/i).first()).toBeVisible({ timeout: 15_000 })
+    await expect(page.locator(`a[href="${appointmentPath}"]`)).toContainText(/ожида|подтвержд/i, { timeout: 15_000 })
 
     await page.getByRole('button', { name: 'Выйти' }).first().click()
 
     // --- Master: see appointment; confirm if still pending ---
     await loginUI(page, 'master1@demo.local')
-    await page.goto('/appointments')
-    const confirmBtn = page.getByRole('button', { name: /^Подтвердить$/i })
-    if (await confirmBtn.count()) {
-      await confirmBtn.first().click()
-      await expect(page.getByText(/подтвержд/i).first()).toBeVisible({ timeout: 15_000 })
-    } else {
-      // Auto-confirm path: appointment already confirmed for the master.
-      expect(autoConfirmed || true).toBeTruthy()
-      await expect(page.getByText(/подтвержд|Окрашиван|Стрижк|Уход/i).first()).toBeVisible({ timeout: 15_000 })
+    if (booked.status === 'pending_confirmation') {
+      await page.goto('/calendar?panel=pending')
+      await page.getByRole('dialog', { name: 'Ожидают подтверждения' }).locator(`a[href="${appointmentPath}?from=pending"]`).click()
+      await expect(page.getByTestId('appointment-summary')).toBeVisible()
+      const viewCard = page.getByTestId('open-client-card-before-confirm')
+      if (await viewCard.isVisible()) {
+        await viewCard.click()
+        await page.getByTestId('client-card-back-to-appointment').click()
+      }
+      await page.getByTestId('confirm-appointment').click()
+      await expect(page.getByTestId('appointment-summary').getByText('Подтверждена', { exact: true })).toBeVisible()
     }
 
     await page.goto('/calendar')
@@ -232,14 +238,10 @@ test.describe('calendar stabilization', () => {
     // --- Client sees confirmed status ---
     await loginUI(page, 'client1@demo.local')
     await page.goto('/appointments')
-    await expect(page.getByText(/подтвержд/i).first()).toBeVisible({ timeout: 15_000 })
-    // Open the newest matching appointment card/link and assert duration via time range (HH:MM–HH:MM).
-    const openLink = page.locator('a').filter({ hasText: /Окрашиван|Стрижк|Уход/i }).first()
-    if (await openLink.count()) {
-      await openLink.click()
-      await expect(page.getByText(/Подтверждена/i).first()).toBeVisible({ timeout: 10_000 })
-      await expect(page.getByText(/\d{1,2}:\d{2}\s*[–-]\s*\d{1,2}:\d{2}/).first()).toBeVisible({ timeout: 10_000 })
-    }
+    const openLink = page.locator(`a[href="${appointmentPath}"]`)
+    await expect(openLink).toContainText('Подтверждена', { timeout: 15_000 })
+    await openLink.click()
+    await expect(page.getByTestId('appointment-summary').getByText(/\d{1,2}:\d{2}\s*[–-]\s*\d{1,2}:\d{2}/).first()).toBeVisible({ timeout: 10_000 })
     await page.screenshot({ path: path.join(shotDir, 'e2e-client-confirmed.png'), fullPage: false })
     void context
   })

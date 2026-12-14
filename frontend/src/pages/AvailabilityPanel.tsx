@@ -57,7 +57,7 @@ export function AvailabilityPanel({
                 </Link>
               )}
               <Link className="btn btn-secondary btn-compact" to={knowledgeProductPath(it.product_id)} data-testid="availability-knowledge">
-                База знаний
+                Справочник
               </Link>
             </div>
           </article>

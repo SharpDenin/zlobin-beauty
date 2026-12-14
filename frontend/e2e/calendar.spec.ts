@@ -93,7 +93,7 @@ test.describe('production calendar', () => {
       await page.keyboard.press('Escape')
       await page.waitForTimeout(150)
     }
-    await page.getByRole('button', { name: '+ Событие' }).click()
+    await (await openCalendarControls(page)).getByTestId('calendar-add-block').click()
     await expect(page.getByRole('heading', { name: 'Новое событие' })).toBeVisible()
     await page.locator('#cal-block-end').fill('2000-01-01T00:00')
     await page.getByRole('button', { name: 'Добавить в календарь' }).click()
@@ -493,7 +493,7 @@ test.describe('production calendar', () => {
     )
     if ((await live.count()) === 0) {
       // Create a real personal block so geometry is measured on live DOM, not a CSS fixture.
-      await page.getByRole('button', { name: '+ Событие' }).click()
+      await (await openCalendarControls(page)).getByTestId('calendar-add-block').click()
       await expect(page.getByRole('heading', { name: 'Новое событие' })).toBeVisible()
       const start = page.locator('#cal-block-start')
       const end = page.locator('#cal-block-end')

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react'
 import type { EventInput } from '@fullcalendar/core'
 import { initials } from '@/shared/lib/initials'
+import { calendarSlotDate } from '@/pages/calendar-booking'
 import {
   appointmentToneClass,
   buildHalfHourSlots,
@@ -39,19 +40,12 @@ type Props = {
   onEventClick: (id: string) => void
   onEventLongPress?: (id: string) => void
   onCreateSlot?: (start: Date, masterUserId: string) => void
+  canCreateSlot?: (masterUserId: string) => boolean
   onEventResize?: (id: string, startMin: number, endMin: number) => void | Promise<void>
   canResizeEvent?: (event: EventInput) => boolean
   /** Owner-only: open existing master card. Optional so master calendar stays untouched. */
   onMasterClick?: (masterUserId: string) => void
   compact?: boolean
-}
-
-function wallDateAt(anchor: Date, ymd: string, startMin: number) {
-  const [y, mo, d] = ymd.split('-').map(Number)
-  const local = new Date(anchor)
-  local.setFullYear(y, mo - 1, d)
-  local.setHours(Math.floor(startMin / 60), startMin % 60, 0, 0)
-  return local
 }
 
 function eventMasterUserId(e: EventInput): string | null {
@@ -105,6 +99,7 @@ export function CalendarMastersDay({
   onEventClick,
   onEventLongPress,
   onCreateSlot,
+  canCreateSlot,
   onEventResize,
   canResizeEvent,
   onMasterClick,
@@ -390,11 +385,11 @@ export function CalendarMastersDay({
                         type="button"
                         className="cal-masters-slot-hit"
                         style={{ height: slotPx }}
-                        disabled={!onCreateSlot || occupied}
+                        disabled={!onCreateSlot || canCreateSlot?.(m.userId) === false || occupied}
                         aria-label={`Свободный слот ${minutesToHHMM(slotMin)}, ${m.name}`}
                         onClick={() => {
-                          if (!onCreateSlot) return
-                          onCreateSlot(wallDateAt(selectedDate, ymd, slotMin), m.userId)
+                          const start = calendarSlotDate(ymd, slotMin, timezone)
+                          if (start) onCreateSlot?.(start, m.userId)
                         }}
                       />
                     })}

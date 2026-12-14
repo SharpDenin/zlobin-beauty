@@ -24,6 +24,8 @@ type Props = {
   loading?: boolean
   onEventClick: (id: string) => void
   onMasterClick?: (masterUserId: string) => void
+  onCreateDay?: (day: string, masterUserId: string) => void
+  canCreateDay?: (masterUserId: string) => boolean
 }
 
 const WEEKDAY_LABELS = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'] as const
@@ -63,6 +65,8 @@ export function CalendarMastersWeek({
   loading,
   onEventClick,
   onMasterClick,
+  onCreateDay,
+  canCreateDay,
 }: Props) {
   const days = useMemo(() => {
     const start = zonedYmd(weekStart, timezone)
@@ -150,12 +154,21 @@ export function CalendarMastersWeek({
                 {days.map((d) => {
                   const list = eventsByMasterDay.get(`${m.userId}:${d.ymd}`) ?? []
                   const dayNum = d.ymd.slice(8)
+                  const header = (
+                    <>
+                      <span className="cal-masters-week-day-label">{d.label}</span>
+                      <span className="muted">{dayNum}</span>
+                    </>
+                  )
                   return (
                     <section key={d.ymd} className="cal-masters-week-day">
-                      <header className="cal-masters-week-day-head">
-                        <span className="cal-masters-week-day-label">{d.label}</span>
-                        <span className="muted">{dayNum}</span>
-                      </header>
+                      {onCreateDay && canCreateDay?.(m.userId) !== false ? (
+                        <button type="button" className="cal-masters-week-day-head"
+                          aria-label={`Добавить запись: ${m.name}, ${dayNum}.${d.ymd.slice(5, 7)}`}
+                          onClick={() => onCreateDay(d.ymd, m.userId)}>
+                          {header}
+                        </button>
+                      ) : <header className="cal-masters-week-day-head">{header}</header>}
                       <div className="cal-masters-week-day-events">
                         {list.length === 0 ? (
                           <p className="muted cal-masters-week-empty">—</p>

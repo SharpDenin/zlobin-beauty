@@ -152,6 +152,17 @@
   .calendar-shell { --cal-ui-h: 44px; }
 }
 
+.calendar-work-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-shrink: 0;
+}
+
+.calendar-work-actions .btn { min-height: var(--cal-ui-h); }
+
+.calendar-booking-form input[type="datetime-local"] { min-width: 0; width: 100%; }
+.calendar-booking-form .calendar-booking-slots > button { min-height: 44px; }
+
 /* Legend stays in document flow above the grid — never overlays events. */
 .calendar-shell > .calendar-category-row {
   position: relative;
@@ -235,7 +246,8 @@
   --fc-page-text-color: var(--color-text-primary);
   --fc-today-bg-color: var(--color-primary-muted);
   --fc-event-border-color: transparent;
-  --fc-list-event-hover-bg-color: var(--color-primary-muted);
+  --fc-event-text-color: var(--color-text-primary);
+  --fc-list-event-hover-bg-color: var(--color-surface-3);
   --fc-button-bg-color: var(--glass-control-fill);
   --fc-button-border-color: var(--glass-border);
   --fc-button-text-color: var(--color-text-primary);
@@ -293,38 +305,49 @@
 }
 
 .calendar-shell .calendar-wrap .fc-event.is-appt {
-  background: color-mix(in srgb, var(--color-primary) 14%, var(--glass-fill-strong)) !important;
-  opacity: 0.88;
+  --cal-event-accent: var(--color-primary);
+  --cal-event-fill: color-mix(in srgb, var(--color-primary) 14%, var(--color-surface-2));
+  background: var(--cal-event-fill) !important;
   border: 1px solid var(--glass-border) !important;
-  border-left: 3px solid var(--color-primary) !important;
-  color: var(--color-text-primary) !important;
+  border-inline-start: 3px solid var(--cal-event-accent) !important;
   box-shadow: none;
 }
 
 .calendar-shell .calendar-wrap .fc-event.is-busy {
-  border-left-color: var(--color-success) !important;
+  --cal-event-accent: var(--color-success);
 }
 
 .calendar-shell .calendar-wrap .fc-event.is-pending {
-  border-left-color: var(--color-warning) !important;
+  --cal-event-accent: var(--color-warning);
 }
 
 .calendar-shell .calendar-wrap .fc-event.is-terminal {
-  opacity: 0.48;
-  filter: grayscale(0.35);
-  cursor: default;
-  box-shadow: none;
-  border-left-color: var(--color-text-secondary) !important;
-  background: var(--glass-fill) !important;
+  --cal-event-accent: var(--color-text-secondary);
+  --cal-event-fill: var(--color-surface-2);
+  opacity: 1;
+  filter: none;
+  border-left-color: var(--cal-event-accent) !important;
+  background: var(--cal-event-fill) !important;
 }
 
-/* Root cause fix: do NOT paint over planner colors with a flat surface. */
 .calendar-shell .calendar-wrap .fc-event.is-planner-block {
-  background: color-mix(in srgb, var(--cal-event-accent, var(--color-primary)) 18%, var(--glass-fill-strong)) !important;
-  opacity: 0.88;
+  --cal-event-fill: color-mix(in srgb, var(--cal-event-accent, var(--color-primary)) 18%, var(--color-surface-2));
+  background: var(--cal-event-fill) !important;
   border: 1px solid color-mix(in srgb, var(--cal-event-accent, var(--color-primary)) 40%, var(--glass-border)) !important;
-  border-left: 3px solid var(--cal-event-accent, var(--color-primary)) !important;
-  color: var(--color-text-primary) !important;
+  border-inline-start: 3px solid var(--cal-event-accent, var(--color-primary)) !important;
+}
+
+/* FullCalendar styles .fc-event-main separately from the clickable .fc-event. */
+.calendar-shell .calendar-wrap .fc :is(.fc-event-main, .fc-daygrid-dot-event, .fc-list-event td, .fc-list-event-title a) {
+  color: var(--fc-event-text-color);
+}
+
+.calendar-shell .calendar-wrap .fc .fc-list-event:not(:hover) td {
+  background: var(--cal-event-fill, var(--color-surface-2));
+}
+
+.calendar-shell .calendar-wrap .fc :is(.fc-daygrid-event-dot, .fc-list-event-dot) {
+  border-color: var(--cal-event-accent, var(--color-primary)) !important;
 }
 
 .calendar-shell .calendar-wrap .fc-event.is-planner-block.cal-color-primary { --cal-event-accent: var(--color-primary); }
@@ -342,9 +365,10 @@
 }
 
 .calendar-shell .calendar-wrap .fc-event.is-work-mode {
-  background: var(--color-primary-muted) !important;
+  --cal-event-fill: var(--color-surface-3);
+  background: var(--cal-event-fill) !important;
   border: 0 !important;
-  opacity: 0.7;
+  opacity: 1;
   box-shadow: none;
   pointer-events: none;
 }
@@ -360,6 +384,7 @@
   line-height: 1.15;
   min-width: 0;
   pointer-events: none;
+  color: inherit;
 }
 
 .calendar-shell .calendar-event-card strong {
@@ -372,7 +397,6 @@
 .calendar-shell .calendar-event-time {
   font-size: 10px;
   font-weight: 800;
-  opacity: 0.9;
 }
 
 .calendar-shell .calendar-event-meta {
@@ -380,7 +404,6 @@
   flex-wrap: wrap;
   gap: 3px 7px;
   font-size: 10px;
-  opacity: 0.9;
 }
 
 .calendar-shell .calendar-outside-hint {
@@ -1593,6 +1616,18 @@ body.is-cal-resizing {
   font-size: var(--text-sm);
   font-weight: 650;
 }
+
+button.cal-masters-week-day-head {
+  width: 100%;
+  min-height: 44px;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--glass-border);
+  color: var(--color-text-primary);
+}
+
+button.cal-masters-week-day-head:hover { background: var(--glass-control-fill); }
+button.cal-masters-week-day-head:focus-visible { outline-offset: -2px; }
 
 .cal-masters-week-day-label {
   color: var(--color-text-primary);

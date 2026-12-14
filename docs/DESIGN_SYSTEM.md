@@ -192,7 +192,7 @@ Do not invent `z-index: 9999`. Shared `Modal` / `Drawer` / `Overlay` use this sc
 | Fullscreen lens | `body::after` — `--glass-lens-fill` + `--glass-lens-blur` (the primary blur layer) |
 | App canvas fallback | `--gradient-canvas` when wallpaper is unavailable |
 | Page | Transparent over lens; content in `.page` |
-| Chrome | Topbar / bottomnav / sidenav — `--glass-chrome-fill`, **no** local blur |
+| Chrome | Topbar / sidenav — `--glass-chrome-fill`, **no** local blur |
 | Work surface | Calendar grid / dense work areas — `--glass-work-fill`, no cell blur |
 | Panel / card | `--glass-fill` / `--glass-fill-subtle`, fill only |
 | Control | Inputs / chips / secondary buttons — `--glass-control-fill` |

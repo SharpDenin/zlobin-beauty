@@ -75,7 +75,7 @@ export function MobileBooking(props: Props) {
             </svg>
             Назад
           </button>
-        ) : <Link className="saloni-control" to="/appointments">Мои записи</Link>}
+        ) : <Link className="saloni-control" to="/my-appointments">Мои записи</Link>}
         {stage !== 'result' && <span>{stage === 'time' ? 'Шаг 1 из 2' : 'Шаг 2 из 2'}</span>}
         <BrandLogo size="sm" />
       </header>
@@ -212,7 +212,7 @@ export function MobileBooking(props: Props) {
             </button>
           </>
         ) : (
-          <Link className="saloni-control saloni-control--primary" to={result?.id ? `/appointments/${result.id}` : '/appointments'}>
+          <Link className="saloni-control saloni-control--primary" to={result?.id ? `/appointments/${result.id}` : '/my-appointments'}>
             {result?.id ? 'Открыть запись' : 'К моим записям'}
           </Link>
         )}

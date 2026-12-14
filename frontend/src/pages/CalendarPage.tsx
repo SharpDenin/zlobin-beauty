@@ -5,15 +5,16 @@ import FullCalendar from '@fullcalendar/react'
 import dayGridPlugin from '@fullcalendar/daygrid'
 import timeGridPlugin from '@fullcalendar/timegrid'
 import listPlugin from '@fullcalendar/list'
-import interactionPlugin from '@fullcalendar/interaction'
+import interactionPlugin, { type DateClickArg } from '@fullcalendar/interaction'
 import luxonPlugin from '@fullcalendar/luxon3'
 import ruLocale from '@fullcalendar/core/locales/ru'
 import type { DateSelectArg, DatesSetArg, EventClickArg, EventContentArg, EventDropArg, EventInput } from '@fullcalendar/core'
 import type { EventResizeDoneArg } from '@fullcalendar/interaction'
 import { apiRequest } from '@/shared/api/client'
-import { hasMasterAccess, useAuth } from '@/features/auth/AuthProvider'
+import { useAuth } from '@/features/auth/AuthProvider'
 import { useCabinet } from '@/shared/lib/cabinet'
 import { branchLabel } from '@/shared/lib/branch-label'
+import type { BranchCard } from '@/shared/lib/commerce'
 import { appointmentStatusLabel, statusBadgeClass } from '@/shared/lib/status'
 import { datetimeLocalToIso, formatRangeInTimezone, isoToDatetimeLocal, wallTimeInTimezoneToUtcIso } from '@/shared/lib/time'
 import { resolveServiceTimezone } from '@/shared/lib/service-timezone'
@@ -47,7 +48,6 @@ import {
   displayRangeToSlotTimes,
   extendDisplayRangeForEvents,
   isCalendarNavMode,
-  isCalendarViewId,
   isTerminalStatus,
   LONG_PRESS_MS,
   longPressMoved,
@@ -75,6 +75,11 @@ import { calendarDateFromYmd, shiftCalendarDate } from '@/pages/calendar-period'
 import { ownerMasterIdsForBranch } from '@/pages/calendar-owner-masters'
 import { CalendarMobile } from '@/pages/CalendarMobile'
 import { CalendarBookingDialog } from '@/pages/CalendarBookingDialog'
+import { CalendarWorkAppointmentsPanel } from '@/pages/CalendarWorkAppointmentsPanel'
+import {
+  calendarSlotDate, calendarViewFromQuery, defaultBookingStart, managedBookingBranch, managesSalonBookings,
+  type BookingClient, type BookingMaster,
+} from '@/pages/calendar-booking'
 import { CalendarMoveCopyDialog } from '@/pages/CalendarMoveCopyDialog'
 import { RescheduleDialog } from '@/pages/RescheduleDialog'
 import { ScheduleEditor, type ScheduleEditorTab } from '@/features/schedule/ScheduleEditor'
@@ -97,6 +102,8 @@ type Appointment = {
   organization_id?: string
   master_user_id: string
   client_user_id: string
+  master_display_name?: string
+  client_display_name?: string
   branch_id: string
   location_name?: string
   location_address?: string
@@ -246,6 +253,7 @@ function initialRange() {
 }
 
 type SheetAction = 'empty' | 'event' | null
+type BookingDraft = { start: string; masterUserId?: string; manual?: boolean }
 
 export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: boolean; overlayRepId?: string }) {
   const { accessToken, user } = useAuth()
@@ -268,12 +276,13 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
   const basePalette = isRepPlanner ? REP_CATEGORIES : categoriesFor(cabinet.kind)
   const orgID = cabinet.selectedOrg?.organization.id
   const salonBranches = cabinet.selectedOrg?.branches ?? []
-  const canViewSalon = !isRepPlanner && cabinet.kind !== 'client'
-    && Boolean(orgID && cabinet.selectedOrg?.organization.type !== 'supplier'
-      && cabinet.selectedOrg?.roles.some((role) => ['owner', 'admin'].includes(role.toLowerCase())))
-  const canViewPersonal = cabinet.capabilities.isMaster
+  const canViewSalon = !isRepPlanner && managesSalonBookings(cabinet.selectedOrg, cabinet.kind)
+  const canViewPersonal = cabinet.kind !== 'client' && cabinet.capabilities.isMaster
   const [personalSelected, setPersonalSelected] = useState(false)
-  const ownerMode = canViewSalon && !(canViewPersonal && personalSelected)
+  const panelParam = !embedded ? searchParams.get('panel') : null
+  const routePanel = panelParam === 'schedule' || panelParam === 'pending' || panelParam === 'archive' ? panelParam : null
+  const personalPanel = routePanel === 'archive' || (routePanel === 'pending' && searchParams.get('scope') === 'personal')
+  const ownerMode = canViewSalon && !(canViewPersonal && (personalSelected || personalPanel))
   const calendarOrgID = ownerMode ? orgID : undefined
   const blockWriteOrgID = isRepPlanner ? orgID : calendarOrgID
   const canUseOwnSchedule = canViewPersonal || cabinet.capabilities.isPlatformAdmin
@@ -284,7 +293,7 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
     : compact
       ? 'calendar.view.mobile'
       : 'calendar.view.desktop'
-  const defaultView: CalendarViewId = compact ? 'timeGridDay' : 'timeGridWeek'
+  const defaultView: CalendarViewId = 'timeGridWeek'
   const [savedView, setSavedView] = usePreference<string>(viewPrefKey, defaultView)
   const [displayRangePref, setDisplayRangePref] = usePreference<DisplayRange>('calendar.displayRange', DEFAULT_DISPLAY_RANGE)
   const [rememberedInterval, setRememberedInterval] = usePreference<DisplayRange | null>('calendar.rememberedInterval', null)
@@ -292,19 +301,23 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
   const navMode: CalendarNavMode = isCalendarNavMode(navModePref) ? navModePref : 'buttons'
   const [rangeDraft, setRangeDraft] = useState<DisplayRange>(displayRangePref)
   const [rangeError, setRangeError] = useState<string | null>(null)
-  const schedulePanelOpen = !embedded && searchParams.get('panel') === 'schedule'
+  const routeView = !embedded ? calendarViewFromQuery(searchParams.get('view')) : undefined
+  const schedulePanelOpen = routePanel === 'schedule'
+  const requestedClient = !embedded ? searchParams.get('client')?.trim() || undefined : undefined
+  const requestedBooking = Boolean(requestedClient) || panelParam === 'booking'
+  const requestedMaster = !embedded ? searchParams.get('master') : null
   const scheduleTab = parseScheduleTab(searchParams.get('tab'))
   const scheduleStartQ = searchParams.get('start')
   const scheduleEndQ = searchParams.get('end')
 
   const [range, setRange] = useState(initialRange)
-  const [currentView, setCurrentView] = useState<CalendarViewId>(() => normalizeCalendarViewId(savedView, defaultView))
+  const [currentView, setCurrentView] = useState<CalendarViewId>(() => routeView ?? normalizeCalendarViewId(savedView, defaultView))
   const [selectedDate, setSelectedDate] = useState(() => new Date())
   const selectedDateRef = useRef(selectedDate)
   selectedDateRef.current = selectedDate
   const [error, setError] = useState<unknown>(null)
   const [editorOpen, setEditorOpen] = useState(false)
-  const [bookingSlot, setBookingSlot] = useState<Date | null>(null)
+  const [bookingDraft, setBookingDraft] = useState<BookingDraft | null>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [selected, setSelected] = useState<CalendarSelection | null>(null)
   const [rescheduleOpen, setRescheduleOpen] = useState(false)
@@ -322,7 +335,8 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
   const cabinetBranchId = cabinet.selectedBranch?.id ?? ''
   const branchFilter = branchCleared ? '' : cabinetBranchId
   const activeBranchFilter = ownerMode ? branchFilter : ''
-  const ownerNeedsBranch = ownerMode && salonBranches.length > 1 && !branchFilter
+  const managedBranch = ownerMode && !branchCleared ? managedBookingBranch(cabinet.selectedOrg, cabinet.selectedBranch, cabinet.kind) : null
+  const ownerNeedsBranch = ownerMode && !managedBranch
   // Explicit selections belong to a salon branch; personal mode leaves them in place.
   const [masterSelection, setMasterSelection] = useState<{ orgID?: string; branchId: string; ids: string[] } | null>(null)
   const ownerMasterIds = masterSelection && masterSelection.orgID === orgID && masterSelection.branchId === branchFilter
@@ -340,6 +354,7 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
   const [blockColor, setBlockColor] = useState('success')
   const [sheet, setSheet] = useState<SheetAction>(null)
   const [sheetSlot, setSheetSlot] = useState<Date | null>(null)
+  const [sheetMasterUserId, setSheetMasterUserId] = useState<string>()
   const [swipeFlash, setSwipeFlash] = useState(false)
   const [intervalMode, setIntervalMode] = useState(false)
   const [intervalStartMin, setIntervalStartMin] = useState<number | null>(null)
@@ -407,7 +422,15 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
 
   const selectedBranch = cabinet.selectedBranch
   const salonTimezoneForBranch = resolveServiceTimezone(selectedBranch?.timezone, selectedBranch?.city || cabinet.selectedOrg?.organization.city)
-  const personalBranch = cabinet.orgs.flatMap((o) => o.branches).find((b) => b.id === cabinet.master?.branch_id)
+  const personalBranchId = cabinet.master?.branch_id
+  const knownPersonalBranch = cabinet.orgs.flatMap((o) => o.branches).find((b) => b.id === personalBranchId)
+  const personalLocation = useQuery({
+    queryKey: ['calendar-personal-branch', personalBranchId],
+    queryFn: () => apiRequest<BranchCard>(`/v1/branches/${encodeURIComponent(personalBranchId!)}`, { token: accessToken }),
+    enabled: Boolean(accessToken && canViewPersonal && personalBranchId && !knownPersonalBranch),
+    retry: false,
+  })
+  const personalBranch = knownPersonalBranch ?? personalLocation.data
   const personalTimezone = resolveServiceTimezone(personalBranch?.timezone, personalBranch?.city || cabinet.master?.city || user?.city)
   const salonTimezone = ownerMode || isRepPlanner ? salonTimezoneForBranch : personalTimezone
 
@@ -431,15 +454,18 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
   }, [compact, currentView])
 
   useEffect(() => {
-    const normalized = normalizeCalendarViewId(savedView, defaultView)
+    const normalized = routeView ?? normalizeCalendarViewId(savedView, defaultView)
     if (normalized === currentView) return
     setCurrentView(normalized)
-    if (!(compact && (normalized === 'dayGridMonth' || normalized === 'timeGridDay'))) {
+    const ownerBoard = ownerMode && !embedded && (normalized === 'timeGridDay' || normalized === 'timeGridWeek')
+    if (!ownerBoard && !(compact && (normalized === 'dayGridMonth' || normalized === 'timeGridDay'))) {
       calendarRef.current?.getApi().changeView(normalized)
+    } else {
+      ensureRangeCovers(selectedDateRef.current)
     }
     // hydrate from preference when it arrives / changes externally
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [savedView, defaultView])
+  }, [savedView, routeView])
 
   useEffect(() => {
     setBranchCleared(false)
@@ -510,7 +536,7 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
   })
 
   const appointments = useQuery({
-    queryKey: ['calendar-appointments', calendarOrgID, activeBranchFilter, range.from, range.to],
+    queryKey: ['calendar-appointments', calendarOrgID, activeBranchFilter, range.from, range.to, user?.id],
     queryFn: () => {
       if (!calendarOrgID) {
         return apiRequest<{ items: Appointment[] }>(
@@ -531,7 +557,8 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
     },
     enabled: Boolean(accessToken && !ownerNeedsBranch && (ownerMode || canUseOwnSchedule)) && !isRepPlanner,
     // Keep smooth date paging for a master, without carrying salon rows into personal mode.
-    placeholderData: (data, previous) => !calendarOrgID && previous?.queryKey[1] === undefined ? data : undefined,
+    placeholderData: (data, previous) => !calendarOrgID && previous?.queryKey[1] === undefined && previous?.queryKey[5] === user?.id
+      ? data : undefined,
   })
 
   const blocks = useQuery({
@@ -562,9 +589,9 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
   })
 
   const clients = useQuery({
-    queryKey: ['calendar-clients', calendarOrgID],
+    queryKey: ['calendar-clients', calendarOrgID, user?.id],
     queryFn: () =>
-      apiRequest<{ items: Array<{ user_id: string; display_name: string }> }>(
+      apiRequest<{ items: BookingClient[] }>(
         `/v1/clients/mine${calendarOrgID ? `?organization_id=${calendarOrgID}` : ''}`,
         { token: accessToken },
       ),
@@ -599,34 +626,49 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
     () => (staff.data?.items ?? []).filter((m) => m.status === 'active' && m.role === 'master'),
     [staff.data],
   )
+  const activeBookingStaff = useMemo(
+    () => (staff.data?.items ?? []).filter((member) => member.status === 'active' && ['master', 'owner', 'admin'].includes(member.role))
+      .map((member) => member.user_id),
+    [staff.data],
+  )
   const masterIDs = useMemo(() => {
     const fromAppts = (appointments.data?.items ?? []).map((a) => a.master_user_id)
-    const fromStaff = staffMasters.map((m) => m.user_id)
-    return [...new Set([...fromStaff, ...fromAppts].filter(Boolean))].sort()
-  }, [appointments.data, staffMasters])
+    const self = canViewSalon && canViewPersonal && user?.id ? [user.id] : []
+    return [...new Set([...activeBookingStaff, ...fromAppts, ...self].filter(Boolean))].sort()
+  }, [appointments.data, activeBookingStaff, canViewSalon, canViewPersonal, user?.id])
 
   const masters = useQuery({
-    queryKey: ['calendar-master-names', masterIDs.join(',')],
+    queryKey: ['calendar-master-names', orgID, user?.id, masterIDs.join(',')],
     queryFn: async () => {
       const entries = await Promise.all(masterIDs.map(async (id) => {
         try {
-          const res = await apiRequest<{ master: { display_name: string; photo_media_id?: string | null; branch_id?: string | null } }>(`/v1/masters/${id}`, { token: accessToken })
+          const res = await apiRequest<{ master: {
+            id?: string
+            display_name: string
+            photo_media_id?: string | null
+            organization_id?: string | null
+            branch_id?: string | null
+            published?: boolean
+          } }>(`/v1/masters/${id}`, { token: accessToken })
           let photoUrl: string | null = null
           const photoId = res.master.photo_media_id
           if (photoId) {
-            photoUrl = getCachedMediaUrl(photoId) ?? (await loadMediaBlobUrl(photoId))
+            photoUrl = getCachedMediaUrl(photoId) ?? (await loadMediaBlobUrl(photoId).catch(() => null))
           }
           return [id, {
             name: res.master.display_name,
             photoUrl,
+            profileId: res.master.id ?? '',
+            organizationId: res.master.organization_id ?? '',
             branchId: res.master.branch_id ? String(res.master.branch_id) : '',
+            published: res.master.published !== false,
           }] as const
         } catch {
           const member = staffMasters.find((m) => m.user_id === id)
-          return [id, { name: staffRoleLabel(member?.role), photoUrl: null, branchId: '' }] as const
+          return [id, { name: staffRoleLabel(member?.role), photoUrl: null, profileId: '', organizationId: '', branchId: '', published: false }] as const
         }
       }))
-      return Object.fromEntries(entries) as Record<string, { name: string; photoUrl: string | null; branchId: string }>
+      return Object.fromEntries(entries)
     },
     enabled: masterIDs.length > 0,
   })
@@ -663,7 +705,41 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
     const allow = new Set(ownerMasterIds)
     return branchMasterCols.filter((m) => allow.has(m.userId))
   }, [ownerMode, ownerMasterIds, branchMasterCols])
+
+  useEffect(() => {
+    if (!requestedMaster || !ownerMode || !branchMasterCols.some((master) => master.userId === requestedMaster)) return
+    setMasterSelection({ orgID, branchId: branchFilter, ids: [requestedMaster] })
+    setSearchParams((previous) => {
+      const next = new URLSearchParams(previous)
+      next.delete('master')
+      return next
+    }, { replace: true })
+  }, [requestedMaster, ownerMode, branchMasterCols, orgID, branchFilter, setSearchParams])
   const focusedMaster = masterFilter ? masterCols.find((m) => m.userId === masterFilter) : undefined
+  const salonBookingScope = managedBranch && calendarOrgID ? {
+    organizationId: calendarOrgID,
+    branchId: managedBranch.id,
+    label: branchLabel(managedBranch, salonBranches),
+  } : undefined
+  const bookingMasters: BookingMaster[] = ownerMode
+    ? [...new Set([...activeBookingStaff, ...(canViewPersonal && user?.id ? [user.id] : [])])]
+      .flatMap((userId) => {
+        const info = masters.data?.[userId]
+        return info?.profileId && info.published && info.branchId === managedBranch?.id
+          && info.organizationId === salonBookingScope?.organizationId
+          ? [{ userId, name: info.name }]
+          : []
+      })
+    : canViewPersonal && user?.id && cabinet.master?.id
+      ? [{ userId: user.id, name: cabinet.master.display_name || user.display_name }]
+      : []
+  const canBook = !embedded && !isRepPlanner && !readOnlyOverlay && bookingMasters.length > 0
+    && (ownerMode ? Boolean(salonBookingScope && managedBranch?.active !== false)
+      : personalBranch?.active !== false && !personalLocation.isLoading)
+  const canLogVisit = !embedded && !ownerMode && !isRepPlanner && !readOnlyOverlay && bookingMasters.length > 0
+  const canAccessWorkPanel = !embedded && !isRepPlanner && (ownerMode ? Boolean(salonBookingScope) : canViewPersonal)
+  // The working archive is personal: this list endpoint returns records hidden by the assigned master.
+  const canAccessWorkArchive = canAccessWorkPanel && !ownerMode
 
   // Drop owner filter ids that are no longer in the selected branch (keep explicit arrays; do not collapse to «Все»).
   useEffect(() => {
@@ -726,6 +802,18 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
     }
     return map
   }, [clients.data])
+  const bookingClients = useMemo(() => {
+    const byId = new Map((clients.data?.items ?? []).map((client) => [client.user_id, client]))
+    if (ownerMode && activeBranchFilter) {
+      // Department calendar already has permission-filtered client names, even if a card has not been opened yet.
+      for (const appointment of appointments.data?.items ?? []) {
+        if (appointment.branch_id !== activeBranchFilter || !appointment.client_user_id || !appointment.client_display_name
+          || byId.has(appointment.client_user_id)) continue
+        byId.set(appointment.client_user_id, { user_id: appointment.client_user_id, display_name: appointment.client_display_name })
+      }
+    }
+    return [...byId.values()].sort((a, b) => a.display_name.localeCompare(b.display_name, 'ru'))
+  }, [clients.data, ownerMode, activeBranchFilter, appointments.data])
 
   const events: EventInput[] = useMemo(() => {
     const out: EventInput[] = []
@@ -738,10 +826,11 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
       if (activeBranchFilter && a.branch_id !== activeBranchFilter) continue
       if (!masterAllowed(a.master_user_id)) continue
       if (!ownerMode && a.master_user_id !== user?.id) continue
-      const masterName = masters.data?.[a.master_user_id]?.name ?? staffRoleLabel('master')
-      const clientName = clientNames[a.client_user_id] || ''
+      const masterName = a.master_display_name || masters.data?.[a.master_user_id]?.name || staffRoleLabel('master')
+      const clientName = a.client_display_name || clientNames[a.client_user_id] || ''
       const terminal = isTerminalStatus(a.status)
-      const own = !readOnlyOverlay && (a.master_user_id === user?.id || ownerMode)
+      const own = !readOnlyOverlay && (a.master_user_id === user?.id
+        || (ownerMode && managedBranch?.active !== false && Boolean(managedBranch && a.branch_id === managedBranch.id)))
       const canMove = own && canDragAppointment(a.status, a.booking_mode)
       const group = a.visit_group_id ? visitNames.get(a.visit_group_id) ?? [] : []
       const visitLabel = group.length > 1 ? group.join(' затем ') : ''
@@ -876,7 +965,7 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
     }
     return out
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [appointments.data, blocks.data, fieldTasks.data, exceptions.data, workModes.data, ownerMasterIds, activeBranchFilter, masters.data, palette, serviceOptions, clientNames, visitNames, readOnlyOverlay, user?.id, ownerMode, isRepPlanner])
+  }, [appointments.data, blocks.data, fieldTasks.data, exceptions.data, workModes.data, ownerMasterIds, activeBranchFilter, masters.data, palette, serviceOptions, clientNames, visitNames, managedBranch, readOnlyOverlay, user?.id, ownerMode, isRepPlanner])
 
   const visibleEventMinutes = useMemo(() => {
     const fromMs = new Date(range.from).getTime()
@@ -1128,6 +1217,8 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
     }
     const onDown = (event: PointerEvent) => {
       if (event.pointerType === 'mouse' && event.button !== 0) return
+      suppressSelect.current = false
+      suppressEventClick.current = false
       const target = event.target as HTMLElement | null
       if (!target || target.closest('.fc-button, a, button')) return
       const eventEl = target.closest('.fc-event') as HTMLElement | null
@@ -1145,14 +1236,18 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
       const slot = target.closest('.fc-timegrid-slot') as HTMLElement | null
       const time = slot?.getAttribute('data-time')
       if (!time) return
+      const col = [...root.querySelectorAll<HTMLElement>('.fc-timegrid-col[data-date]')].find((cell) => {
+        const bounds = cell.getBoundingClientRect()
+        return event.clientX >= bounds.left && event.clientX < bounds.right
+      })
+      const ymd = col?.dataset.date ?? zonedYmd(selectedDate, salonTimezone)
+      const startMin = parseHHMM(time.slice(0, 5))
+      const start = startMin !== null ? calendarSlotDate(ymd, startMin, salonTimezone) : null
+      if (!start) return
       arm(event, () => {
         suppressSelect.current = true
-        const [hh, mm] = time.split(':').map(Number)
-        const start = new Date(selectedDate)
-        start.setHours(hh || 0, mm || 0, 0, 0)
         setSheetSlot(start)
-        setBlockStart(isoToDatetimeLocal(start.toISOString(), salonTimezone))
-        setBlockEnd(isoToDatetimeLocal(new Date(start.getTime() + 60 * 60 * 1000).toISOString(), salonTimezone))
+        setSheetMasterUserId(masterFilter || undefined)
         setSheet('empty')
       })
     }
@@ -1176,7 +1271,7 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
     }
     // openEventById is stable enough via events closure; re-bind when grid date/tz changes
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [embedded, readOnlyOverlay, compact, selectedDate, salonTimezone, events])
+  }, [embedded, readOnlyOverlay, compact, currentView, ownerMode, ownerNeedsBranch, selectedDate, salonTimezone, masterFilter, events])
 
   async function persistMove(id: string, start: Date | null, end: Date | null, resized: boolean) {
     if (!start || !end) return false
@@ -1349,6 +1444,19 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
     setSearchParams(next, { replace: true })
   }
 
+  function setWorkPanel(panel?: 'pending' | 'archive') {
+    const next = new URLSearchParams(searchParams)
+    if (panel) {
+      next.set('panel', panel)
+      if (panel === 'pending' && canViewSalon && !ownerMode) next.set('scope', 'personal')
+    } else {
+      if (canViewPersonal && personalPanel) setPersonalSelected(true)
+      next.delete('panel')
+      next.delete('scope')
+    }
+    setSearchParams(next, { replace: true })
+  }
+
   function markDayOffFor(day: Date) {
     const ymd = zonedYmd(day, salonTimezone)
     const [y, mo, d] = ymd.split('-').map(Number)
@@ -1362,11 +1470,6 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
   }
 
   function onDatesSet(info: DatesSetArg) {
-    const viewType = normalizeCalendarViewId(info.view.type, defaultView)
-    if (isCalendarViewId(viewType) && viewType !== currentView) {
-      setCurrentView(viewType)
-      setSavedView(viewType)
-    }
     const anchor = info.view.calendar.getDate()
     selectedDateRef.current = anchor
     setSelectedDate(anchor)
@@ -1375,9 +1478,19 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
     restoreScroll()
   }
 
+  function onDateClick(info: DateClickArg) {
+    if (suppressSelect.current || readOnlyOverlay || embedded || intervalMode) return
+    if (info.allDay) {
+      goToDate(calendarDateFromYmd(info.dateStr.slice(0, 10), salonTimezone))
+      changeView('timeGridDay')
+      return
+    }
+    if (isRepPlanner) openCreateAt(info.date)
+    else openBookingAt(info.date, masterFilter || undefined)
+  }
+
   function onSelectSlot(info: DateSelectArg) {
     if (suppressSelect.current) {
-      suppressSelect.current = false
       info.view.calendar.unselect()
       return
     }
@@ -1407,6 +1520,11 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
   function changeView(id: CalendarViewId) {
     setCurrentView(id)
     setSavedView(id)
+    if (routeView) {
+      const next = new URLSearchParams(searchParams)
+      next.delete('view')
+      setSearchParams(next, { replace: true })
+    }
     const ownerBoardView = ownerMode && !embedded && (id === 'timeGridDay' || id === 'timeGridWeek')
     if ((compact && (id === 'timeGridDay' || id === 'dayGridMonth')) || ownerBoardView) {
       // Day/month list or owner boards unmount FullCalendar — keep a wide fetch window.
@@ -1475,7 +1593,7 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
     const hoursToday = (hours.data?.items ?? []).find((h) => h.weekday === weekdayIndex(date, salonTimezone))
     const workStart = hoursToday ? hoursToday.start_minute : 10 * 60
     const workEnd = hoursToday ? hoursToday.end_minute : 19 * 60
-    const clockMin = date.getHours() * 60 + date.getMinutes()
+    const clockMin = minutesFromMidnight(date, salonTimezone)
     const startMin = clockMin >= workStart && clockMin <= workEnd - 30 ? clockMin : workStart
     const startH = Math.floor(startMin / 60)
     const startM = startMin % 60
@@ -1492,17 +1610,30 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
     setEditorOpen(true)
   }
 
-  function openMobileSlot(date: Date, masterUserId?: string) {
-    if (readOnlyOverlay) return
-    const isAssignedMaster = hasMasterAccess(user) && (!masterUserId || masterUserId === user?.id)
-    if (compact && isAssignedMaster) {
-      const wallTime = new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
-      if (Date.parse(datetimeLocalToIso(wallTime, salonTimezone)) > Date.now()) {
-        setBookingSlot(date)
-        return
-      }
+  function toolbarBookingStart(date: Date) {
+    const hoursOnDate = (hours.data?.items ?? []).find((item) => item.weekday === weekdayIndex(date, salonTimezone))
+    return defaultBookingStart(date, salonTimezone, hoursOnDate?.start_minute ?? 10 * 60, hoursOnDate?.end_minute ?? 19 * 60)
+  }
+
+  function openBookingAt(date?: Date, masterUserId?: string) {
+    if (isRepPlanner && !readOnlyOverlay) {
+      openCreateAt(date ?? selectedDate)
+      return
     }
-    openCreateAt(date, masterUserId)
+    if (!canBook || (masterUserId && !bookingMasters.some((master) => master.userId === masterUserId))) return
+    setBookingDraft({
+      start: date ? isoToDatetimeLocal(date.toISOString(), salonTimezone) : toolbarBookingStart(selectedDate),
+      masterUserId: masterUserId || bookingMasters.find((master) => master.userId === masterFilter)?.userId,
+    })
+  }
+
+  function closeBooking() {
+    setBookingDraft(null)
+    if (!requestedBooking) return
+    const next = new URLSearchParams(searchParams)
+    next.delete('client')
+    if (panelParam === 'booking') next.delete('panel')
+    setSearchParams(next, { replace: true })
   }
 
   function openMasterCalendar(masterUserId: string) {
@@ -1517,6 +1648,7 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
     setSelectedDate(date)
     ensureRangeCovers(date)
     resetIntervalSelection()
+    setBookingDraft(null)
     setCreateOwnerUserId('')
     setBlockStart('')
     setBlockEnd('')
@@ -1528,6 +1660,7 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
   function selectBranch(id: string) {
     setBranchCleared(!id)
     setOwnerMasterIds(null)
+    setBookingDraft(null)
     if (!id) return
     const branch = salonBranches.find((b) => b.id === id)
     if (!branch) return
@@ -1960,6 +2093,14 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
   ) : null
 
   const calendarTitle = ownerMode ? focusedMaster?.name ?? 'Календарь салона' : 'Мой календарь'
+  const canPlan = !readOnlyOverlay && !ownerNeedsBranch && (ownerMode || canUseOwnSchedule || isRepPlanner)
+  const canSetWorkTime = canEditSchedule && (!ownerMode || Boolean(focusedMaster))
+  const canOpenCalendarArchive = routePanel === 'archive' && canAccessWorkArchive
+  const canOpenCalendarPending = routePanel === 'pending' && canAccessWorkPanel
+  const routePanelOpen = canOpenCalendarArchive || canOpenCalendarPending || (schedulePanelOpen && canEditSchedule)
+  const visibleBooking: BookingDraft | null = routePanelOpen || settingsOpen ? null : bookingDraft ?? (requestedBooking && canBook
+    ? { start: toolbarBookingStart(selectedDate), masterUserId: focusedMaster?.userId }
+    : null)
   const settingsPanel = (
     <div className="stack calendar-color-settings" data-testid="calendar-settings">
       {canViewSalon && canViewPersonal && (
@@ -2036,6 +2177,30 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
             ) : null}
           </div>
           {ownerMode && !focusedMaster && <p className="muted">Чтобы открыть график, выберите одного мастера.</p>}
+        </div>
+      )}
+
+      {!embedded && (canPlan || canLogVisit || canAccessWorkArchive) && (
+        <div className="row gap wrap" aria-label="Рабочие действия">
+          {canPlan && (
+            <button type="button" className="btn btn-secondary" data-testid="calendar-add-block" onClick={() => {
+              setSettingsOpen(false)
+              setError(null)
+              openCreateAt(selectedDate, masterFilter || undefined)
+            }}>Создать блок</button>
+          )}
+          {canLogVisit && (
+            <button type="button" className="btn btn-secondary" data-testid="calendar-log-visit" onClick={() => {
+              setSettingsOpen(false)
+              setBookingDraft({ start: isoToDatetimeLocal(new Date(Date.now() - 3_600_000).toISOString(), salonTimezone), manual: true })
+            }}>Внести завершённый визит</button>
+          )}
+          {canAccessWorkArchive && (
+            <button type="button" className="btn btn-secondary" data-testid="appointments-archive-toggle" onClick={() => {
+              setSettingsOpen(false)
+              setWorkPanel('archive')
+            }}>Архив записей</button>
+          )}
         </div>
       )}
 
@@ -2139,20 +2304,32 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
             >
               <AppIcon name="settings" size={18} />
             </button>
-            {!embedded && !readOnlyOverlay && !ownerNeedsBranch && (
+            {!embedded && !readOnlyOverlay && !ownerNeedsBranch && (isRepPlanner || ownerMode || canViewPersonal) && (
               <button
                 className="btn btn-primary btn-compact cal-new-event"
                 type="button"
-                aria-label="+ Событие"
-                onClick={() => (blockStart && blockEnd ? setEditorOpen(true) : openCreateAt(selectedDate))}
+                aria-label={isRepPlanner ? '+ Событие' : '+ Запись'}
+                title={!isRepPlanner && !canBook ? 'Для записи нужен доступный мастер' : undefined}
+                disabled={!isRepPlanner && !canBook}
+                data-testid="calendar-new-booking"
+                onClick={() => openBookingAt()}
               >
-                <AppIcon name="plus" size={17} /> <span>Событие</span>
+                <AppIcon name="plus" size={17} /> <span>{isRepPlanner ? 'Событие' : 'Запись'}</span>
               </button>
             )}
           </div>
         </div>
       </div>
 
+      {canAccessWorkPanel && (
+        <div className="calendar-work-actions">
+          <button type="button" className="btn btn-secondary btn-compact" data-testid="calendar-pending"
+            aria-haspopup="dialog" onClick={() => setWorkPanel('pending')}>Ожидают подтверждения</button>
+        </div>
+      )}
+      {!routePanelOpen && requestedBooking && !canBook && cabinet.ready && !ownerNeedsBranch && !staff.isLoading && !masters.isLoading && (
+        <p className="state-box" role="status">Нельзя открыть новую запись: нет доступного мастера в выбранном календаре.</p>
+      )}
       {!editorOpen && !selected ? <ErrorBanner error={error} fallbackTitle="Не удалось изменить расписание" /> : null}
       {moving ? <p className="muted" aria-live="polite">Сохраняем перенос…</p> : null}
       {intervalMode ? <p className="state-box">Выберите начало и конец интервала, затем сохраните</p> : null}
@@ -2189,10 +2366,11 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
             navigator.vibrate?.(10)
           }}
           onEventResize={readOnlyOverlay ? undefined : applyGridResize}
-          onCreateSlot={readOnlyOverlay ? undefined : openMobileSlot}
-          onCreateEvent={readOnlyOverlay ? undefined : openCreateAt}
+          onCreateSlot={readOnlyOverlay ? undefined : embedded ? openCreateAt : canBook || isRepPlanner ? openBookingAt : undefined}
+          onCreateEvent={canPlan ? openCreateAt : undefined}
           onLongPressEmpty={readOnlyOverlay ? undefined : (d) => {
             setSheetSlot(d)
+            setSheetMasterUserId(undefined)
             setSheet('empty')
             navigator.vibrate?.(10)
           }}
@@ -2204,13 +2382,13 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
 
       {ownerNeedsBranch ? (
         <EmptyState
-          title="Выберите филиал"
-          text="Расписание владельца всегда показывается относительно выбранного филиала."
-          action={(
+          title={salonBranches.length ? 'Выберите филиал' : 'Нет доступных филиалов'}
+          text="Календарь салона показывает расписание выбранного филиала."
+          action={salonBranches.length ? (
             <button className="btn btn-secondary" type="button" data-testid="calendar-pick-branch" onClick={openCalendarSettings}>
               Выбрать филиал
             </button>
-          )}
+          ) : undefined}
         />
       ) : null}
 
@@ -2232,7 +2410,8 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
             navigator.vibrate?.(10)
           }}
           onEventResize={readOnlyOverlay ? undefined : applyGridResize}
-          onCreateSlot={readOnlyOverlay ? undefined : openMobileSlot}
+          onCreateSlot={canBook ? openBookingAt : undefined}
+          canCreateSlot={(id) => bookingMasters.some((master) => master.userId === id)}
           onMasterClick={openMasterCalendar}
           compact={compact}
         />
@@ -2250,6 +2429,11 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
             setSheet(null)
           }}
           onMasterClick={openMasterCalendar}
+          onCreateDay={canBook ? (day, masterId) => {
+            const date = calendarSlotDate(day, 10 * 60, salonTimezone)
+            if (date) openBookingAt(date, masterId)
+          } : undefined}
+          canCreateDay={(id) => bookingMasters.some((master) => master.userId === id)}
         />
       ) : null}
 
@@ -2362,6 +2546,7 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
           eventDrop={onDrop}
           eventResize={onResize}
           eventClick={onEventClick}
+          dateClick={onDateClick}
           select={onSelectSlot}
           datesSet={onDatesSet}
           eventTimeFormat={{ hour: '2-digit', minute: '2-digit', hour12: false }}
@@ -2573,68 +2758,67 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
         label="Действия доступности"
       >
         <div className="stack cal-action-sheet">
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={() => {
-              setSheet(null)
-              openSchedulePanel('hours', sheetSlot)
-            }}
-          >
-            Установить график
-          </button>
-          <button
-            type="button"
-            className="btn btn-secondary"
-            disabled={saveWorkInterval.isPending || !sheetSlot}
-            onClick={() => {
-              if (!sheetSlot) return
-              setSheet(null)
-              markDayOffFor(sheetSlot)
-            }}
-          >
-            Выходной на этот день
-          </button>
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={() => {
-              setSheet(null)
-              if (sheetSlot) {
-                setPendingInterval({
-                  start: sheetSlot,
-                  end: new Date(sheetSlot.getTime() + 60 * 60 * 1000),
-                })
-                setPendingDayOff(false)
-              } else {
-                setIntervalMode(true)
-                setIntervalStartMin(null)
-                setIntervalEndMin(null)
-              }
-            }}
-          >
-            Рабочий интервал
-          </button>
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={() => { setSheet(null); if (sheetSlot) openCreateAt(sheetSlot) }}
-          >
-            Создать блок
-          </button>
-          {hasMasterAccess(user) && !ownerMode && (
-            <button type="button" className="btn btn-secondary" onClick={() => { setSheet(null); if (sheetSlot) openMobileSlot(sheetSlot) }}>
+          {canBook && (!sheetMasterUserId || bookingMasters.some((master) => master.userId === sheetMasterUserId)) && (
+            <button type="button" className="btn btn-primary"
+              onClick={() => { setSheet(null); openBookingAt(sheetSlot ?? undefined, sheetMasterUserId) }}>
               Добавить запись
             </button>
           )}
-          <Link className="btn btn-ghost" to="/clients" onClick={() => setSheet(null)}>Записать клиента</Link>
+          {canSetWorkTime && (
+            <>
+              <button type="button" className="btn btn-secondary"
+                onClick={() => { setSheet(null); openSchedulePanel('hours', sheetSlot) }}>
+                Установить график
+              </button>
+              <button type="button" className="btn btn-secondary" disabled={saveWorkInterval.isPending || !sheetSlot}
+                onClick={() => {
+                  if (!sheetSlot) return
+                  setSheet(null)
+                  markDayOffFor(sheetSlot)
+                }}>
+                Выходной на этот день
+              </button>
+              <button type="button" className="btn btn-secondary" onClick={() => {
+                setSheet(null)
+                if (sheetSlot) {
+                  setPendingInterval({ start: sheetSlot, end: new Date(sheetSlot.getTime() + 60 * 60 * 1000) })
+                  setPendingDayOff(false)
+                } else {
+                  setIntervalMode(true)
+                  setIntervalStartMin(null)
+                  setIntervalEndMin(null)
+                }
+              }}>Рабочий интервал</button>
+            </>
+          )}
+          {canPlan && (
+            <button type="button" className="btn btn-secondary"
+              onClick={() => { setSheet(null); openCreateAt(sheetSlot ?? selectedDate, sheetMasterUserId) }}>
+              Создать блок
+            </button>
+          )}
           <button type="button" className="btn btn-ghost" onClick={() => setSheet(null)}>Отмена</button>
         </div>
       </Drawer>
 
-      {bookingSlot && (
-        <CalendarBookingDialog token={accessToken} slot={bookingSlot} timezone={salonTimezone}
-          clients={clients.data?.items ?? []} onClose={() => setBookingSlot(null)} />
+      {visibleBooking && (visibleBooking.manual ? canLogVisit : canBook) && (
+        <CalendarBookingDialog
+          key={`${salonBookingScope?.branchId ?? 'personal'}:${requestedClient ?? ''}:${visibleBooking.manual ? 'manual' : 'booking'}`}
+          token={accessToken} initialStart={visibleBooking.start} timezone={salonTimezone}
+          clients={bookingClients} clientsLoading={clients.isLoading} clientsError={clients.error}
+          retryClients={() => void clients.refetch()}
+          masters={bookingMasters} initialMasterUserId={visibleBooking.masterUserId}
+          managed={salonBookingScope} clientCardId={requestedClient} manual={visibleBooking.manual} onClose={closeBooking}
+        />
+      )}
+
+      {user?.id && (canOpenCalendarArchive || canOpenCalendarPending) && (
+        <CalendarWorkAppointmentsPanel
+          key={`${routePanel}:${salonBookingScope?.branchId ?? 'personal'}`}
+          panel={canOpenCalendarArchive ? 'archive' : 'pending'} userId={user.id}
+          personalPending={routePanel === 'pending' && personalPanel}
+          salon={salonBookingScope} token={accessToken} onClose={() => setWorkPanel()}
+        />
       )}
 
       <Drawer

@@ -372,7 +372,7 @@ export function AdminKnowledgePage() {
   const q = useQuery({ queryKey: ['admin-knowledge', params.toString()], queryFn: () => adminApi.knowledge(accessToken, params), enabled: Boolean(accessToken) })
   return (
     <div className="page stack admin-page">
-      <h1>База знаний</h1>
+      <h1>Справочник</h1>
       <AdminFilterBar onReset={reset}>
         <SearchField placeholder="Название" />
         <SelectFilter name="status" label="Статус" options={[{ value: 'published', label: 'Опубликована' }, { value: 'draft', label: 'Черновик' }, { value: 'archived', label: 'Архив' }]} />
@@ -421,7 +421,7 @@ export function AdminKnowledgeDetailPage() {
   if (!a) return null
   return (
     <div className="page stack admin-page">
-      <Link to="/admin/knowledge">← База знаний</Link>
+      <Link to="/admin/knowledge">← Справочник</Link>
       <h1>{a.title}</h1>
       <section className="card stack">
         <p>{statusLabel(a.status)} · {knowledgeAudienceLabel(a.audience_kind)}</p>

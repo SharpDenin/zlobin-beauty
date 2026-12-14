@@ -65,7 +65,7 @@ test.describe('knowledge editor', () => {
 
     await loginUI(page, 'supplier1@demo.local')
     await page.goto('/knowledge')
-    await expect(page.getByRole('heading', { name: 'База знаний' })).toBeVisible({ timeout: 15_000 })
+    await expect(page.getByRole('heading', { name: 'Справочник' })).toBeVisible({ timeout: 15_000 })
     await expect(page.getByTestId('kb-article').first()).toBeVisible()
     await assertNoPageOverflow(page)
 
@@ -114,7 +114,7 @@ test.describe('supplier catalog', () => {
 
     await loginUI(page, 'supplier1@demo.local')
     await page.goto('/supplier/products')
-    await expect(page.getByRole('heading', { name: /Товары/ })).toBeVisible({ timeout: 15_000 })
+    await expect(page.getByRole('heading', { name: 'Каталог товаров' })).toBeVisible({ timeout: 15_000 })
     await assertNoPageOverflow(page)
     await expect(page.locator('.shop-product-card, .product-card').filter({
       hasText: /Для домашнего ухода|Только для салонов/,

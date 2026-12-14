@@ -59,8 +59,7 @@ test.describe('appointment archive (hide)', () => {
     expect((archivedBody.items ?? []).some((a) => a.id === appt.id)).toBe(true)
 
     await loginUI(page, 'master1@demo.local')
-    await page.goto('/appointments')
-    await page.getByTestId('appointments-archive-toggle').click()
+    await page.goto('/calendar?panel=archive')
     await expect(page.getByRole('heading', { name: 'Архив записей' })).toBeVisible({ timeout: 10_000 })
     await expect(page.getByTestId(`appointment-unhide-${appt.id}`)).toBeVisible({ timeout: 10_000 })
     await page.getByTestId(`appointment-unhide-${appt.id}`).click()

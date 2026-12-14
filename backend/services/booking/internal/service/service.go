@@ -569,14 +569,17 @@ type masterPayload struct {
 		DisplayName    string  `json:"display_name"`
 		City           string  `json:"city"`
 	} `json:"master"`
-	Services []struct {
-		ID              string `json:"id"`
-		Name            string `json:"name"`
-		DurationMinutes int    `json:"duration_minutes"`
-		PriceMinor      int64  `json:"price_minor"`
-		Currency        string `json:"currency"`
-		OrganizationID  string `json:"organization_id"`
-	} `json:"services"`
+	Services []masterServicePayload `json:"services"`
+}
+
+type masterServicePayload struct {
+	ID              string `json:"id"`
+	Name            string `json:"name"`
+	DurationMinutes int    `json:"duration_minutes"`
+	PriceMinor      int64  `json:"price_minor"`
+	Currency        string `json:"currency"`
+	OrganizationID  string `json:"organization_id"`
+	BookingMode     string `json:"booking_mode"`
 }
 
 // bookingWorkspace is the salon/workspace context written onto an appointment.
@@ -585,6 +588,8 @@ type masterPayload struct {
 type bookingWorkspace struct {
 	OrgID           uuid.UUID
 	BranchID        uuid.UUID // may be uuid.Nil when the salon has no branch yet
+	ServiceOrgID    uuid.UUID
+	ServiceMode     string
 	ServiceName     string
 	DurationMinutes int
 	PriceMinor      int64
@@ -618,12 +623,12 @@ func resolveBookingWorkspace(payload *masterPayload, serviceID uuid.UUID) (*book
 		Currency:   "RUB",
 	}
 	found := false
-	var serviceOrg uuid.UUID
 	for _, svc := range payload.Services {
 		if svc.ID != serviceID.String() {
 			continue
 		}
 		found = true
+		ws.ServiceMode = svc.BookingMode
 		ws.ServiceName = svc.Name
 		ws.DurationMinutes = svc.DurationMinutes
 		ws.PriceMinor = svc.PriceMinor
@@ -631,7 +636,7 @@ func resolveBookingWorkspace(payload *masterPayload, serviceID uuid.UUID) (*book
 			ws.Currency = svc.Currency
 		}
 		if id, err := uuid.Parse(strings.TrimSpace(svc.OrganizationID)); err == nil {
-			serviceOrg = id
+			ws.ServiceOrgID = id
 		}
 		break
 	}
@@ -639,7 +644,7 @@ func resolveBookingWorkspace(payload *masterPayload, serviceID uuid.UUID) (*book
 		return nil, apperr.Validation("service is not offered by master")
 	}
 	if ws.OrgID == uuid.Nil {
-		ws.OrgID = serviceOrg
+		ws.OrgID = ws.ServiceOrgID
 	}
 	if ws.OrgID == uuid.Nil {
 		return nil, apperr.Validation("service workspace organization is required")
@@ -664,21 +669,51 @@ type occurrencePayload struct {
 
 const createAppointmentOp = "create_appointment"
 
+func (s *Service) findCreateReplay(ctx context.Context, key string, userID uuid.UUID) (*domain.Appointment, error) {
+	rec, err := s.store.GetIdempotency(ctx, key, userID, createAppointmentOp)
+	if err != nil {
+		return nil, apperr.Internal(err)
+	}
+	if rec == nil || rec.EntityID == nil {
+		return nil, nil
+	}
+	existing, err := s.store.GetAppointment(ctx, *rec.EntityID)
+	if err != nil {
+		return nil, apperr.Internal(err)
+	}
+	return existing, nil
+}
+
 func (s *Service) Create(ctx context.Context, in CreateInput) (*domain.Appointment, error) {
+	if in.ClientUserID == uuid.Nil {
+		return nil, apperr.Validation("client_user_id is required")
+	}
+	if in.ActorUserID == uuid.Nil {
+		in.ActorUserID = in.ClientUserID
+	}
+	forClient := in.ActorUserID != in.ClientUserID
 	idemKey := strings.TrimSpace(in.IdempotencyKey)
-	if idemKey != "" {
-		rec, err := s.store.GetIdempotency(ctx, idemKey, in.ClientUserID, createAppointmentOp)
+	storedIdemKey := idemKey
+	if idemKey != "" && forClient {
+		// The store's key is globally unique; keep a proxy's retry separate from
+		// the client's key and from bookings made by other actors.
+		storedIdemKey = createAppointmentOp + ":" + in.ActorUserID.String() + ":" + in.ClientUserID.String() + ":" + idemKey
+	}
+	if storedIdemKey != "" {
+		existing, err := s.findCreateReplay(ctx, storedIdemKey, in.ActorUserID)
 		if err != nil {
-			return nil, apperr.Internal(err)
+			return nil, err
 		}
-		if rec != nil && rec.EntityID != nil {
-			existing, err := s.store.GetAppointment(ctx, *rec.EntityID)
-			if err != nil {
-				return nil, apperr.Internal(err)
+		if existing != nil {
+			if existing.ClientUserID != in.ClientUserID {
+				return nil, apperr.Conflict("idempotency key already used")
 			}
-			if existing != nil {
-				return existing, nil
+			if forClient && existing.MasterUserID != in.ActorUserID {
+				if err := s.requireDelegatedAppointment(ctx, in.ActorUserID, existing); err != nil {
+					return nil, err
+				}
 			}
+			return existing, nil
 		}
 	}
 
@@ -686,21 +721,52 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*domain.Appointme
 	if err != nil {
 		return nil, err
 	}
-	if !payload.Master.Published {
-		return nil, apperr.ConflictCode(apperr.CodeMasterUnavailable, "master is not available for booking")
-	}
 	masterUserID, err := uuid.Parse(payload.Master.UserID)
 	if err != nil {
 		return nil, apperr.Internal(fmt.Errorf("bad master user id"))
 	}
-	if in.ActorUserID == uuid.Nil {
-		in.ActorUserID = in.ClientUserID
+	assignedMaster := in.ActorUserID == masterUserID
+	if forClient && assignedMaster && idemKey != "" {
+		// Old master-created bookings stored the retry under the client. Never
+		// use this lookup for a salon delegate or return another master's record.
+		existing, err := s.findCreateReplay(ctx, idemKey, in.ClientUserID)
+		if err != nil {
+			return nil, err
+		}
+		if existing != nil && existing.MasterUserID == masterUserID && existing.ClientUserID == in.ClientUserID {
+			return existing, nil
+		}
+	}
+	if !payload.Master.Published {
+		return nil, apperr.ConflictCode(apperr.CodeMasterUnavailable, "master is not available for booking")
 	}
 	if in.ClientUserID == masterUserID {
 		return nil, apperr.ForbiddenCode(apperr.CodeSelfBooking, "cannot book an appointment with yourself")
 	}
-	if in.ClientUserID != in.ActorUserID && in.ActorUserID != masterUserID {
-		return nil, apperr.Forbidden("only the assigned master can book for a client")
+	ws, err := resolveBookingWorkspace(payload, in.ServiceID)
+	if err != nil {
+		return nil, err
+	}
+	delegated := forClient && !assignedMaster
+	source := strings.TrimSpace(in.Source)
+	manualEntry := source == "manual_entry" && assignedMaster
+	hasOccurrence := in.OccurrenceID != nil && *in.OccurrenceID != uuid.Nil
+	if delegated {
+		// The service fallback is for direct bookings of independent masters;
+		// it does not establish a salon assignment for delegation.
+		profileOrgID := parseOptionalUUIDString(payload.Master.OrganizationID)
+		if profileOrgID == uuid.Nil || profileOrgID != ws.ServiceOrgID {
+			return nil, apperr.Forbidden("master and service must be assigned to the same salon")
+		}
+		if err := s.requireDelegatedBooking(ctx, in.ActorUserID, masterUserID, ws.OrgID, ws.BranchID); err != nil {
+			return nil, err
+		}
+		if source == "manual_entry" || in.CompleteNow {
+			return nil, apperr.Forbidden("only the assigned master can enter or complete a manual visit")
+		}
+		if ws.ServiceMode == domain.BookingModeFixedWindow && !hasOccurrence {
+			return nil, apperr.Validation("occurrence_id is required for a fixed-window service")
+		}
 	}
 	blocked, err := s.store.IsBlacklisted(ctx, masterUserID, in.ClientUserID)
 	if err != nil {
@@ -709,24 +775,15 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*domain.Appointme
 	if blocked {
 		return nil, apperr.ForbiddenCode(apperr.CodeClientBlacklisted, "client is blacklisted for this master")
 	}
-	ws, err := resolveBookingWorkspace(payload, in.ServiceID)
-	if err != nil {
-		return nil, err
-	}
-	orgID := ws.OrgID
 	branchID := ws.BranchID
-	svcName := ws.ServiceName
 	duration := ws.DurationMinutes
-	price := ws.PriceMinor
-	currency := ws.Currency
 
 	bookingMode := domain.BookingModeFlexible
 	startsAt := in.StartsAt.UTC()
 	endsAt := startsAt.Add(time.Duration(duration) * time.Minute)
 	var occurrenceID *uuid.UUID
-	bookedOccurrence := false
 
-	if in.OccurrenceID != nil && *in.OccurrenceID != uuid.Nil {
+	if hasOccurrence {
 		occ, err := s.fetchOccurrence(ctx, *in.OccurrenceID)
 		if err != nil {
 			return nil, err
@@ -764,12 +821,12 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*domain.Appointme
 			}
 			branchID = bid
 		}
-		if err := s.bookOccurrence(ctx, id); err != nil {
-			return nil, err
+		if delegated && branchID != ws.BranchID {
+			if err := s.requireDelegatedBranch(ctx, ws.OrgID, branchID); err != nil {
+				return nil, err
+			}
 		}
-		bookedOccurrence = true
 	} else {
-		manualEntry := strings.TrimSpace(in.Source) == "manual_entry" && in.ActorUserID == masterUserID
 		if in.StartsAt.Before(s.now().UTC()) && !manualEntry {
 			return nil, apperr.Validation("starts_at must be in the future")
 		}
@@ -794,9 +851,6 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*domain.Appointme
 	}
 
 	if err := s.requireBranchBookable(ctx, branchID); err != nil {
-		if bookedOccurrence {
-			_ = s.releaseOccurrence(ctx, *occurrenceID)
-		}
 		return nil, err
 	}
 
@@ -811,15 +865,11 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*domain.Appointme
 
 	now := s.now().UTC()
 	status := domain.StatusPendingConfirmation
-	manualEntry := strings.TrimSpace(in.Source) == "manual_entry" && in.ActorUserID == masterUserID
 	if manualEntry && in.CompleteNow {
 		status = domain.StatusCompleted
 	} else {
 		auto, err := s.store.GetClientAutoConfirm(ctx, masterUserID, in.ClientUserID)
 		if err != nil {
-			if bookedOccurrence {
-				_ = s.releaseOccurrence(ctx, *occurrenceID)
-			}
 			return nil, apperr.Internal(err)
 		}
 		if auto {
@@ -827,23 +877,30 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*domain.Appointme
 		}
 	}
 	a := domain.Appointment{
-		ID: ids.New(), OrganizationID: orgID, BranchID: branchID, MasterUserID: masterUserID,
-		ClientUserID: in.ClientUserID, ServiceID: in.ServiceID, ServiceName: svcName,
-		DurationMinutes: duration, PriceMinor: price, Currency: currency,
+		ID: ids.New(), OrganizationID: ws.OrgID, BranchID: branchID, MasterUserID: masterUserID,
+		ClientUserID: in.ClientUserID, ServiceID: in.ServiceID, ServiceName: ws.ServiceName,
+		DurationMinutes: duration, PriceMinor: ws.PriceMinor, Currency: ws.Currency,
 		Status: status, StartsAt: startsAt, EndsAt: endsAt,
 		OccurrenceID: occurrenceID, BookingMode: bookingMode,
 		LocationName: locName, LocationCity: locCity, LocationAddress: locAddr, LocationTimezone: locTZ,
-		Source: strings.TrimSpace(in.Source), BookedForNote: strings.TrimSpace(in.BookedForNote),
+		Source: source, BookedForNote: strings.TrimSpace(in.BookedForNote),
 		CreatedAt: now, UpdatedAt: now,
 	}
 	if err := s.attachWorkModeSnapshot(ctx, &a, in.DistrictID); err != nil {
-		if bookedOccurrence {
-			_ = s.releaseOccurrence(ctx, *occurrenceID)
-		}
 		return nil, err
 	}
+	if delegated {
+		if err := s.requireDelegatedWorkLocation(ctx, &a); err != nil {
+			return nil, err
+		}
+	}
+	if occurrenceID != nil {
+		if err := s.bookOccurrence(ctx, *occurrenceID); err != nil {
+			return nil, err
+		}
+	}
 	if err := s.store.CreateAppointment(ctx, a); err != nil {
-		if bookedOccurrence {
+		if occurrenceID != nil {
 			_ = s.releaseOccurrence(ctx, *occurrenceID)
 		}
 		if ae, ok := apperr.As(err); ok {
@@ -851,14 +908,21 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*domain.Appointme
 		}
 		return nil, apperr.Internal(err)
 	}
-	if idemKey != "" {
-		_ = s.store.PutIdempotency(ctx, idemKey, in.ClientUserID, createAppointmentOp, a.ID, http.StatusCreated)
+	if storedIdemKey != "" {
+		_ = s.store.PutIdempotency(ctx, storedIdemKey, in.ActorUserID, createAppointmentOp, a.ID, http.StatusCreated)
+	}
+	masterTitle := "Новая запись"
+	if delegated {
+		masterTitle = "Новая запись от салона"
 	}
 	if status == domain.StatusConfirmed {
-		s.notify(ctx, a.MasterUserID, "appointment.created", "Новая запись", a.ServiceName+" (автоподтверждение)", a.ID)
+		s.notify(ctx, a.MasterUserID, "appointment.created", masterTitle, a.ServiceName+" (автоподтверждение)", a.ID)
 		s.notify(ctx, a.ClientUserID, "appointment.created", "Запись подтверждена", "Мастер разрешил автоподтверждение", a.ID)
+	} else if delegated {
+		s.notify(ctx, a.MasterUserID, "appointment.created", masterTitle, a.ServiceName, a.ID)
+		s.notify(ctx, a.ClientUserID, "appointment.created", "Салон создал запись", "Ожидает подтверждения", a.ID)
 	} else {
-		s.notify(ctx, a.MasterUserID, "appointment.created", "Новая запись", a.ServiceName, a.ID)
+		s.notify(ctx, a.MasterUserID, "appointment.created", masterTitle, a.ServiceName, a.ID)
 		s.notify(ctx, a.ClientUserID, "appointment.created", "Запись создана", "Ожидает подтверждения мастера", a.ID)
 	}
 	return &a, nil
@@ -957,7 +1021,12 @@ func (s *Service) SetClientAutoConfirm(ctx context.Context, masterUserID, client
 func (s *Service) Confirm(ctx context.Context, appointmentID, actorUserID uuid.UUID) (*domain.Appointment, error) {
 	return s.changeStatus(ctx, appointmentID, actorUserID, domain.StatusConfirmed, "", func(a *domain.Appointment) error {
 		if a.MasterUserID != actorUserID {
-			return apperr.Forbidden("only assigned master can confirm")
+			if err := s.requireDelegatedAppointment(ctx, actorUserID, a); err != nil {
+				return err
+			}
+			// A salon confirmation records the salon actor, not a master card
+			// review. Do not fetch or grant access to the client's CRM card.
+			return domain.Transition(a.Status, domain.StatusConfirmed)
 		}
 		if err := domain.Transition(a.Status, domain.StatusConfirmed); err != nil {
 			return err

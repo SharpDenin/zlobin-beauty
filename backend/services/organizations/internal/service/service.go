@@ -620,18 +620,8 @@ func (s *Service) UpdateBranch(ctx context.Context, in UpdateBranchInput) (*doma
 		b.Consumables = c
 	}
 	if b.OffersCoworking {
-		if b.ChairCount < 1 && b.CabinetCount < 1 {
-			return nil, apperr.Validation("укажите количество кресел или кабинетов для коворкинга")
-		}
-		hasFacility := false
-		for _, on := range b.Facilities {
-			if on {
-				hasFacility = true
-				break
-			}
-		}
-		if !hasFacility && strings.TrimSpace(b.FacilitiesOther) == "" {
-			return nil, apperr.Validation("укажите состав помещения (санузел, подсобка и т.д.)")
+		if err := validateCoworkingDetails(b.ChairCount, b.CabinetCount, b.Facilities, b.FacilitiesOther); err != nil {
+			return nil, err
 		}
 		photos, err := s.store.CountBranchPhotos(ctx, b.ID)
 		if err != nil {
@@ -649,38 +639,6 @@ func (s *Service) UpdateBranch(ctx context.Context, in UpdateBranchInput) (*doma
 		return nil, apperr.Internal(err)
 	}
 	return b, nil
-}
-
-// BranchCoworkingReady reports whether the branch may list coworking spaces.
-func (s *Service) BranchCoworkingReady(ctx context.Context, branchID uuid.UUID) (bool, error) {
-	b, err := s.store.GetBranch(ctx, branchID)
-	if err != nil {
-		return false, apperr.Internal(err)
-	}
-	if b == nil {
-		return false, apperr.NotFound("branch not found")
-	}
-	if !b.OffersCoworking {
-		return false, nil
-	}
-	if b.ChairCount < 1 && b.CabinetCount < 1 {
-		return false, nil
-	}
-	hasFacility := false
-	for _, on := range b.Facilities {
-		if on {
-			hasFacility = true
-			break
-		}
-	}
-	if !hasFacility && strings.TrimSpace(b.FacilitiesOther) == "" {
-		return false, nil
-	}
-	photos, err := s.store.CountBranchPhotos(ctx, b.ID)
-	if err != nil {
-		return false, apperr.Internal(err)
-	}
-	return photos > 0 || b.PhotoMediaID != nil, nil
 }
 
 func (s *Service) ListPickupBranches(ctx context.Context, city string) ([]domain.Branch, error) {

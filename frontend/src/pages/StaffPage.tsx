@@ -5,7 +5,6 @@ import { apiRequest } from '@/shared/api/client'
 import { formatUserError } from '@/shared/lib/app-error'
 import { useAuth } from '@/features/auth/AuthProvider'
 import { useCabinet } from '@/shared/lib/cabinet'
-import { useBuyerOrg } from '@/shared/lib/commerce'
 import { inviteRoleLabel, inviteStatusLabel } from '@/shared/lib/invite-status'
 import { statusBadgeClass } from '@/shared/lib/status'
 import { Hint } from '@/shared/ui/Hint'
@@ -47,10 +46,18 @@ function roleLabel(role: string) {
 }
 
 export function StaffPage() {
+  const { selectedOrg, selectedBranch } = useCabinet()
+  return <StaffWorkspace key={`${selectedOrg?.organization.id ?? ''}:${selectedBranch?.id ?? ''}`} />
+}
+
+function StaffWorkspace() {
   const { accessToken } = useAuth()
   const qc = useQueryClient()
   const cabinet = useCabinet()
-  const { buyerOrgId, buyerOrg, orgs } = useBuyerOrg()
+  const buyerOrg = cabinet.selectedOrg?.roles.some((role) => ['owner', 'admin'].includes(role.toLowerCase()))
+    ? cabinet.selectedOrg
+    : null
+  const buyerOrgId = buyerOrg?.organization.id
   const [searchParams, setSearchParams] = useSearchParams()
   const [inviteOpen, setInviteOpen] = useState(() => searchParams.get('invite') === '1')
   const [inviteEmail, setInviteEmail] = useState('')
@@ -98,12 +105,12 @@ export function StaffPage() {
   })
 
   const names = useQuery({
-    queryKey: ['staff-names', (staff.data?.items ?? []).map((m) => m.user_id).join(',')],
+    queryKey: ['staff-names', buyerOrgId, (staff.data?.items ?? []).map((m) => m.user_id).join(',')],
     queryFn: async () => {
       const entries = await Promise.all((staff.data?.items ?? []).map(async (m) => {
         if (!m.user_id) return [m.id, m.role] as const
         try {
-          const res = await apiRequest<{ master: { display_name: string; branch_id?: string } }>(`/v1/masters/${m.user_id}`)
+          const res = await apiRequest<{ master: { display_name: string; branch_id?: string } }>(`/v1/masters/${m.user_id}`, { token: accessToken })
           return [m.user_id, res.master.display_name, res.master.branch_id] as const
         } catch {
           return [m.user_id, m.role === 'admin' ? 'Администратор' : 'Сотрудник'] as const
@@ -129,7 +136,7 @@ export function StaffPage() {
 
   const selectedBranchId = cabinet.selectedBranch?.id
   const visibleStaff = (staff.data?.items ?? []).filter((m) => {
-    if (cabinet.kind !== 'chain_owner' || !selectedBranchId) return true
+    if (!selectedBranchId) return true
     if (m.role !== 'master') return true
     const bid = m.user_id ? branchByUser[m.user_id] : ''
     return !bid || bid === selectedBranchId
@@ -262,7 +269,7 @@ export function StaffPage() {
     }))
   }, [hoursQ.data])
 
-  if (orgs.isLoading) return <main className="page"><div className="state-box">Загрузка…</div></main>
+  if (!cabinet.ready) return <main className="page"><div className="state-box">Загрузка…</div></main>
   if (!buyerOrgId) return <main className="page"><div className="empty-state"><h2>Нужен салон</h2></div></main>
 
   const inviteItems = invites.data?.items ?? []
@@ -278,19 +285,20 @@ export function StaffPage() {
           <h1>Команда салона <Hint id="owner-staff" title="Команда">Состав салона. Приглашение — по кнопке, карточка сотрудника открывается по нажатию.</Hint></h1>
           <p className="muted" data-testid="staff-branch-context">{buyerOrg?.organization.name}{cabinet.selectedBranch ? ` · ${cabinet.selectedBranch.name}` : ''}</p>
         </div>
-        <button className="btn btn-primary" type="button" data-testid="open-invite-master" onClick={openInvite}>
-          Пригласить
-        </button>
+        <div className="row gap wrap">
+          <Link className="btn btn-secondary" to="/calendar?view=week">Календарь команды</Link>
+          <button className="btn btn-primary" type="button" data-testid="open-invite-master" onClick={openInvite}>
+            Пригласить
+          </button>
+        </div>
       </div>
-      {cabinet.can('salon_settings') && (
-        <p><Link to="/salon/settings">Настройки салона и контакты клиентов</Link></p>
-      )}
       {error && !inviteOpen && !selectedMember && <ErrorBanner error={error} />}
       {ok && !inviteOpen && !selectedMember && <div className="state-box success">{ok}</div>}
 
       <div className="list">
         {staff.isLoading && <div className="state-box">Загрузка…</div>}
-        {!staff.isLoading && visibleStaff.length === 0 && (
+        {staff.isError && <ErrorBanner error={staff.error} fallbackTitle="Не удалось загрузить команду" />}
+        {staff.isSuccess && visibleStaff.length === 0 && (
           <div className="empty-state">
             <h2>Пока никого нет</h2>
             <p className="muted">Пригласите мастера по QR или добавьте сотрудника по email.</p>
@@ -468,6 +476,7 @@ export function StaffPage() {
             {scheduleUserId && (
               <section className="stack" data-testid="staff-schedule">
                 <h3>Расписание</h3>
+                <Link className="btn btn-secondary" to={`/calendar?view=week&master=${encodeURIComponent(scheduleUserId)}`}>Календарь мастера</Link>
                 <p className="muted">Рабочие часы по дням недели. Если есть записи вне новых часов, изменение будет отклонено.</p>
                 {hoursQ.isLoading && <div className="state-box">Загрузка часов…</div>}
                 {hoursDraft.map((h) => (

@@ -197,7 +197,7 @@ test('calendar free slot opens real booking with existing client and master', as
   const controls = await openCalendarControls(page)
   await expect(controls.getByTestId('calendar-view-tabs').getByRole('button', { name: 'Неделя' })).toBeVisible()
   await controls.getByRole('button', { name: 'Закрыть' }).click()
-  for (const control of [nav.getByRole('button', { name: 'Вперёд' }), page.getByRole('button', { name: '+ Событие', exact: true })]) {
+  for (const control of [nav.getByRole('button', { name: 'Вперёд' }), page.getByRole('button', { name: '+ Запись', exact: true })]) {
     expect((await control.boundingBox())?.height).toBeGreaterThanOrEqual(44)
   }
   if (process.env.SALONIX_SCREENSHOTS === '1') {

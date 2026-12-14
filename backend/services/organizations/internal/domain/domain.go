@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/zlobin/zlobin-beauty/backend/shared/coworking"
 )
 
 type Organization struct {
@@ -58,15 +59,7 @@ type Branch struct {
 }
 
 // BranchConsumables preset flags + free-form custom items for coworking listings.
-type BranchConsumables struct {
-	Materials bool     `json:"materials"`
-	Towels    bool     `json:"towels"`
-	Collars   bool     `json:"collars"`
-	Gloves    bool     `json:"gloves"`
-	Capes     bool     `json:"capes"`
-	Dye       bool     `json:"dye"`
-	Custom    []string `json:"custom"`
-}
+type BranchConsumables = coworking.Consumables
 
 type SupplierRepresentative struct {
 	ID             uuid.UUID

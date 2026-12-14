@@ -69,7 +69,7 @@ test.describe('UI unification adaptive smoke', () => {
 
       // Navigation icons — menu drawer on phone (bottom nav removed), sidenav on wider layouts
       if (width < 768) {
-        await page.getByRole('button', { name: 'Открыть меню' }).click()
+        await page.getByRole('button', { name: 'Открыть боковое меню' }).click()
         const navIcon = page.locator('.more-menu-panel .nav-icon, [data-overlay="true"] .nav-icon').first()
         await expect(navIcon).toBeVisible({ timeout: 15_000 })
         await expect(navIcon.locator('path, circle, rect').first()).toBeVisible()

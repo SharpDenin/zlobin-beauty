@@ -3,6 +3,7 @@ import type { EventInput } from '@fullcalendar/core'
 import { EmptyState } from '@/shared/ui/EmptyState'
 import { addDaysYmd, formatLocalInTimezone } from '@/shared/lib/time'
 import { calendarDateFromYmd } from '@/pages/calendar-period'
+import { calendarSlotDate } from '@/pages/calendar-booking'
 import {
   buildDayStrip,
   buildHalfHourSlots,
@@ -72,14 +73,6 @@ function defaultCanResize(e: EventInput) {
     return canDragAppointment(String(p.status ?? ''), String(p.bookingMode ?? ''))
   }
   return true
-}
-
-function wallDateAt(selectedDate: Date, ymd: string, startMin: number) {
-  const [y, mo, d] = ymd.split('-').map(Number)
-  const local = new Date(selectedDate)
-  local.setFullYear(y, mo - 1, d)
-  local.setHours(Math.floor(startMin / 60), startMin % 60, 0, 0)
-  return local
 }
 
 export function CalendarMobile({
@@ -349,8 +342,8 @@ export function CalendarMobile({
                   if (e.pointerType === 'mouse' && e.button !== 0) return
                   pressOrigin.current = { x: e.clientX, y: e.clientY }
                   armLongPress(() => {
-                    const start = wallDateAt(c.date, c.ymd, hours.find((h) => h.weekday === weekdayIndex(c.date, timezone))?.start_minute ?? 10 * 60)
-                    onLongPressEmpty?.(start)
+                    const start = calendarSlotDate(c.ymd, hours.find((h) => h.weekday === weekdayIndex(c.date, timezone))?.start_minute ?? 10 * 60, timezone)
+                    if (start) onLongPressEmpty?.(start)
                   })
                 }}
                 onPointerMove={onPressMove}
@@ -611,7 +604,12 @@ export function CalendarMobile({
                 onIntervalSlotTap?.(slotMin)
                 return
               }
-              onCreateSlot?.(wallDateAt(selectedDate, ymd, slotMin))
+              const start = calendarSlotDate(ymd, slotMin, timezone)
+              if (start) onCreateSlot?.(start)
+            }
+            const holdSlot = () => {
+              const start = calendarSlotDate(ymd, slotMin, timezone)
+              if (start) onLongPressEmpty?.(start)
             }
 
             rows.push(
@@ -619,6 +617,7 @@ export function CalendarMobile({
                 <button
                   type="button"
                   className={`cal-slot-time is-free ${inInterval ? 'is-interval' : ''}`}
+                  disabled={!intervalSelecting && !onCreateSlot && !onLongPressEmpty}
                   onClick={(ev) => {
                     if (suppressClickIfLongPress(ev)) return
                     openSlot()
@@ -626,7 +625,7 @@ export function CalendarMobile({
                   onPointerDown={(ev) => {
                     pressOrigin.current = { x: ev.clientX, y: ev.clientY }
                     if (!intervalSelecting) {
-                      armLongPress(() => onLongPressEmpty?.(wallDateAt(selectedDate, ymd, slotMin)))
+                      armLongPress(holdSlot)
                     }
                   }}
                   onPointerMove={onPressMove}
@@ -639,6 +638,7 @@ export function CalendarMobile({
                 <button
                   type="button"
                   className={`cal-slot-body is-free ${inInterval ? 'is-interval' : ''}`}
+                  disabled={!intervalSelecting && !onCreateSlot && !onLongPressEmpty}
                   onClick={(ev) => {
                     if (suppressClickIfLongPress(ev)) return
                     openSlot()
@@ -646,7 +646,7 @@ export function CalendarMobile({
                   onPointerDown={(ev) => {
                     pressOrigin.current = { x: ev.clientX, y: ev.clientY }
                     if (!intervalSelecting) {
-                      armLongPress(() => onLongPressEmpty?.(wallDateAt(selectedDate, ymd, slotMin)))
+                      armLongPress(holdSlot)
                     }
                   }}
                   onPointerMove={onPressMove}

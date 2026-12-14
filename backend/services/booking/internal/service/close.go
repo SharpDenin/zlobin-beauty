@@ -37,12 +37,12 @@ type BranchCloseInput struct {
 }
 
 type BranchCloseResult struct {
-	CancelledCount         int         `json:"cancelled_count"`
-	PrivateMasterUserIDs   []uuid.UUID `json:"private_master_user_ids"`
-	UnlinkMasterUserIDs    []uuid.UUID `json:"unlink_master_user_ids"`
-	ChairsDeactivated      int         `json:"chairs_deactivated"`
-	IntervalsCleared       int         `json:"intervals_cleared"`
-	OccurrencesCancelled   int         `json:"occurrences_cancelled"`
+	CancelledCount       int         `json:"cancelled_count"`
+	PrivateMasterUserIDs []uuid.UUID `json:"private_master_user_ids"`
+	UnlinkMasterUserIDs  []uuid.UUID `json:"unlink_master_user_ids"`
+	ChairsDeactivated    int         `json:"chairs_deactivated"`
+	IntervalsCleared     int         `json:"intervals_cleared"`
+	OccurrencesCancelled int         `json:"occurrences_cancelled"`
 }
 
 func (s *Service) BranchCloseStats(ctx context.Context, branchID, orgID uuid.UUID) (*BranchCloseStats, error) {
@@ -74,7 +74,6 @@ func (s *Service) BranchCloseStats(ctx context.Context, branchID, orgID uuid.UUI
 }
 
 func (s *Service) CloseBranch(ctx context.Context, branchID uuid.UUID, in BranchCloseInput) (*BranchCloseResult, error) {
-	_ = s.ensureBranchBookable(ctx, branchID) // frozen by organizations; continue regardless
 	reason := strings.TrimSpace(in.Reason)
 	if reason == "" {
 		reason = branchCloseCancelReason
@@ -84,7 +83,6 @@ func (s *Service) CloseBranch(ctx context.Context, branchID uuid.UUID, in Branch
 	if err != nil {
 		return nil, apperr.Internal(err)
 	}
-	cancelled := 0
 	actor := in.OrganizationID // system actor placeholder; history uses org id when no human actor
 	if actor == uuid.Nil {
 		actor = ids.New()
@@ -97,7 +95,6 @@ func (s *Service) CloseBranch(ctx context.Context, branchID uuid.UUID, in Branch
 			}
 			return nil, apperr.Internal(err)
 		}
-		cancelled++
 	}
 
 	// Ensure notifications for every branch-close cancellation (fresh + resume).
@@ -120,6 +117,11 @@ func (s *Service) CloseBranch(ctx context.Context, branchID uuid.UUID, in Branch
 		}
 	}
 
+	// Compute the fallback master list before deleting the intervals it reads.
+	priv, unlink, err := s.classifyBranchMasters(ctx, branchID, in.OrganizationID, now)
+	if err != nil {
+		return nil, err
+	}
 	intervalsCleared, err := s.store.DeleteWorkIntervalsByBranch(ctx, branchID)
 	if err != nil {
 		return nil, apperr.Internal(err)
@@ -129,17 +131,15 @@ func (s *Service) CloseBranch(ctx context.Context, branchID uuid.UUID, in Branch
 		return nil, apperr.Internal(err)
 	}
 
-	priv, unlink, err := s.classifyBranchMasters(ctx, branchID, in.OrganizationID, now)
-	if err != nil {
-		return nil, err
-	}
 	occCancelled, err := s.cancelMarketplaceOccurrences(ctx, branchID)
 	if err != nil {
 		return nil, err
 	}
 
 	return &BranchCloseResult{
-		CancelledCount:       cancelled,
+		// Count the durable cancellations, including transitions made by an
+		// earlier attempt that stopped while delivering notifications.
+		CancelledCount:       len(toNotify),
 		PrivateMasterUserIDs: priv,
 		UnlinkMasterUserIDs:  unlink,
 		ChairsDeactivated:    chairsDeactivated,
@@ -179,8 +179,8 @@ func (s *Service) ensureBranchBookable(ctx context.Context, branchID uuid.UUID) 
 		return true
 	}
 	var payload struct {
-		BranchActive *bool `json:"branch_active"`
-		BranchPublished bool `json:"branch_published"`
+		BranchActive    *bool `json:"branch_active"`
+		BranchPublished bool  `json:"branch_published"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<16)).Decode(&payload); err != nil {
 		return true

@@ -230,7 +230,7 @@ function KnowledgeHub({ token, professional }: { token: string | null; professio
     <main className="page stack kb-hub">
       <section className="kb-hero card stack">
         <p className="eyebrow">Salon-X</p>
-        <h1>База знаний</h1>
+        <h1>Справочник</h1>
         <p className="muted">
           {professional
             ? 'Материалы для салона и домашнего ухода: технологии, инструкции и рекомендации поставщиков.'
@@ -525,7 +525,7 @@ function SupplierKnowledgeHome() {
     <main className="page stack">
       <div className="row between wrap">
         <div className="stack-sm">
-          <h1>База знаний</h1>
+          <h1>Справочник</h1>
           <p className="muted">Материалы для мастеров: черновики, публикация и связи с товарами.</p>
         </div>
         <Link className="btn btn-primary" to="/knowledge/new">Создать материал</Link>

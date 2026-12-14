@@ -88,9 +88,9 @@ test.describe('Group 6 owner calendar', () => {
     await expect(page.getByTestId('calendar-owner-master-filter')).toHaveCount(0)
     await expect(page.getByTestId('calendar-open-settings')).toBeVisible()
     await expect(page.getByTestId('settings-open-schedule')).toHaveCount(0)
-    await expect(page.getByRole('button', { name: '+ Событие' })).toBeVisible()
+    await expect(page.getByRole('button', { name: '+ Запись', exact: true })).toBeVisible()
 
-    // Day board (owner multi-master) — already default on mobile for owner.
+    // Day board (owner multi-master) remains available from the view menu.
     await chooseCalendarView(page, 'День')
     await expect(page.getByTestId('calendar-masters-day').or(page.getByTestId('calendar-pick-branch'))).toBeVisible({
       timeout: 15_000,

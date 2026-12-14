@@ -1,7 +1,6 @@
 import { AppIcon, type AppIconName } from '@/shared/ui/AppIcon'
 
 function iconFor(to: string): AppIconName {
-  if (to === '/more') return 'more'
   if (to === '/' || to === '/supplier' || to === '/rep' || to === '/admin') return 'home'
   if (to.startsWith('/admin/users')) return 'user'
   if (to.startsWith('/admin/organizations') || to.startsWith('/admin/suppliers')) return 'warehouse'
@@ -14,7 +13,7 @@ function iconFor(to: string): AppIconName {
   if (to.startsWith('/admin/audit')) return 'clipboard'
   if (to.includes('panel=schedule') || to.startsWith('/schedule')) return 'schedule'
   if (to.startsWith('/calendar')) return 'calendar'
-  if (to.startsWith('/appointments')) return 'clock'
+  if (to.startsWith('/appointments') || to === '/my-appointments') return 'clock'
   if (to.startsWith('/search')) return 'search'
   if (to.startsWith('/shop')) return 'bag'
   if (to.startsWith('/cosmetics')) return 'bottle'
@@ -24,6 +23,7 @@ function iconFor(to: string): AppIconName {
   if (to.startsWith('/portfolio')) return 'portfolio'
   if (to.startsWith('/settings')) return 'settings'
   if (to.startsWith('/salon/settings')) return 'settings'
+  if (to === '/salon') return 'scissors'
   if (to.startsWith('/subscription')) return 'crown'
   if (to.startsWith('/profile')) return 'user'
   if (to.startsWith('/staff/invite')) return 'qr'

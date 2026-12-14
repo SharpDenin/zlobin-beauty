@@ -315,7 +315,14 @@ func (a *API) marketplaceChairs(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, a.log, err)
 		return
 	}
-	httpx.JSON(w, http.StatusOK, map[string]any{"items": chairDTOs(items)})
+	out := make([]map[string]any, 0, len(items))
+	for _, offer := range items {
+		dto := chairDTO(offer.SalonChair)
+		dto["branch"] = offer.Branch
+		out = append(out, dto)
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	httpx.JSON(w, http.StatusOK, map[string]any{"items": out})
 }
 
 func (a *API) usableChairs(w http.ResponseWriter, r *http.Request) {

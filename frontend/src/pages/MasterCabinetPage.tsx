@@ -38,7 +38,7 @@ import { useCabinet } from '@/shared/lib/cabinet'
 
 type OrgItem = {
   organization: { id: string; name: string; type: string; published: boolean; description: string; city?: string; address_line?: string }
-  branches: Array<{ id: string; name: string; city: string; address_line: string; phone: string; published: boolean }>
+  branches: Array<{ id: string; name: string; city: string; address_line: string; phone: string; published: boolean; active?: boolean }>
   roles: string[]
 }
 
@@ -95,7 +95,7 @@ export function MasterCabinetPage() {
       && primaryOrg.branches.some((b) => b.id === cabinet.selectedBranch!.id)
       ? primaryOrg.branches.find((b) => b.id === cabinet.selectedBranch!.id) ?? null
       : null)
-    ?? primaryOrg?.branches[0]
+    ?? primaryOrg?.branches.find((branch) => branch.active !== false)
 
   const orgReadiness = useQuery({
     queryKey: ['org-readiness', primaryOrg?.organization.id],
@@ -622,6 +622,12 @@ export function MasterCabinetPage() {
   return (
     <main className="page stack">
       <h1>Профиль мастера</h1>
+      <div className="row gap wrap">
+        <Link className="btn btn-secondary" to="/services">Услуги и цены</Link>
+        <Link className="btn btn-secondary" to="/calendar">Календарь</Link>
+        <Link className="btn btn-secondary" to="/portfolio">Портфолио</Link>
+        <Link className="btn btn-secondary" to="/master/statistics">Моя статистика</Link>
+      </div>
       <p>Заполните профиль и типы услуг. Салон нужен только если вы владелец или работаете в чужой точке.</p>
       {error && <ErrorBanner error={error} />}
       {ok && <div className="state-box success">{ok}</div>}
@@ -704,11 +710,15 @@ export function MasterCabinetPage() {
       </section>
 
       <section className="card stack">
-        <h2>Салон</h2>
+        <h2>Место работы</h2>
+        <div className="row wrap gap">
+          <Link className="btn btn-secondary" to="/chairs">Найти рабочее место</Link>
+          {cabinet.can('staff') && <Link className="btn btn-secondary" to="/salon">Открыть салон</Link>}
+        </div>
         <p className="muted">
           Членство в организации не зависит от формата работы.
           {!hasSalon ? ' Салон можно создать здесь или принять приглашение владельца. Филиал необязателен.' : ''}
-          {hasSalon ? <> Управление несколькими салонами — в <Link to="/settings/salons">Настройки → Мои салоны</Link>.</> : null}
+          {hasSalon && cabinet.can('salon_settings') ? <> Управление — в разделе <Link to="/settings/salons">«Филиалы и публикация»</Link>.</> : null}
         </p>
         {orgs.isLoading && <div className="state-box">Загрузка…</div>}
         {orgs.isError && <ErrorBanner error={orgs.error} fallbackTitle="Не удалось загрузить организации" />}
@@ -1068,7 +1078,7 @@ export function MasterCabinetPage() {
         <p>Товары и остатки создаются приёмкой — без начальных сидов.</p>
         <div className="row">
           <Link className="btn btn-primary" to="/inventory">Мой склад</Link>
-          <Link className="btn btn-secondary" to="/reports">Отчёты салона</Link>
+          {cabinet.can('reports') && <Link className="btn btn-secondary" to="/reports">Отчёты салона</Link>}
           <Link className="btn btn-secondary" to="/cosmetics">Косметика</Link>
         </div>
       </section>

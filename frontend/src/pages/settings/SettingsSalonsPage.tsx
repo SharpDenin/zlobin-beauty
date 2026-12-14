@@ -55,6 +55,7 @@ export function SettingsSalonsPage() {
 
   const owned = useMemo(() => ownedSalons(orgs.data?.items ?? []), [orgs.data?.items])
   const managed = owned.find((o) => o.organization.id === manageId) ?? null
+  const [branchNameQuery, setBranchNameQuery] = useState('')
 
   const create = useMutation({
     mutationFn: async (payload: CreateSalonPayload) => {
@@ -74,11 +75,12 @@ export function SettingsSalonsPage() {
     },
     onSuccess: async (res) => {
       setError(null)
-      setOk('Салон создан. Управление доступно по membership владельца — без отдельной identity-роли.')
+      setOk('Салон создан.')
       toast.success('Салон создан')
       setShowCreate(false)
       setManageId(res.organization.id)
       cabinet.setSelectedOrgId(res.organization.id)
+      if (res.branch?.id) cabinet.setSelectedBranchId(res.branch.id)
       await qc.invalidateQueries({ queryKey: ['orgs-mine'] })
     },
     onError: (e) => {
@@ -91,9 +93,7 @@ export function SettingsSalonsPage() {
     <section className="stack" data-testid="settings-salons">
       <div className="stack-sm">
         <h2>Мои салоны</h2>
-        <p className="muted">
-          Создание, филиалы и публикация зависят от membership владельца — не от публикации личного профиля мастера.
-        </p>
+        <p className="muted">Выберите салон и филиал или откройте управление публикацией.</p>
       </div>
 
       {orgs.isLoading && <div className="state-box">Загрузка…</div>}
@@ -105,8 +105,14 @@ export function SettingsSalonsPage() {
         <div className="state-box">Пока нет салонов. Создайте первый — это не требует профиля мастера.</div>
       )}
 
+      {owned.length > 1 && (
+        <label className="field">
+          <span>Поиск салона</span>
+          <input type="search" value={branchNameQuery} onChange={(event) => setBranchNameQuery(event.target.value)} />
+        </label>
+      )}
       <div className="list">
-        {owned.map((item) => {
+        {owned.filter((item) => item.organization.name.toLowerCase().includes(branchNameQuery.trim().toLowerCase())).map((item) => {
           const selected = cabinet.selectedOrg?.organization.id === item.organization.id
           const city = item.organization.city || item.branches[0]?.city || 'Город не указан'
           const branchCount = item.branches.length
@@ -141,7 +147,10 @@ export function SettingsSalonsPage() {
                     type="button"
                     className="btn btn-primary"
                     data-testid="settings-manage-salon"
-                    onClick={() => setManageId(item.organization.id)}
+                    onClick={() => {
+                      cabinet.setSelectedOrgId(item.organization.id)
+                      setManageId(item.organization.id)
+                    }}
                   >
                     Управление
                   </button>
@@ -154,8 +163,14 @@ export function SettingsSalonsPage() {
 
       {managed && (
         <SalonManagePanel
+          key={managed.organization.id}
           item={managed}
           token={accessToken}
+          selectedBranchId={cabinet.selectedBranch?.id}
+          onSelectBranch={(branchId) => {
+            cabinet.setSelectedOrgId(managed.organization.id)
+            cabinet.setSelectedBranchId(branchId)
+          }}
           onClose={() => setManageId(null)}
           onChanged={async () => {
             await qc.invalidateQueries({ queryKey: ['orgs-mine'] })
@@ -213,11 +228,15 @@ type OrgCloseResult = {
 function SalonManagePanel({
   item,
   token,
+  selectedBranchId,
+  onSelectBranch,
   onClose,
   onChanged,
 }: {
   item: OrgItem
   token: string | null | undefined
+  selectedBranchId?: string
+  onSelectBranch: (branchId: string) => void
   onClose: () => void
   onChanged: () => Promise<void>
 }) {
@@ -230,6 +249,7 @@ function SalonManagePanel({
   const [closeOrgOpen, setCloseOrgOpen] = useState(false)
   const [confirmCloseOrg, setConfirmCloseOrg] = useState(false)
   const [closeOrgResult, setCloseOrgResult] = useState<OrgCloseResult | null>(null)
+  const [closeOrgError, setCloseOrgError] = useState<unknown>(null)
 
   const orgReady = useQuery({
     queryKey: ['org-readiness', orgId],
@@ -287,18 +307,24 @@ function SalonManagePanel({
         method: 'POST',
         token,
       }),
+    onMutate: () => setCloseOrgError(null),
     onSuccess: async (res) => {
       setCloseOrgResult(res)
       setError(null)
       toast.success('Салон закрыт')
     },
-    onError: (e) => setError(formatUserError(e, 'Не удалось закрыть салон')),
+    onError: async (err) => {
+      setCloseOrgError(err)
+      setConfirmCloseOrg(false)
+      await orgCloseInfo.refetch()
+    },
   })
 
   const orgPf = orgCloseInfo.data
   const orgBlocked = (orgPf?.blockers?.length ?? 0) > 0 || orgPf?.can_close === false
 
   function dismissCloseOrgModal() {
+    if (closeOrg.isPending) return
     const done = closeOrgResult?.status === 'closed'
     setCloseOrgOpen(false)
     setConfirmCloseOrg(false)
@@ -353,6 +379,8 @@ function SalonManagePanel({
           key={b.id}
           branch={b}
           token={token}
+          selected={b.id === selectedBranchId}
+          onSelect={() => onSelectBranch(b.id)}
           onChanged={async () => {
             await onChanged()
             await orgReady.refetch()
@@ -396,7 +424,7 @@ function SalonManagePanel({
           type="button"
           className="btn btn-secondary"
           data-testid="settings-close-salon"
-          onClick={() => { setCloseOrgOpen(true); setConfirmCloseOrg(false); setCloseOrgResult(null); setError(null) }}
+          onClick={() => { setCloseOrgOpen(true); setConfirmCloseOrg(false); setCloseOrgResult(null); setCloseOrgError(null) }}
         >
           Закрыть салон
         </button>
@@ -408,11 +436,16 @@ function SalonManagePanel({
         title="Закрытие салона"
         size="md"
         closeOnBackdrop={!closeOrg.isPending}
+        closeOnEscape={!closeOrg.isPending}
       >
         {orgCloseInfo.isLoading && !closeOrgResult && <div className="state-box">Проверяем последствия…</div>}
         {orgCloseInfo.isError && !closeOrgResult && (
-          <ErrorBanner error={orgCloseInfo.error} fallbackTitle="Не удалось загрузить проверку" />
+          <div className="stack-sm">
+            <ErrorBanner error={orgCloseInfo.error} fallbackTitle="Не удалось загрузить проверку" />
+            <button type="button" className="btn btn-secondary" onClick={() => void orgCloseInfo.refetch()}>Повторить проверку</button>
+          </div>
         )}
+        {Boolean(closeOrgError) && <ErrorBanner error={closeOrgError} fallbackTitle="Не удалось закрыть салон" />}
         {orgPf && !closeOrgResult && (
           <div className="stack" data-testid="org-close-preflight">
             <p>
@@ -515,10 +548,14 @@ type BranchCloseJob = {
 function BranchManageRow({
   branch,
   token,
+  selected,
+  onSelect,
   onChanged,
 }: {
   branch: OrgItem['branches'][number]
   token: string | null | undefined
+  selected: boolean
+  onSelect: () => void
   onChanged: () => Promise<void>
 }) {
   const qc = useQueryClient()
@@ -527,9 +564,7 @@ function BranchManageRow({
   const [closeOpen, setCloseOpen] = useState(false)
   const [confirmClose, setConfirmClose] = useState(false)
   const [closeResult, setCloseResult] = useState<BranchCloseJob | null>(null)
-  /** Defer org list refresh until the close modal dismisses, so Modal local state is not wiped. */
-  const [pendingListRefresh, setPendingListRefresh] = useState(false)
-  const isClosed = branch.active === false
+  const [closeError, setCloseError] = useState<unknown>(null)
 
   const ready = useQuery({
     queryKey: ['branch-readiness', branch.id],
@@ -538,20 +573,15 @@ function BranchManageRow({
     staleTime: 30_000,
   })
 
-  // One query key for close status + modal preflight to avoid racing duplicate fetches.
   const closeInfo = useQuery({
     queryKey: ['branch-close-preflight', branch.id],
     queryFn: () => apiRequest<BranchClosePreflight>(`/v1/branches/${branch.id}/close/preflight`, { token }),
     enabled: Boolean(token && branch.id),
     staleTime: 30_000,
-    // While the close modal is open, freeze the snapshot so React Query refetches
-    // cannot remount modal children (checkbox/submit) mid-interaction.
     refetchOnWindowFocus: !closeOpen,
-    refetchInterval: (q) => {
-      if (closeOpen) return false
-      return q.state.data?.latest_job_status === 'running' ? 2000 : false
-    },
+    refetchInterval: (q) => q.state.data?.latest_job_status === 'running' ? 2000 : false,
   })
+  const isClosed = branch.active === false || closeInfo.data?.already_closed === true
 
   const savePhone = useMutation({
     mutationFn: () =>
@@ -592,32 +622,33 @@ function BranchManageRow({
         token,
         body: {},
       }),
+    onMutate: () => setCloseError(null),
     onSuccess: async (job) => {
-      setCloseResult(job)
       setConfirmClose(false)
-      // Keep Modal mounted with closeResult; refresh org list only after the user dismisses it.
       if (job.status === 'completed') {
+        setCloseResult(job)
         toast.success('Филиал закрыт')
-        setPendingListRefresh(true)
-        await qc.setQueryData(['branch-close-preflight', branch.id], (prev: BranchClosePreflight | undefined) =>
-          prev
-            ? {
-                ...prev,
-                active: false,
-                already_closed: true,
-                can_close: false,
-                latest_job_status: 'completed',
-                latest_job_id: job.id,
-              }
-            : prev,
-        )
-      } else if (job.status === 'failed' || job.status === 'blocked') {
-        await closeInfo.refetch()
-      } else if (job.status === 'running') {
-        await closeInfo.refetch()
       }
+      if (job.status === 'failed' || job.status === 'blocked') {
+        setCloseError('Закрытие не завершено. Проверьте состояние филиала.')
+      }
+      qc.setQueryData(['branch-close-preflight', branch.id], (previous: BranchClosePreflight | undefined) =>
+        previous && {
+          ...previous,
+          active: job.status === 'completed' ? false : previous.active,
+          already_closed: job.status === 'completed' || previous.already_closed,
+          can_close: false,
+          latest_job_status: job.status,
+          latest_job_id: job.id,
+        },
+      )
+      if (job.status !== 'completed') await closeInfo.refetch()
     },
-    onError: (e) => setError(formatUserError(e, 'Не удалось закрыть филиал')),
+    onError: async (err) => {
+      setCloseError(err)
+      setConfirmClose(false)
+      await closeInfo.refetch()
+    },
   })
 
   const jobStatus = closeResult?.status || closeInfo.data?.latest_job_status
@@ -626,21 +657,20 @@ function BranchManageRow({
 
   const openCloseModal = useCallback(() => {
     setError(null)
+    setCloseError(null)
     setConfirmClose(false)
     setCloseResult(null)
     setCloseOpen(true)
-  }, [])
+    void closeInfo.refetch()
+  }, [closeInfo.refetch])
 
   const closeModal = useCallback(() => {
+    if (closeBranch.isPending) return
     setCloseOpen(false)
     setConfirmClose(false)
-    const shouldRefresh = pendingListRefresh || closeResult?.status === 'completed'
-    setPendingListRefresh(false)
     setCloseResult(null)
-    if (shouldRefresh) {
-      void onChanged()
-    }
-  }, [onChanged, pendingListRefresh, closeResult?.status])
+    if (isClosed || jobStatus === 'running') void onChanged()
+  }, [closeBranch.isPending, isClosed, jobStatus, onChanged])
 
   const pf = closeOpen ? closeInfo.data : undefined
   const blockers = pf?.blockers ?? []
@@ -659,16 +689,16 @@ function BranchManageRow({
             {needsResume ? ' · ошибка закрытия' : ''}
           </p>
         </div>
-        {(!isClosed || needsResume) && !isRunning && closeResult?.status !== 'completed' && Boolean(closeInfo.data) && (
+        {(!isClosed || needsResume || closeInfo.isError || isRunning) && closeResult?.status !== 'completed' && (
           <button
             type="button"
             className="btn btn-secondary btn-icon"
             data-testid="settings-close-branch"
-            aria-label={needsResume ? `Повторить закрытие филиала ${branch.name}` : `Закрыть филиал ${branch.name}`}
+            aria-label={isRunning ? `Статус закрытия филиала ${branch.name}` : needsResume ? `Повторить закрытие филиала ${branch.name}` : `Закрыть филиал ${branch.name}`}
             style={{ minWidth: 44, minHeight: 44, flexShrink: 0 }}
             onClick={openCloseModal}
           >
-            ×
+            {isRunning ? '…' : '×'}
           </button>
         )}
       </div>
@@ -693,6 +723,10 @@ function BranchManageRow({
             <input id={`bp-${branch.id}`} value={phone} onChange={(e) => setPhone(e.target.value)} />
           </div>
           <div className="row gap wrap">
+            {selected ? <span className="badge badge-success">Выбран</span> : (
+              <button type="button" className="btn btn-secondary" onClick={onSelect}>Выбрать филиал</button>
+            )}
+            <Link to="/salon/settings?section=workplaces" onClick={onSelect} className="btn btn-secondary">Рабочие места</Link>
             <button type="button" className="btn btn-secondary" disabled={savePhone.isPending} onClick={() => savePhone.mutate()}>
               Сохранить телефон
             </button>
@@ -726,11 +760,16 @@ function BranchManageRow({
         title="Закрытие филиала"
         size="md"
         closeOnBackdrop={!closeBranch.isPending && closeResult?.status !== 'completed'}
+        closeOnEscape={!closeBranch.isPending}
       >
         {preflightPending && <div className="state-box">Проверяем последствия…</div>}
         {closeInfo.isError && closeOpen && !closeResult && (
-          <ErrorBanner error={closeInfo.error} fallbackTitle="Не удалось загрузить проверку" />
+          <div className="stack-sm">
+            <ErrorBanner error={closeInfo.error} fallbackTitle="Не удалось загрузить проверку" />
+            <button type="button" className="btn btn-secondary" onClick={() => void closeInfo.refetch()}>Повторить проверку</button>
+          </div>
         )}
+        {Boolean(closeError) && <ErrorBanner error={closeError} fallbackTitle="Не удалось закрыть филиал" />}
         {pf && !closeResult && (
           <div className="stack" data-testid="branch-close-preflight">
             <p>
@@ -823,12 +862,12 @@ function BranchManageRow({
           <button type="button" className="btn btn-secondary" onClick={closeModal} disabled={closeBranch.isPending}>
             {closeResult?.status === 'completed' ? 'Готово' : 'Отмена'}
           </button>
-          {!closeResult && !blocked && pf && pf.can_close && pf.latest_job_status !== 'running' && (
+          {!closeResult && !blocked && pf && pf.can_close && !closeInfo.isError && pf.latest_job_status !== 'running' && (
             <button
               type="button"
               className="btn btn-primary"
               data-testid="branch-close-submit"
-              disabled={!confirmClose || closeBranch.isPending}
+              disabled={!confirmClose || closeBranch.isPending || closeInfo.isFetching}
               onClick={() => closeBranch.mutate()}
             >
               {closeBranch.isPending ? 'Закрываем…' : needsResume ? 'Возобновить закрытие' : 'Закрыть филиал'}

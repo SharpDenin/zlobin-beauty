@@ -1,9 +1,8 @@
-import { NavLink, Navigate, Outlet, useLocation } from 'react-router-dom'
+import { Link, NavLink, Navigate, Outlet, useLocation } from 'react-router-dom'
 
 const SECTIONS = [
   { to: '/settings/appearance', label: 'Оформление', end: false },
   { to: '/settings/notifications', label: 'Уведомления', end: false },
-  { to: '/settings/salons', label: 'Мои салоны', end: false },
   { to: '/settings/account', label: 'Аккаунт', end: false },
 ] as const
 
@@ -15,9 +14,9 @@ export function SettingsLayout() {
 
   return (
     <main className="page stack settings-page" data-testid="settings-page">
-      <header className="stack-sm">
+      <header className="row between wrap gap">
         <h1>Настройки</h1>
-        <p className="muted">Оформление, уведомления, салоны, выход и удаление аккаунта. Профиль мастера — в разделе «Профиль».</p>
+        <Link className="btn btn-secondary" to="/profile">Профиль</Link>
       </header>
       <nav className="settings-nav row wrap gap" aria-label="Разделы настроек">
         {SECTIONS.map((s) => (

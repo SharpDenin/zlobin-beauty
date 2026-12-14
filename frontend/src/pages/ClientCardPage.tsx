@@ -15,8 +15,11 @@ import { Modal } from '@/shared/ui/Modal'
 import { ErrorBanner } from '@/shared/ui/ErrorBanner'
 import { EmptyState } from '@/shared/ui/EmptyState'
 import { userError, formatUserError } from '@/shared/lib/app-error'
+import { useCabinet } from '@/shared/lib/cabinet'
 import { useFormDraft } from '@/shared/lib/useFormDraft'
 import { useMessenger } from '@/features/messenger/MessengerProvider'
+import { managesSalonBookings, managedBookingBranch } from '@/pages/calendar-booking'
+import { clientPhoneHref } from '@/pages/client-contact'
 import { MediaDropzone } from '@/shared/ui/MediaDropzone'
 import { MediaImage } from '@/shared/ui/MediaImage'
 import { PageHeader } from '@/app/layout'
@@ -194,6 +197,7 @@ export function ClientCardPage() {
   const returnTo = searchParams.get('returnTo')
   const fromAppointmentId = searchParams.get('fromAppointment') || appointmentIdParam || null
   const { accessToken, user } = useAuth()
+  const { selectedOrg, selectedBranch, kind, master } = useCabinet()
   const messenger = useMessenger()
   const canMaster = hasMasterAccess(user)
   const qc = useQueryClient()
@@ -244,8 +248,14 @@ export function ClientCardPage() {
   const cardId = cardQuery.data?.id
   const clientUserId = cardQuery.data?.user_id
   const isCardOwner = Boolean(cardQuery.data && user?.id === cardQuery.data.user_id)
-  const canEditClinical = canMaster && !isCardOwner
-  const canEditPersonal = isCardOwner || canMaster
+  const managesSalon = managesSalonBookings(selectedOrg, kind)
+  const managesCard = managesSalon && selectedOrg?.organization.id === cardQuery.data?.organization_id
+  const canEditClinical = (canMaster || managesCard) && !isCardOwner
+  const canEditPersonal = isCardOwner || canMaster || managesCard
+  const bookingBranch = managedBookingBranch(selectedOrg, selectedBranch, kind)
+  const canBook = !isCardOwner && Boolean(clientUserId) && (managesSalon
+    ? managesCard && Boolean(bookingBranch && bookingBranch.active !== false)
+    : Boolean(master?.id && kind !== 'client'))
 
   const visits = useQuery({
     queryKey: ['client-visits', cardId],
@@ -477,7 +487,10 @@ export function ClientCardPage() {
   }
 
   const card = cardQuery.data
-  const roleBadge = isCardOwner ? 'Клиент' : 'Мастер'
+  const phone = clientPhoneHref(card.contacts_hidden ? null : card.phone)
+  const roleBadge = isCardOwner ? 'Клиент' : managesCard && !canMaster
+    ? (selectedOrg?.roles.includes('owner') ? 'Владелец салона' : 'Администратор салона')
+    : 'Мастер'
 
   return (
     <main className="page stack client-card-page" data-testid="client-card-page">
@@ -519,7 +532,7 @@ export function ClientCardPage() {
           <div className="stack-sm client-card-hero-meta">
             <strong data-testid="client-card-name">{card.display_name}</strong>
             {Boolean(card.allergies?.trim()) && (
-              <p className="saloni-only-mobile saloni-alert" role="note">Аллергии: {card.allergies}</p>
+              <p className="saloni-alert" role="note">Аллергии: {card.allergies}</p>
             )}
             <p className="muted" data-testid="client-card-age">
               {[age != null ? `${age} ${age === 1 ? 'год' : age < 5 ? 'года' : 'лет'}` : null, card.birth_date ? formatBirth(card.birth_date) : null]
@@ -541,20 +554,28 @@ export function ClientCardPage() {
           </div>
         </div>
         <div className="row-wrap gap-sm">
-          <button
-            className="btn btn-secondary btn-compact"
-            type="button"
-            data-testid="write-client"
-            onClick={async () => {
-              try {
-                await messenger.start({ type: 'client_master', client_user_id: card.user_id })
-              } catch (e) {
-                setError(userError(e, 'Не удалось открыть переписку'))
-              }
-            }}
-          >
-            Написать
-          </button>
+          {phone && !isCardOwner && <a className="btn btn-secondary" href={phone}>Позвонить</a>}
+          {master?.id && card.user_id && !isCardOwner && (
+            <button
+              className="btn btn-secondary"
+              type="button"
+              data-testid="write-client"
+              onClick={async () => {
+                try {
+                  await messenger.start({ type: 'client_master', client_user_id: card.user_id })
+                } catch (e) {
+                  setError(userError(e, 'Не удалось открыть переписку'))
+                }
+              }}
+            >
+              Написать
+            </button>
+          )}
+          {canBook && (
+            <Link className="btn btn-primary" to={`/calendar?client=${encodeURIComponent(card.id)}`} data-testid="client-book-cta">
+              Записать на приём
+            </Link>
+          )}
           <button
             className="btn btn-secondary btn-compact"
             type="button"
@@ -826,11 +847,6 @@ export function ClientCardPage() {
             </section>
           )}
 
-          {canMaster && clientUserId && (
-            <Link className="btn btn-primary btn-block" to={`/calendar?client=${clientUserId}`} data-testid="client-book-cta">
-              Записать на приём
-            </Link>
-          )}
           {canMaster && clientUserId && <RepeatOffer clientUserId={clientUserId} token={accessToken} />}
         </div>
       )}

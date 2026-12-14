@@ -88,6 +88,21 @@ func (s *Store) ListCardsForUser(ctx context.Context, userID uuid.UUID) ([]domai
 	return scanCards(rows)
 }
 
+// ListCardsForOrganization optionally restricts the result to clients already
+// associated with a branch. A nil clientIDs slice means organization-wide.
+func (s *Store) ListCardsForOrganization(ctx context.Context, orgID uuid.UUID, clientIDs []uuid.UUID) ([]domain.ClientCard, error) {
+	rows, err := s.pool.Query(ctx, `
+SELECT `+cardColumns+`
+FROM client_cards
+WHERE organization_id=$1 AND ($2::uuid[] IS NULL OR user_id=ANY($2))
+ORDER BY updated_at DESC, id`, orgID, clientIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanCards(rows)
+}
+
 // ListCardsForMaster returns the client cards the given master has served,
 // optionally filtered to a single organization.
 func (s *Store) ListCardsForMaster(ctx context.Context, masterUserID uuid.UUID, orgID *uuid.UUID) ([]domain.ClientCard, error) {
@@ -189,7 +204,8 @@ type VisitStats struct {
 	LastVisitAt  *time.Time
 }
 
-func (s *Store) VisitStatsForCards(ctx context.Context, cardIDs []uuid.UUID) (map[uuid.UUID]VisitStats, error) {
+// A nil appointmentIDs slice counts all visits on the requested cards.
+func (s *Store) VisitStatsForCards(ctx context.Context, cardIDs, appointmentIDs []uuid.UUID) (map[uuid.UUID]VisitStats, error) {
 	out := make(map[uuid.UUID]VisitStats, len(cardIDs))
 	if len(cardIDs) == 0 {
 		return out, nil
@@ -197,8 +213,8 @@ func (s *Store) VisitStatsForCards(ctx context.Context, cardIDs []uuid.UUID) (ma
 	rows, err := s.pool.Query(ctx, `
 SELECT client_card_id, COUNT(*)::int, MIN(completed_at), MAX(completed_at)
 FROM visits
-WHERE client_card_id = ANY($1)
-GROUP BY client_card_id`, cardIDs)
+WHERE client_card_id = ANY($1) AND ($2::uuid[] IS NULL OR appointment_id=ANY($2))
+GROUP BY client_card_id`, cardIDs, appointmentIDs)
 	if err != nil {
 		return nil, err
 	}

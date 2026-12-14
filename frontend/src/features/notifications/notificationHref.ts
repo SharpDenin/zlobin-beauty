@@ -4,7 +4,7 @@ export function notificationHref(n: { entity_type?: string | null; entity_id?: s
   if (type === 'appointment' && id) return `/appointments/${id}`
   if (type === 'conversation' && id) return `/messages/${id}`
   if (type === 'masterclass' && id) return `/masterclasses/${id}`
-  if (type === 'model_request' && id) return `/models/${id}`
+  if (type === 'model_request') return '/notifications'
   if (type === 'client_order' && id) return `/orders/${id}`
   if (type === 'hair_consultation' && id) return `/consultations/${id}`
   return '/notifications'

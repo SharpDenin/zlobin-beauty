@@ -82,13 +82,6 @@ func (s *Service) CopyAppointment(ctx context.Context, appointmentID, actor uuid
 		districtID = source.OnsiteDistrictID
 	}
 
-	// Create auth: client rebooks as themselves; master/owner/admin book on behalf of the client
-	// using the assigned master as actor (Create forbids other proxies).
-	createActor := source.MasterUserID
-	if actor == source.ClientUserID {
-		createActor = source.ClientUserID
-	}
-
 	now := s.now().UTC()
 	out := &CopyAppointmentResult{
 		Items:  make([]domain.Appointment, 0, len(targets)),
@@ -105,7 +98,7 @@ func (s *Service) CopyAppointment(ctx context.Context, appointmentID, actor uuid
 		}
 		created, err := s.Create(ctx, CreateInput{
 			ClientUserID: source.ClientUserID,
-			ActorUserID:  createActor,
+			ActorUserID:  actor,
 			MasterID:     masterProfileID,
 			ServiceID:    source.ServiceID,
 			StartsAt:     startsAt,

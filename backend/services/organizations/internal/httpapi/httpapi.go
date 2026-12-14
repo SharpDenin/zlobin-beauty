@@ -60,6 +60,7 @@ func (a *API) Routes(mux *http.ServeMux, jwtSecret string) {
 	mux.Handle("POST /v1/organizations/{orgID}/routes/recommend", auth(http.HandlerFunc(a.recommendRoute)))
 	mux.Handle("POST /v1/organizations/{orgID}/routes/stops/{id}/status", auth(http.HandlerFunc(a.stopStatus)))
 	mux.Handle("GET /v1/branches/{branchID}/readiness", auth(http.HandlerFunc(a.branchReadiness)))
+	mux.Handle("GET /v1/branches/{branchID}/coworking", auth(http.HandlerFunc(a.branchCoworking)))
 	mux.Handle("GET /v1/branches/{branchID}/close/preflight", auth(http.HandlerFunc(a.branchClosePreflight)))
 	mux.Handle("POST /v1/branches/{branchID}/close", auth(http.HandlerFunc(a.branchClose)))
 	mux.Handle("GET /v1/branch-close-jobs/{jobID}", auth(http.HandlerFunc(a.getBranchCloseJob)))
@@ -81,6 +82,7 @@ func (a *API) Routes(mux *http.ServeMux, jwtSecret string) {
 	mux.HandleFunc("POST /v1/internal/users/{userID}/deactivate-memberships", a.internalDeactivateMemberships)
 	mux.HandleFunc("GET /v1/internal/branches/{branchID}/publication", a.branchPublication)
 	mux.HandleFunc("GET /v1/internal/branches/{branchID}/coworking", a.internalBranchCoworking)
+	mux.HandleFunc("POST /v1/internal/coworking/branches", a.internalCoworkingBranches)
 	mux.HandleFunc("GET /v1/internal/organizations/{orgID}/contact-policy", a.internalContactPolicy)
 	mux.HandleFunc("GET /v1/internal/organizations/{orgID}/members", a.internalOrgMembers)
 	mux.HandleFunc("GET /v1/internal/organizations/{orgID}", a.internalOrg)
@@ -200,38 +202,6 @@ func (a *API) branchPublication(w http.ResponseWriter, r *http.Request) {
 		"branch_published": b.Published,
 		"org_published":    org.Published,
 		"branch_active":    b.Active,
-	})
-}
-
-func (a *API) internalBranchCoworking(w http.ResponseWriter, r *http.Request) {
-	expected := a.internalToken
-	if expected == "" || r.Header.Get("X-Internal-Token") != expected {
-		httpx.WriteError(w, r, a.log, apperr.Unauthorized("invalid internal token"))
-		return
-	}
-	branchID, err := uuid.Parse(r.PathValue("branchID"))
-	if err != nil {
-		httpx.WriteError(w, r, a.log, apperr.Validation("invalid branch id"))
-		return
-	}
-	b, err := a.svc.GetBranch(r.Context(), branchID)
-	if err != nil {
-		httpx.WriteError(w, r, a.log, err)
-		return
-	}
-	ready, err := a.svc.BranchCoworkingReady(r.Context(), branchID)
-	if err != nil {
-		httpx.WriteError(w, r, a.log, err)
-		return
-	}
-	httpx.JSON(w, http.StatusOK, map[string]any{
-		"offers_coworking": b.OffersCoworking,
-		"ready":            ready,
-		"chair_count":      b.ChairCount,
-		"cabinet_count":    b.CabinetCount,
-		"facilities":       b.Facilities,
-		"facilities_other": b.FacilitiesOther,
-		"consumables":      b.Consumables,
 	})
 }
 

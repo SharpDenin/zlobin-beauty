@@ -15,14 +15,7 @@ func TestResolveBookingWorkspaceUsesServiceOrgWhenProfileUnbound(t *testing.T) {
 	serviceOrg := uuid.MustParse("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb")
 	payload := &masterPayload{}
 	payload.Master.City = "Красноярск"
-	payload.Services = []struct {
-		ID              string `json:"id"`
-		Name            string `json:"name"`
-		DurationMinutes int    `json:"duration_minutes"`
-		PriceMinor      int64  `json:"price_minor"`
-		Currency        string `json:"currency"`
-		OrganizationID  string `json:"organization_id"`
-	}{
+	payload.Services = []masterServicePayload{
 		{
 			ID: serviceID.String(), Name: "Стрижка", DurationMinutes: 60,
 			PriceMinor: 300000, Currency: "RUB", OrganizationID: serviceOrg.String(),
@@ -55,14 +48,7 @@ func TestResolveBookingWorkspaceKeepsProfileOrgAndBranch(t *testing.T) {
 	payload := &masterPayload{}
 	payload.Master.OrganizationID = strPtr(profileOrg.String())
 	payload.Master.BranchID = strPtr(profileBranch.String())
-	payload.Services = []struct {
-		ID              string `json:"id"`
-		Name            string `json:"name"`
-		DurationMinutes int    `json:"duration_minutes"`
-		PriceMinor      int64  `json:"price_minor"`
-		Currency        string `json:"currency"`
-		OrganizationID  string `json:"organization_id"`
-	}{
+	payload.Services = []masterServicePayload{
 		{ID: serviceID.String(), Name: "Окрашивание", DurationMinutes: 90, OrganizationID: serviceOrg.String()},
 	}
 
@@ -87,14 +73,7 @@ func TestResolveBookingWorkspaceRejectsMissingServiceAndOrg(t *testing.T) {
 		t.Fatalf("want validation AppError, got %#v", err)
 	}
 
-	payload.Services = []struct {
-		ID              string `json:"id"`
-		Name            string `json:"name"`
-		DurationMinutes int    `json:"duration_minutes"`
-		PriceMinor      int64  `json:"price_minor"`
-		Currency        string `json:"currency"`
-		OrganizationID  string `json:"organization_id"`
-	}{
+	payload.Services = []masterServicePayload{
 		{ID: serviceID.String(), Name: "Стрижка", DurationMinutes: 30},
 	}
 	_, err = resolveBookingWorkspace(payload, serviceID)

@@ -4,7 +4,7 @@ import { apiRequest } from '@/shared/api/client'
 import { formatUserError } from '@/shared/lib/app-error'
 import { ErrorBanner } from '@/shared/ui/ErrorBanner'
 import { useAuth } from '@/features/auth/AuthProvider'
-import { useBuyerOrg } from '@/shared/lib/commerce'
+import { useCabinet } from '@/shared/lib/cabinet'
 import { formatMoney } from '@/shared/lib/money'
 import { clientOrderLabel, paymentStatusLabel, statusBadgeClass } from '@/shared/lib/status'
 
@@ -22,8 +22,8 @@ type PickupOrder = {
 
 export function SalonPickupPage() {
   const { accessToken } = useAuth()
-  const { buyerOrg } = useBuyerOrg()
-  const branchId = buyerOrg?.branches?.[0]?.id
+  const { selectedOrg, selectedBranch } = useCabinet()
+  const branchId = selectedOrg?.organization.type !== 'supplier' ? selectedBranch?.id : undefined
   const qc = useQueryClient()
   const [error, setError] = useState<string | null>(null)
 
@@ -59,10 +59,12 @@ export function SalonPickupPage() {
       <header className="stack-sm">
         <p className="eyebrow">Салон</p>
         <h1>Заказы на выдачу</h1>
+        {branchId && <p className="muted">{selectedOrg?.organization.name} · {selectedBranch?.name}</p>}
       </header>
       {error && <ErrorBanner error={error} />}
-      {!branchId && <div className="state-box">Выберите салон в профиле</div>}
+      {!branchId && <div className="state-box">Выберите действующий филиал</div>}
       {orders.isLoading && <div className="state-box">Загрузка…</div>}
+      {orders.isError && <ErrorBanner error={orders.error} fallbackTitle="Не удалось загрузить заказы на выдачу" />}
       {orders.data?.items.length === 0 && <div className="state-box">Нет заказов на выдачу</div>}
       <div className="stack">
         {orders.data?.items.map((o) => (

@@ -15,7 +15,7 @@ export function KnowledgeRecommendations({
   organizationId,
   appointmentId,
   productIds,
-  title = 'База знаний',
+  title = 'Справочник',
   emptyKind = 'generic',
 }: {
   token: string | null

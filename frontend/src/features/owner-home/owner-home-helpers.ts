@@ -88,7 +88,7 @@ export function formatOwnerDate(d = new Date()): string {
 export type OwnerTile = {
   to: string
   label: string
-  icon: 'staff' | 'money' | 'warehouse' | 'settings' | 'clients' | 'services'
+  icon: 'staff' | 'money' | 'warehouse' | 'settings' | 'clients' | 'services' | 'calendar' | 'chat'
 }
 
 export function ownerManagementTiles(can: (feature: CabinetFeature) => boolean): OwnerTile[] {
@@ -96,6 +96,7 @@ export function ownerManagementTiles(can: (feature: CabinetFeature) => boolean):
   if (can('staff')) tiles.push({ to: '/staff', label: 'Команда', icon: 'staff' })
   if (can('reports')) tiles.push({ to: '/reports', label: 'Финансы', icon: 'money' })
   if (can('cosmetics')) tiles.push({ to: '/inventory', label: 'Склад', icon: 'warehouse' })
+  else if (can('pickup_orders')) tiles.push({ to: '/pickup-orders', label: 'Склад', icon: 'warehouse' })
   if (can('salon_settings')) tiles.push({ to: '/salon/settings', label: 'Настройки салона', icon: 'settings' })
   if (tiles.length < 4 && can('clients')) tiles.push({ to: '/clients', label: 'Клиенты', icon: 'clients' })
   if (tiles.length < 4 && can('services')) tiles.push({ to: '/services', label: 'Услуги', icon: 'services' })
@@ -130,44 +131,28 @@ export function homeShowsSchedule(kind: string): boolean {
 
 export function homeTiles(kind: string, can: (feature: CabinetFeature) => boolean): OwnerTile[] {
   const audience = homeAudience(kind)
+  if (kind === 'salon_admin') {
+    return [
+      { to: '/calendar', label: 'Календарь', icon: 'calendar' },
+      { to: '/clients', label: 'Клиенты', icon: 'clients' },
+      { to: '/messages', label: 'Сообщения', icon: 'chat' },
+      { to: '/staff', label: 'Команда', icon: 'staff' },
+    ]
+  }
   if (audience === 'salon') return ownerManagementTiles(can)
-  if (audience === 'supplier') {
-    return [
-      { to: '/supplier/products', label: 'Товары', icon: 'warehouse' },
-      { to: '/warehouse', label: 'Склад', icon: 'warehouse' },
-      { to: '/supplier/orders', label: 'Заказы', icon: 'services' },
-      { to: '/supplier/analytics', label: 'Аналитика', icon: 'money' },
-    ]
-  }
-  if (audience === 'rep') {
-    return [
-      { to: '/rep', label: 'Смена', icon: 'staff' },
-      { to: '/calendar', label: 'Календарь', icon: 'services' },
-      { to: '/warehouse', label: 'Склад', icon: 'warehouse' },
-      { to: '/rep/finance', label: 'Деньги', icon: 'money' },
-    ]
-  }
-  if (audience === 'admin') {
-    return [
-      { to: '/admin', label: 'Сводка', icon: 'money' },
-      { to: '/admin/users', label: 'Пользователи', icon: 'staff' },
-      { to: '/admin/appointments', label: 'Записи', icon: 'services' },
-      { to: '/admin/orders', label: 'Заказы', icon: 'warehouse' },
-    ]
-  }
   if (audience === 'client') {
     return [
-      { to: '/search', label: 'Поиск мастера', icon: 'staff' },
-      { to: '/appointments', label: 'Записи', icon: 'services' },
-      { to: '/shop', label: 'Магазин', icon: 'warehouse' },
-      { to: '/messages', label: 'Сообщения', icon: 'clients' },
+      { to: '/search', label: 'Найти мастера', icon: 'staff' },
+      { to: '/my-appointments', label: 'Мои записи', icon: 'calendar' },
+      { to: '/consultations', label: 'Консультации', icon: 'clients' },
+      { to: '/shop', label: 'Домашний уход', icon: 'warehouse' },
     ]
   }
-  const tiles: OwnerTile[] = [{ to: '/appointments', label: 'Записи', icon: 'services' }]
+  if (audience !== 'master') return []
+  const tiles: OwnerTile[] = [{ to: '/master', label: 'Профиль мастера', icon: 'staff' }]
   if (can('clients')) tiles.push({ to: '/clients', label: 'Клиенты', icon: 'clients' })
   if (can('services')) tiles.push({ to: '/services', label: 'Услуги', icon: 'settings' })
-  tiles.push({ to: '/dashboard', label: 'Рабочий стол', icon: 'money' })
-  if (tiles.length < 4) tiles.push({ to: '/calendar', label: 'Календарь', icon: 'services' })
+  tiles.push({ to: '/master/statistics', label: 'Моя статистика', icon: 'money' })
   return tiles.slice(0, 4)
 }
 

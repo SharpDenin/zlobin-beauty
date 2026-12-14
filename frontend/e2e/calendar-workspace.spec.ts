@@ -11,9 +11,9 @@ const branches = [
   { id: 'north', name: 'Студия на Севере', city: 'Москва', timezone: 'Europe/Moscow', organization_id: org.id },
 ]
 const masters = [
-  { user_id: 'maria', display_name: 'Мария Кузнецова', branch_id: branches[0].id },
-  { user_id: 'polina', display_name: 'Полина Орлова', branch_id: branches[0].id },
-  { user_id: 'daria', display_name: 'Дарья Волкова', branch_id: branches[1].id },
+  { id: 'maria-profile', user_id: 'maria', display_name: 'Мария Кузнецова', branch_id: branches[0].id },
+  { id: 'polina-profile', user_id: 'polina', display_name: 'Полина Орлова', branch_id: branches[0].id },
+  { id: 'daria-profile', user_id: 'daria', display_name: 'Дарья Волкова', branch_id: branches[1].id },
 ]
 const visits = [
   { id: 'cut', master: masters[0], service: 'Стрижка и укладка', status: 'confirmed', start: '09:30', end: '10:30' },
@@ -73,7 +73,8 @@ async function openOwnerCalendar(page: Page, { alsoMaster = true, selfHours = tr
     else if (path === `/v1/organizations/${org.id}/staff`) {
       json = { items: masters.map(({ user_id }) => ({ user_id, role: 'master', status: 'active' })) }
     } else if (path.startsWith('/v1/masters/')) {
-      json = { master: masters.find((m) => path === `/v1/masters/${m.user_id}`) ?? { display_name: owner.display_name }, services: [] }
+      const master = masters.find((m) => path === `/v1/masters/${m.user_id}`)
+      json = { master: master ? { ...master, organization_id: org.id, published: true } : { display_name: owner.display_name }, services: [] }
     } else if (path === '/v1/calendar/appointments') {
       json = { items: visits.filter((v) => v.branch_id === url.searchParams.get('branch_id')) }
     } else if (path === '/v1/appointments/mine' && url.searchParams.get('role') === 'master') {
@@ -89,7 +90,7 @@ async function openOwnerCalendar(page: Page, { alsoMaster = true, selfHours = tr
     }
     await route.fulfill({ json })
   })
-  await page.goto('/calendar')
+  await page.goto('/calendar', { waitUntil: 'domcontentloaded' })
   return requests
 }
 
@@ -119,7 +120,7 @@ test('calendar fills the workspace with a compact toolbar and separate menus', a
   const masterFilter = page.getByTestId('calendar-owner-master-filter')
   const settings = page.getByTestId('calendar-open-settings')
   const dateNav = page.getByRole('group', { name: 'Навигация по дате' })
-  for (const control of [settings, dateNav, dateNav.getByLabel('Выбрать дату'), page.getByRole('button', { name: '+ Событие', exact: true })]) {
+  for (const control of [settings, dateNav, dateNav.getByLabel('Выбрать дату'), page.getByRole('button', { name: '+ Запись', exact: true })]) {
     await expect(control).toBeInViewport({ ratio: 1 })
   }
   const periodFits = await dateNav.getByTestId('calendar-period').evaluate((label) => label.scrollWidth <= label.clientWidth + 1)
@@ -170,7 +171,7 @@ test('calendar fills the workspace with a compact toolbar and separate menus', a
   if (mobile) {
     await openSidebar.press('Enter')
     const drawer = page.getByRole('dialog', { name: 'Боковое меню' })
-    await expect(drawer.getByRole('link', { name: 'Расписание' })).toHaveAttribute('aria-current', 'page')
+    await expect(drawer.getByRole('link', { name: /^(Календарь|Расписание)$/ })).toHaveAttribute('aria-current', 'page')
     expect((await day.boundingBox())!.width).toBeCloseTo(originalWidth)
     if (process.env.SALONIX_SCREENSHOTS === '1') {
       await page.screenshot({ path: info.outputPath('side-menu.png'), animations: 'disabled' })
@@ -179,7 +180,7 @@ test('calendar fills the workspace with a compact toolbar and separate menus', a
     await expect(drawer).toBeHidden()
     await expect(openSidebar).toBeFocused()
   } else {
-    await expect(nav.getByRole('link', { name: 'Расписание' })).toHaveAttribute('aria-current', 'page')
+    await expect(nav.getByRole('link', { name: /^(Календарь|Расписание)$/ })).toHaveAttribute('aria-current', 'page')
     await page.getByRole('button', { name: 'Свернуть боковое меню' }).click()
     await expect(nav).toHaveCount(0)
     await expect(page.locator('.sidenav')).toHaveAttribute('inert', '')
@@ -188,7 +189,7 @@ test('calendar fills the workspace with a compact toolbar and separate menus', a
     await expect(nav).toBeVisible()
     await expect.poll(async () => Math.abs((await day.boundingBox())!.width - originalWidth)).toBeLessThan(1)
   }
-  await page.getByRole('button', { name: 'Открыть меню', exact: true }).click()
+  await page.getByRole('button', { name: 'Открыть боковое меню', exact: true }).click()
   const menu = page.getByRole('dialog', { name: 'Меню', exact: true })
   await expect(menu.getByTestId('menu-edit-order')).toBeVisible()
   await menu.getByRole('button', { name: 'Закрыть' }).click()
@@ -291,7 +292,8 @@ test('owner can use their personal schedule and events without clearing the salo
   expect(requests.some((url) => url.startsWith('/v1/appointments/mine?role=master') && !url.includes('branch_id'))).toBe(true)
   expect(requests.some((url) => url.startsWith('/v1/planner/blocks?') && !url.includes('organization_id'))).toBe(true)
 
-  await page.getByRole('button', { name: '+ Событие', exact: true }).click()
+  await openCalendarControls(page)
+  await controls.getByTestId('calendar-add-block').click()
   const editor = page.getByRole('dialog', { name: /Новое событие/ })
   await editor.getByLabel('Название').fill('Личное событие')
   await editor.getByLabel('Начало', { exact: true }).fill('2027-01-13T16:00')

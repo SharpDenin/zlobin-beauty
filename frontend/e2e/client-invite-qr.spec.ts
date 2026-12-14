@@ -43,7 +43,7 @@ test.describe('Stage 5 client QR invite', () => {
     await loginUI(page, 'master1@demo.local')
 
     // Mobile More menu: top-level groups ≤ 10; Settings/Profile in account header.
-    await page.getByRole('button', { name: 'Открыть меню' }).click()
+    await page.getByRole('button', { name: 'Открыть боковое меню' }).click()
     const menu = page.locator('.more-menu-panel')
     await expect(menu.getByRole('heading', { name: 'Меню' })).toBeVisible()
     await expect(menu.getByRole('link', { name: 'Настройки', exact: true })).toBeVisible()

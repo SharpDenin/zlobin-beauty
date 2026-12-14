@@ -48,7 +48,7 @@ export function recommendationContextLabel(context?: string) {
     case 'search':
       return 'Поиск'
     default:
-      return 'База знаний'
+      return 'Справочник'
   }
 }
 

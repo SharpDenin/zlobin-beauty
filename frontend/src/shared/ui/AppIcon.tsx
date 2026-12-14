@@ -37,6 +37,7 @@ export type AppIconName =
   | 'chevronDown'
   | 'panelLeft'
   | 'plus'
+  | 'logout'
 
 const ICONS: Record<AppIconName, ReactNode> = {
   home: (
@@ -76,6 +77,7 @@ const ICONS: Record<AppIconName, ReactNode> = {
       <path d="M4.5 21a7.5 7.5 0 0 1 15 0" />
     </>
   ),
+  logout: <path d="M10 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h5m5-12 4 4-4 4m4-4H9" />,
   more: (
     <>
       <circle cx="6" cy="12" r="1.1" fill="currentColor" stroke="none" />

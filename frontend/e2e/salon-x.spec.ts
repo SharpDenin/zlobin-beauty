@@ -434,7 +434,7 @@ test.describe('Salon-X P0 flows (seeded stack)', () => {
     test.skip(info.project.name !== 'phone-390' && info.project.name !== 'desktop-1920', 'two viewports')
     await loginUI(page, 'supplier1@demo.local')
     await page.goto('/supplier/products')
-    await expect(page.getByRole('heading', { name: 'Товары' })).toBeVisible({ timeout: 15_000 })
+    await expect(page.getByRole('heading', { name: 'Каталог товаров' })).toBeVisible({ timeout: 15_000 })
     await expect(page.locator('.product-card, .list-item, a[href*="/supplier/products/"]').first()).toBeVisible({ timeout: 15_000 })
     await page.goto('/supplier/analytics')
     await expect(page.getByRole('heading', { name: 'Аналитика' })).toBeVisible({ timeout: 15_000 })
@@ -446,7 +446,7 @@ test.describe('Salon-X P0 flows (seeded stack)', () => {
     test.skip(info.project.name !== 'phone-390' && info.project.name !== 'laptop-1366', 'hub viewports')
     await loginUI(page, 'master1@demo.local')
     await page.goto('/knowledge')
-    await expect(page.getByRole('heading', { name: 'База знаний' })).toBeVisible({ timeout: 15_000 })
+    await expect(page.getByRole('heading', { name: 'Справочник' })).toBeVisible({ timeout: 15_000 })
     await test.info().attach(`knowledge-home-${info.project.name}`, { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })
 
     await page.getByRole('button', { name: 'Колористика' }).click()
@@ -477,7 +477,7 @@ test.describe('Salon-X P0 flows (seeded stack)', () => {
     test.skip(info.project.name !== 'laptop-1366', 'editor desktop')
     await loginUI(page, 'supplier1@demo.local')
     await page.goto('/knowledge')
-    await expect(page.getByRole('heading', { name: 'База знаний' })).toBeVisible({ timeout: 15_000 })
+    await expect(page.getByRole('heading', { name: 'Справочник' })).toBeVisible({ timeout: 15_000 })
     await page.getByRole('link', { name: 'Создать материал' }).click()
     await expect(page.getByRole('heading', { name: 'Новый материал' })).toBeVisible({ timeout: 15_000 })
     const title = `E2E протокол ${Date.now()}`
@@ -497,14 +497,14 @@ test.describe('Salon-X P0 flows (seeded stack)', () => {
     await test.info().attach('knowledge-editor-1366', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })
   })
 
-  test('representative route and tasks', async ({ page }, info) => {
+  test('representative sees salons, tasks and deliveries together', async ({ page }, info) => {
     test.skip(info.project.name !== 'phone-390', 'once')
     await loginUI(page, 'rep1@demo.local')
     await page.goto('/rep')
-    await expect(page.getByRole('heading', { name: 'Сегодня' })).toBeVisible({ timeout: 15_000 })
-    await page.goto('/rep/map')
-    await expect(page.getByRole('heading', { name: 'Карта маршрута' })).toBeVisible({ timeout: 15_000 })
-    await expect(page.locator('.leaflet-container')).toBeVisible({ timeout: 15_000 })
+    await expect(page.getByRole('heading', { name: 'Торговый представитель' })).toBeVisible({ timeout: 15_000 })
+    await expect(page.getByRole('searchbox', { name: 'Найти салон' })).toBeVisible()
+    await expect(page.getByRole('region', { name: 'Задачи' })).toBeVisible()
+    await expect(page.getByRole('region', { name: 'Доставки' })).toBeVisible()
   })
 
   test('phase 0+1 profession types and hidden rep map nav', async ({ page }, info) => {
@@ -531,11 +531,9 @@ test.describe('Salon-X P0 flows (seeded stack)', () => {
     await page.evaluate(() => localStorage.clear())
     await loginUI(page, 'rep1@demo.local')
     await page.goto('/rep')
-    await expect(page.getByRole('heading', { name: 'Сегодня' })).toBeVisible({ timeout: 15_000 })
+    await expect(page.getByRole('heading', { name: 'Торговый представитель' })).toBeVisible({ timeout: 15_000 })
     await expect(page.getByRole('link', { name: 'Маршрут' })).toHaveCount(0)
     await expect(page.getByRole('link', { name: 'Открыть карту' })).toHaveCount(0)
-    await page.goto('/rep/map')
-    await expect(page.getByRole('heading', { name: 'Карта маршрута' })).toBeVisible({ timeout: 15_000 })
   })
 
   test('salon owner staff + contact policy', async ({ page }, info) => {
@@ -591,7 +589,7 @@ test.describe('Salon-X P0 flows (seeded stack)', () => {
     await loginUI(page, 'master1@demo.local')
     await page.goto('/calendar')
     await expect(page.getByRole('heading', { name: /календарь/i })).toBeVisible({ timeout: 15_000 })
-    await page.getByRole('button', { name: '+ Событие' }).click()
+    await (await openCalendarControls(page)).getByTestId('calendar-add-block').click()
     await expect(page.getByRole('heading', { name: 'Новое событие', exact: true })).toBeVisible()
     await expect(page.getByRole('button', { name: 'Добавить в календарь' })).toBeVisible()
 
@@ -1314,13 +1312,13 @@ test.describe('Salon-X P0 flows (seeded stack)', () => {
   test('phase2 supplier dashboard analytics team and assign task', async ({ page }, info) => {
     test.skip(!['phone-390', 'phone-430', 'tablet-768', 'laptop-1366', 'desktop-1920'].includes(info.project.name), 'phase2 viewports')
     await loginUI(page, 'supplier1@demo.local')
-    await page.goto('/supplier')
-    await expect(page).toHaveURL(/\/supplier/, { timeout: 20_000 })
-    await expect(page.getByText('Выручка сегодня').first()).toBeVisible({ timeout: 15_000 })
-    await expect(page.getByText('Ожидает оплаты').first()).toBeVisible()
+    await page.goto('/')
+    await expect(page.getByRole('heading', { name: 'Новые заказы' })).toBeVisible({ timeout: 15_000 })
+    await expect(page.getByRole('link', { name: /Сборка/ })).toHaveAttribute('href', '/supplier/orders?stage=assembly')
+    await expect(page.getByRole('link', { name: /В пути/ })).toHaveAttribute('href', '/supplier/orders?stage=delivery')
     await test.info().attach(`supplier-dashboard-${info.project.name}`, { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })
 
-    await page.goto('/supplier/analytics')
+    await page.getByRole('link', { name: 'Статистика', exact: true }).click()
     await expect(page.getByRole('heading', { name: 'Аналитика' })).toBeVisible({ timeout: 15_000 })
     await page.getByRole('button', { name: 'Неделя' }).click()
     await expect(page.getByText('Динамика выручки')).toBeVisible()
@@ -1329,7 +1327,8 @@ test.describe('Salon-X P0 flows (seeded stack)', () => {
       await test.info().attach('supplier-analytics-desktop', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })
     }
 
-    await page.goto('/supplier/team')
+    await page.goto('/')
+    await page.getByRole('region', { name: 'Работа с представителями' }).getByRole('link', { name: 'Представители' }).click()
     await expect(page.getByRole('heading', { name: 'Представители' })).toBeVisible({ timeout: 15_000 })
     await expect(page.getByText(/Елена/).first()).toBeVisible()
     await expect(page.getByText(/Павел/).first()).toBeVisible()
@@ -1353,35 +1352,19 @@ test.describe('Salon-X P0 flows (seeded stack)', () => {
     }
   })
 
-  test('phase2 representative dashboard map finance analytics', async ({ page }, info) => {
+  test('phase2 representative workspace hides standalone panels', async ({ page }, info) => {
     test.skip(!['phone-390', 'phone-430', 'tablet-768', 'laptop-1366', 'desktop-1920'].includes(info.project.name), 'phase2 viewports')
     await loginUI(page, 'rep1@demo.local')
-    await page.goto('/rep')
-    await expect(page).toHaveURL(/\/rep/, { timeout: 20_000 })
-    await expect(page.getByRole('heading', { name: 'Сегодня' })).toBeVisible({ timeout: 15_000 })
-    await expect(page.getByText('Задач сегодня')).toBeVisible()
-    await expect(page.getByText('К получению сегодня')).toBeVisible()
+    await page.goto('/')
+    await expect(page.getByRole('heading', { name: 'Торговый представитель' })).toBeVisible({ timeout: 15_000 })
+    await expect(page.getByRole('heading', { name: 'Мои салоны' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Задачи', exact: true })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Доставки', exact: true })).toBeVisible()
+    await expect(page.locator('a[href="/rep/map"], a[href="/rep/finance"], a[href="/rep/analytics"]')).toHaveCount(0)
     await test.info().attach(`rep-dashboard-${info.project.name}`, { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })
-    await expect(page.locator('.fc, .calendar-wrap').first()).toBeVisible({ timeout: 15_000 })
 
-    await page.goto('/rep/map')
-    await expect(page.getByRole('heading', { name: 'Карта маршрута' })).toBeVisible({ timeout: 15_000 })
-    await expect(page.locator('.leaflet-container')).toBeVisible({ timeout: 15_000 })
-    await expect(page.locator('.leaflet-overlay-pane svg, .leaflet-pane svg, path.leaflet-interactive').first()).toBeVisible({ timeout: 15_000 })
-    await expect(page.locator('ol.list li, .list-item').first()).toBeVisible()
-    await test.info().attach(`rep-map-${info.project.name}`, { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })
-
-    await page.goto('/rep/finance')
-    await expect(page.getByText('Итого на день')).toBeVisible({ timeout: 15_000 })
-    await expect(page.getByText('Получено за месяц')).toBeVisible()
-    await test.info().attach(`rep-finance-${info.project.name}`, { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })
-
-    await page.goto('/rep/analytics')
-    await expect(page.getByText('Доставки по дням')).toBeVisible({ timeout: 15_000 })
-    await expect(page.locator('.recharts-surface').first()).toBeVisible()
-    await test.info().attach(`rep-analytics-${info.project.name}`, { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })
     if (info.project.name === 'phone-390') {
-      await page.goto('/warehouse')
+      await page.getByTestId('rep-warehouse-link').click()
       await expect(page.getByRole('heading', { name: 'Склад' })).toBeVisible({ timeout: 15_000 })
       await expect(page.locator('.product-card .badge, .badge').filter({ hasText: /Достаточный запас|Низкий запас|Нет в наличии/ }).first()).toBeVisible({ timeout: 15_000 })
     }
@@ -3697,7 +3680,7 @@ test.describe('Salon-X P0 flows (seeded stack)', () => {
     await expect(page.getByRole('heading', { name: 'Мой склад' })).toBeVisible({ timeout: 15_000 })
     await page.getByTestId('inventory-knowledge').first().click()
     await expect(page).toHaveURL(/\/knowledge/, { timeout: 15_000 })
-    await expect(page.getByRole('heading', { name: 'База знаний' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Справочник' })).toBeVisible()
     await expect(page.getByRole('button', { name: 'Колористика' })).toBeVisible()
     await page.getByTestId('kb-search').fill('Majirel')
     await page.getByRole('button', { name: 'Найти' }).click()

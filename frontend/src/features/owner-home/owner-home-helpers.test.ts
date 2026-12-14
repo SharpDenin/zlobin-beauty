@@ -72,8 +72,8 @@ describe('owner-home-helpers', () => {
     expect(formatOwnerDate(new Date())).toMatch(/^Сегодня · /)
   })
 
-  it('labels client search tile as Поиск мастера', () => {
+  it('labels client search tile as Найти мастера', () => {
     const tiles = homeTiles('client', () => false)
-    expect(tiles.find((t) => t.to === '/search')?.label).toBe('Поиск мастера')
+    expect(tiles.find((t) => t.to === '/search')?.label).toBe('Найти мастера')
   })
 })

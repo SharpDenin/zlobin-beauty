@@ -81,7 +81,7 @@ test.describe('final role smokes', () => {
     for (const [path, heading] of [
       ['/admin/users', 'Пользователи'],
       ['/admin/products', 'Товары'],
-      ['/admin/knowledge', 'База знаний'],
+      ['/admin/knowledge', 'Справочник'],
       ['/admin/disputes', 'Споры'],
       ['/admin/audit', 'Журнал аудита'],
     ] as const) {

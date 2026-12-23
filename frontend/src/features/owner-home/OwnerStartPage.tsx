@@ -13,6 +13,7 @@ import { ImageCropEditor } from '@/shared/ui/ImageCropEditor'
 import { MediaImage } from '@/shared/ui/MediaImage'
 import { Overlay } from '@/shared/ui/Overlay'
 import { AvatarMenu } from '@/features/owner-home/AvatarMenu'
+import { ManagementTiles } from './ManagementTiles'
 import { AppIcon, type AppIconName } from '@/shared/ui/AppIcon'
 import { ErrorBanner } from '@/shared/ui/ErrorBanner'
 import { toast } from '@/shared/ui/Toast'
@@ -26,6 +27,8 @@ import {
   homeAudience,
   homeShowsSchedule,
   homeTiles,
+  managementChoices,
+  type OwnerTile,
   isDemoAccount,
   pendingConfirmLabel,
   scheduleHeadingYmd,
@@ -202,6 +205,21 @@ export function OwnerStartPage() {
     .reduce((sum, a) => sum + (a.price_minor || 0), 0)
 
   const tiles = homeTiles(cabinet.kind, (f) => cabinet.can(f))
+  const tileKey = `zb.management.v1:${user?.id}:${cabinet.kind}:${orgID ?? ''}`
+
+  function renderTiles(items: OwnerTile[]) {
+    return (
+      <div className="owner-start-tiles">
+        {items.map((tile) => (
+          <Link key={tile.to} className="owner-start-tile" to={tile.to}>
+            <span className="owner-start-chevron" aria-hidden="true">›</span>
+            <AppIcon name={TILE_ICONS[tile.icon] ?? 'home'} size={26} />
+            <span>{tile.label}</span>
+          </Link>
+        ))}
+      </div>
+    )
+  }
   const master = masterQ.data?.master
   const displayName = master?.display_name?.trim() || user?.display_name || 'Профиль'
   const photo = master?.photo_media_id
@@ -544,16 +562,14 @@ export function OwnerStartPage() {
 
         {tiles.length > 0 && (
           <section className="owner-start-manage" aria-label="Управление">
-            <h2>{audience === 'salon' ? 'Управление' : 'Быстрые действия'}</h2>
-            <div className="owner-start-tiles">
-              {tiles.map((tile) => (
-                <Link key={tile.to} className="owner-start-tile" to={tile.to}>
-                  <span className="owner-start-chevron" aria-hidden="true">›</span>
-                  <AppIcon name={TILE_ICONS[tile.icon] ?? 'home'} size={26} />
-                  <span>{tile.label}</span>
-                </Link>
-              ))}
-            </div>
+            {audience === 'salon' && user?.id ? (
+              <ManagementTiles key={tileKey} storageKey={tileKey} defaults={tiles}
+                choices={managementChoices(feature => cabinet.can(feature))}>
+                {renderTiles}
+              </ManagementTiles>
+            ) : (
+              <><h2>Быстрые действия</h2>{renderTiles(tiles)}</>
+            )}
           </section>
         )}
       </div>

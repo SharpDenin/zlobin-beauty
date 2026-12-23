@@ -1,3 +1,35 @@
+.home-history-trigger {
+  display: grid;
+  place-items: center;
+  inline-size: 44px;
+  block-size: 44px;
+  border-radius: 50%;
+  background: var(--glass-fill);
+  color: var(--color-primary-soft);
+  border: 1px solid var(--glass-border);
+  cursor: pointer;
+}
+.modal-backdrop.home-history-backdrop {
+  place-items: start end;
+  padding-top: calc(60px + env(safe-area-inset-top, 0px));
+}
+.modal-sheet.home-history {
+  width: min(100%, 400px);
+  max-height: min(75dvh, calc(100dvh - 80px - env(safe-area-inset-top, 0px)));
+  padding: var(--space-4);
+}
+.home-history .list-item {
+  display: grid;
+  gap: var(--space-1);
+  color: inherit;
+  text-decoration: none;
+}
+.home-history .list-item.is-unread {
+  border-inline-start: 3px solid var(--color-primary);
+}
+.home-history time { font-size: var(--text-xs); }
+.home-history .list-item p { margin: 0; }
+
 .notif-bubbles {
   /* Above sticky chrome, below messenger overlay (--z-modal) and toasts. */
   position: fixed;

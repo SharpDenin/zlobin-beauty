@@ -5,6 +5,7 @@ import { useCabinet, type CabinetFeature, type NavLink } from '@/shared/lib/cabi
 import { NavHistoryTracker } from '@/shared/ui/BackButton'
 import { AppIcon } from '@/shared/ui/AppIcon'
 import { BrandLogo } from '@/shared/ui/BrandLogo'
+import { NotificationHistory } from '@/features/notifications/NotificationHistory'
 import { Drawer } from '@/shared/ui/Drawer'
 import { EmptyState } from '@/shared/ui/EmptyState'
 import { Modal } from '@/shared/ui/Modal'
@@ -314,7 +315,7 @@ function AppShellInner() {
       <NavHistoryTracker />
       {!mobile && (
         <aside className="sidenav" id={sidebarId} inert={!desktopSidebarOpen} aria-hidden={!desktopSidebarOpen || undefined}>
-          <div className="sidenav-title"><BrandLogo size="sm" /><span>Salon-X</span></div>
+          <Link to="/" className="sidenav-title home-logo" aria-label="На главную"><BrandLogo size="sm" /><span>Salon-X</span></Link>
           <SidebarContent pathname={location.pathname} onLogout={openLogout} />
         </aside>
       )}
@@ -333,8 +334,9 @@ function AppShellInner() {
             >
               <AppIcon name="panelLeft" size={20} />
             </button>
-            {(mobile || !desktopSidebarOpen) && <BrandLogo size="sm" />}
+            {(mobile || !desktopSidebarOpen) && <Link to="/" className="home-logo" aria-label="На главную"><BrandLogo size="sm" /></Link>}
           </div>
+          {(homeRoute || location.pathname === '/admin') && <NotificationHistory />}
         </header>
         {cabinet.ready ? <Outlet /> : <PageLoading label="Загрузка разделов" />}
       </div>
@@ -347,7 +349,7 @@ function AppShellInner() {
         showClose={false}
       >
         <div className="sidenav-title sidenav-title--drawer">
-          <BrandLogo size="sm" /><span>Разделы</span>
+          <Link to="/" className="home-logo" aria-label="На главную" onClick={() => setMobileSidebarOpen(false)}><BrandLogo size="sm" /></Link><span>Разделы</span>
           <button
             type="button"
             className="btn btn-ghost btn-icon"

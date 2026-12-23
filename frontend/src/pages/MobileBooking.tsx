@@ -77,7 +77,7 @@ export function MobileBooking(props: Props) {
           </button>
         ) : <Link className="saloni-control" to="/my-appointments">Мои записи</Link>}
         {stage !== 'result' && <span>{stage === 'time' ? 'Шаг 1 из 2' : 'Шаг 2 из 2'}</span>}
-        <BrandLogo size="sm" />
+        <Link to="/" className="home-logo" aria-label="На главную"><BrandLogo size="sm" /></Link>
       </header>
       <div className="saloni-mobile-body">
         <h1 id="saloni-booking-title" ref={heading} tabIndex={-1}>{title}</h1>

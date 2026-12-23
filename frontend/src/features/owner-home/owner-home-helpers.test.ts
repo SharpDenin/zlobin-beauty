@@ -4,6 +4,8 @@ import {
   dayKey,
   formatOwnerDate,
   homeTiles,
+  managementChoices,
+  resolveManagementTiles,
   isDemoAccount,
   isOwnerStartKind,
   ownerManagementTiles,
@@ -15,6 +17,14 @@ import {
 } from '@/features/owner-home/owner-home-helpers'
 
 describe('owner-home-helpers', () => {
+  it('restores only allowed tiles and drops stale or duplicate routes', () => {
+    const choices = managementChoices(feature => ['services', 'reports', 'cosmetics'].includes(feature))
+    const defaults = choices.slice(0, 4)
+    const paths = ['/services', '/services', '/staff', '/admin', '/inventory', '/reports']
+    expect(resolveManagementTiles(paths, choices, defaults).map(tile => tile.label)).toEqual(['Услуги', 'Склад', 'Финансы'])
+    expect(resolveManagementTiles(['invalid'], choices, defaults)).toEqual(defaults)
+  })
+
   it('recognizes salon operations start kinds', () => {
     expect(isOwnerStartKind('salon_owner')).toBe(true)
     expect(isOwnerStartKind('chain_owner')).toBe(true)

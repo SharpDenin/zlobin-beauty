@@ -137,6 +137,18 @@ beforeEach(() => {
             location_city: 'Красноярск',
           },
           {
+            id: 'a3',
+            service_name: 'Укладка',
+            status: 'completed',
+            starts_at: wallTimeInTimezoneToUtcIso(y, m, d, 9, 0, 0, tz),
+            ends_at: startsAt,
+            price_minor: 300000,
+            client_display_name: 'Ольга Синицына',
+            master_display_name: 'Анна Смирнова',
+            location_timezone: tz,
+            location_city: 'Красноярск',
+          },
+          {
             id: 'a2',
             service_name: 'Окрашивание',
             status: 'pending_confirmation',
@@ -175,13 +187,14 @@ describe('OwnerStartPage', () => {
     await waitFor(() => expect(screen.getByText('Мария К.')).toBeInTheDocument())
     expect(screen.getByText(/Стрижка · Анна/)).toBeInTheDocument()
     expect(screen.getByText(/записи ждут подтверждения|запись ждёт подтверждения/)).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: /Открыть расписание/ })).toHaveAttribute('href', '/calendar')
+    expect(screen.getByRole('link', { name: /Открыть расписание/ })).toHaveAttribute('href', '/calendar?view=week')
     expect(screen.getByRole('link', { name: 'Команда' })).toHaveAttribute('href', '/staff')
     expect(screen.getByRole('link', { name: 'Финансы' })).toHaveAttribute('href', '/reports')
-	expect(screen.getByRole('link', { name: 'Склад' })).toHaveAttribute('href', '/inventory')
+    expect(screen.getByRole('link', { name: 'Склад' })).toHaveAttribute('href', '/inventory')
     expect(screen.getByRole('link', { name: 'Настройки салона' })).toHaveAttribute('href', '/salon/settings')
     expect(screen.queryByText(/Кабинет/i)).toBeNull()
-    expect(screen.getByText(/2\s?000\s?₽/)).toBeInTheDocument()
+    // Only completed visits count towards revenue, even when confirmed visits have a price.
+    expect(screen.getByRole('region', { name: 'Показатели дня' })).toHaveTextContent(/3\s?000\s?₽/)
   })
 
   it('lets the owner pick another day in the week strip', async () => {

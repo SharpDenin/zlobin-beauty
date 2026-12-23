@@ -92,15 +92,34 @@ export type OwnerTile = {
 }
 
 export function ownerManagementTiles(can: (feature: CabinetFeature) => boolean): OwnerTile[] {
+  return managementChoices(can).slice(0, 4)
+}
+
+export function managementChoices(can: (feature: CabinetFeature) => boolean): OwnerTile[] {
   const tiles: OwnerTile[] = []
   if (can('staff')) tiles.push({ to: '/staff', label: 'Команда', icon: 'staff' })
   if (can('reports')) tiles.push({ to: '/reports', label: 'Финансы', icon: 'money' })
   if (can('cosmetics')) tiles.push({ to: '/inventory', label: 'Склад', icon: 'warehouse' })
   else if (can('pickup_orders')) tiles.push({ to: '/pickup-orders', label: 'Склад', icon: 'warehouse' })
   if (can('salon_settings')) tiles.push({ to: '/salon/settings', label: 'Настройки салона', icon: 'settings' })
-  if (tiles.length < 4 && can('clients')) tiles.push({ to: '/clients', label: 'Клиенты', icon: 'clients' })
-  if (tiles.length < 4 && can('services')) tiles.push({ to: '/services', label: 'Услуги', icon: 'services' })
-  return tiles.slice(0, 4)
+  if (can('clients')) tiles.push({ to: '/clients', label: 'Клиенты', icon: 'clients' })
+  if (can('services')) tiles.push({ to: '/services', label: 'Услуги', icon: 'services' })
+  if (can('calendar')) tiles.push({ to: '/calendar', label: 'Календарь', icon: 'calendar' })
+  tiles.push({ to: '/messages', label: 'Сообщения', icon: 'chat' })
+  return tiles
+}
+
+/** Only use destinations still permitted in this work context. */
+export function resolveManagementTiles(paths: unknown, choices: OwnerTile[], defaults: OwnerTile[]) {
+  if (!Array.isArray(paths)) return defaults
+  const byPath = new Map(choices.map(tile => [tile.to, tile]))
+  const selected: OwnerTile[] = []
+  for (const path of new Set(paths)) {
+    const tile = byPath.get(path)
+    if (tile) selected.push(tile)
+    if (selected.length === 4) break
+  }
+  return selected.length ? selected : defaults
 }
 
 export function pendingConfirmLabel(count: number): string {

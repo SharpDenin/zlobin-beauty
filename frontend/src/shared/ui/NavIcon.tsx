@@ -1,6 +1,7 @@
 import { AppIcon, type AppIconName } from '@/shared/ui/AppIcon'
 
 function iconFor(to: string): AppIconName {
+  if (to === '/more') return 'more'
   if (to === '/' || to === '/supplier' || to === '/rep' || to === '/admin') return 'home'
   if (to.startsWith('/admin/users')) return 'user'
   if (to.startsWith('/admin/organizations') || to.startsWith('/admin/suppliers')) return 'warehouse'

@@ -23,25 +23,22 @@ LIMIT 1`, orgID, domain.LocationMaster, ownerUserID)
 
 func (s *Store) GetOrCreateMasterLocation(ctx context.Context, orgID, ownerUserID uuid.UUID, name string) (*domain.StockLocation, error) {
 	existing, err := s.GetMasterLocation(ctx, orgID, ownerUserID)
-	if err != nil {
-		return nil, err
+	if err != nil || existing != nil {
+		return existing, err
 	}
-	if existing != nil {
-		return existing, nil
+	// Inventory and receipts can open concurrently on a master's first visit.
+	created, err := scanLocation(s.pool.QueryRow(ctx, `
+INSERT INTO stock_locations (id, organization_id, name, kind, owner_user_id, created_at)
+VALUES ($1, $2, $3, $4, $5, now())
+ON CONFLICT (organization_id, owner_user_id) WHERE kind = 'master' AND owner_user_id IS NOT NULL
+DO NOTHING
+RETURNING id, organization_id, name, kind, owner_user_id, created_at`,
+		uuid.Must(uuid.NewV7()), orgID, name, domain.LocationMaster, ownerUserID))
+	if err != nil || created != nil {
+		return created, err
 	}
-	now := time.Now().UTC()
-	owner := ownerUserID
-	l := domain.StockLocation{
-		ID: uuid.Must(uuid.NewV7()), OrganizationID: orgID, Name: name,
-		Kind: domain.LocationMaster, OwnerUserID: &owner, CreatedAt: now,
-	}
-	if err := s.CreateLocation(ctx, l); err != nil {
-		if isUniqueViolation(err) {
-			return s.GetMasterLocation(ctx, orgID, ownerUserID)
-		}
-		return nil, err
-	}
-	return &l, nil
+	// A new statement takes a fresh snapshot after the winning insert commits.
+	return s.GetMasterLocation(ctx, orgID, ownerUserID)
 }
 
 func (s *Store) GetMovementByIdempotencyKey(ctx context.Context, key string) (*domain.StockMovement, error) {

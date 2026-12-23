@@ -461,6 +461,29 @@
 }
 
 /* —— Management tiles —— */
+.field.management-tile-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) repeat(3, 44px);
+  gap: 2px;
+  align-items: center;
+}
+.management-tile-row .btn {
+  min-height: 44px;
+  padding: 0;
+  font-size: 1.25rem;
+}
+.field.management-tile-row select {
+  min-height: 44px;
+  padding-inline-start: var(--space-2);
+  min-width: 0;
+  font-weight: 500;
+}
+.management-tile-row .btn:not(:disabled) {
+  color: var(--color-text-primary);
+}
+.management-tile-row .btn:disabled {
+  opacity: .35;
+}
 .owner-start-tiles {
   display: grid;
   grid-template-columns: 1fr 1fr;

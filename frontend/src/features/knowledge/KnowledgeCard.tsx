@@ -1,4 +1,4 @@
-import { Link } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
 import type { ReactNode } from 'react'
 import { MediaImage } from '@/shared/ui/MediaImage'
 import type { KnowledgeArticle } from '@/features/knowledge/types'
@@ -15,6 +15,7 @@ type Props = {
 }
 
 export function KnowledgeCard({ article: a, token, onFavorite, favoritePending, showAudience, actions }: Props) {
+  const location = useLocation()
   const reading = a.reading_time_minutes && a.reading_time_minutes > 0 ? `${a.reading_time_minutes} мин` : null
   const series = knowledgeSeriesLabel(a.title)
   const categoryLabel = a.category?.includes(' / ') ? a.category.split(' / ').at(-1) : a.category
@@ -25,7 +26,8 @@ export function KnowledgeCard({ article: a, token, onFavorite, favoritePending, 
 
   return (
     <article className={`kb-card ${tone}`}>
-      <Link to={`/knowledge/${a.id}`} className="kb-card-link" data-testid="kb-article">
+      <Link to={`/knowledge/${a.id}`} state={location.pathname === '/knowledge' ? { knowledgeSearch: location.search } : undefined}
+        className="kb-card-link" data-testid="kb-article">
         <div className={`kb-cover ${productCover ? 'kb-cover--product' : ''}`}>
           <MediaImage
             mediaId={a.cover_media_id}

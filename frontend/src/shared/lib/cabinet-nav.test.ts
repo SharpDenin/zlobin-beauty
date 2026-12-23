@@ -89,7 +89,6 @@ describe('resolveCapabilities / legacy owner shell', () => {
   })
 
   it('treats inactive membership as absent (not in mine list)', () => {
-    // /organizations/mine only returns status=active — empty orgs simulates removed/inactive.
     const caps = resolveCapabilities(baseUser(['salon_owner']), [], {
       id: 'm1',
       work_type: 'salon_owner',
@@ -109,9 +108,9 @@ describe('resolveCapabilities / legacy owner shell', () => {
     })
     expect(kind).toBe('salon_owner')
     const withKindOnly = navForCabinet(kind)
-    expect(navHasPath(withKindOnly.side, '/staff')).toBe(true)
+    expect(navHasPath(withKindOnly.side, '/salon')).toBe(true)
     const gated = navForCabinet(kind, (f) => canFeatureFromCaps(caps, f))
-    expect(navHasPath(gated.side, '/staff')).toBe(false)
+    expect(navHasPath(gated.side, '/salon')).toBe(false)
     expect(navHasPath(gated.side, '/salon/settings')).toBe(false)
     expect(navHasPath(gated.side, '/reports')).toBe(false)
   })
@@ -121,8 +120,8 @@ describe('resolveCapabilities / legacy owner shell', () => {
     const caps = resolveCapabilities(baseUser(['salon_owner']), orgs, { id: 'm1', work_types: ['private_practice'] })
     const kind = resolveCabinetKind(baseUser(['salon_owner']), { orgs, master: { id: 'm1' } })
     const gated = navForCabinet(kind, (f) => canFeatureFromCaps(caps, f))
-    expect(navHasPath(gated.side, '/staff')).toBe(true)
-    expect(navHasPath(gated.side, '/salon/settings')).toBe(true)
+    expect(navHasPath(gated.side, '/salon')).toBe(true)
+    expect(gated.side.find((l) => l.to === '/salon')?.alsoActive).toEqual(expect.arrayContaining(['/staff', '/reports']))
   })
 
   it('does not treat work_type ownership as the sole owner signal when membership exists', () => {
@@ -157,7 +156,7 @@ describe('resolveCapabilities / legacy owner shell', () => {
     const caps = resolveCapabilities(baseUser(['client']), orgs, {})
     expect(caps.isMaster).toBe(false)
     expect(caps.isSalonOwner).toBe(true)
-    expect(resolveCabinetKind(baseUser(['client']), { orgs, master: {}, interactionMode: 'master' })).toBe('salon_owner')
+    expect(resolveCabinetKind(baseUser(['client']), { orgs, master: {}, interactionMode: 'client' })).toBe('salon_owner')
   })
 
   it('marks chain ops when owning multiple salons via membership only', () => {
@@ -178,43 +177,33 @@ describe('navForCabinet', () => {
     expect(navHasPath(nav.side, '/rep/map')).toBe(false)
   })
 
-  it('exposes messenger and marketplaces without replacing notifications', () => {
+  it('exposes messenger and search without the removed bottom-nav destinations', () => {
     const client = navForCabinet('client')
-    expect(client.primary.some((l) => l.to === '/search' && l.label === 'Поиск мастера')).toBe(true)
-    expect(client.primary.some((l) => l.to === '/more')).toBe(true)
+    expect(client.side.some((l) => l.to === '/search' && l.label === 'Найти мастера')).toBe(true)
+    expect(navHasPath(client.side, '/more')).toBe(false)
     expect(navHasPath(client.side, '/messages')).toBe(true)
-    expect(navHasPath(client.side, '/models')).toBe(true)
-    expect(navHasPath(client.side, '/consultations')).toBe(true)
-    expect(navHasPath(client.side, '/settings')).toBe(false)
+    expect(navHasPath(client.side, '/models')).toBe(false)
+    expect(navHasPath(client.side, '/my-appointments')).toBe(true)
+    expect(navHasPath(client.side, '/settings')).toBe(true)
     expect(topLevelNavCount(client.side)).toBeLessThanOrEqual(10)
+
     const master = navForCabinet('private_master')
     expect(navHasPath(master.side, '/messages')).toBe(true)
-    expect(navHasPath(master.side, '/masterclasses')).toBe(true)
-    expect(navHasPath(master.side, '/models')).toBe(true)
-    expect(navHasPath(master.side, '/consultations')).toBe(true)
+    expect(navHasPath(master.side, '/portfolio')).toBe(true)
+    expect(navHasPath(master.side, '/models')).toBe(false)
     expect(navHasPath(master.side, '/inventory')).toBe(true)
-    expect(navHasPath(master.side, '/inventory/receipts')).toBe(true)
     expect(navHasPath(master.side, '/knowledge')).toBe(true)
-    expect(navHasPath(master.side, '/settings')).toBe(false)
+    expect(master.side.find((l) => l.to === '/knowledge')?.label).toBe('Справочник')
+    expect(navHasPath(master.side, '/settings')).toBe(true)
     expect(topLevelNavCount(master.side)).toBeLessThanOrEqual(10)
   })
 
-  it('keeps salon settings under Салон group for owners', () => {
+  it('keeps salon overview as the owner entry and settings under Салон context', () => {
     const owner = navForCabinet('salon_owner')
-    expect(navHasPath(owner.side, '/salon/settings')).toBe(true)
-    expect(navHasPath(owner.side, '/settings')).toBe(false)
+    expect(navHasPath(owner.side, '/salon')).toBe(true)
+    expect(navHasPath(owner.side, '/settings')).toBe(true)
+    expect(navHasPath(owner.side, '/appointments')).toBe(false)
     expect(topLevelNavCount(owner.side)).toBeLessThanOrEqual(10)
-  })
-
-  it('places Услуги under Салон near Профиль мастера, not under Практика', () => {
-    const master = navForCabinet('private_master')
-    const salon = master.side.find((l) => l.label === 'Салон')
-    const practice = master.side.find((l) => l.label === 'Практика')
-    expect(salon?.children?.some((c) => c.to === '/services' && c.label === 'Услуги')).toBe(true)
-    expect(salon?.children?.some((c) => c.to === '/master')).toBe(true)
-    expect(practice?.children?.some((c) => c.to === '/services')).toBe(false)
-    expect(practice?.children?.some((c) => c.to === '/masterclasses' && c.label === 'Обучение')).toBe(true)
-    expect(salon?.children?.some((c) => c.to === '/chairs' && c.label === 'Коворкинг рабочего места')).toBe(true)
   })
 
   it('does not put personal warehouse on supplier nav', () => {
@@ -225,7 +214,7 @@ describe('navForCabinet', () => {
 
   it('exposes platform admin information architecture', () => {
     const nav = navForCabinet('platform_admin')
-    expect(nav.primary.some((l) => l.to === '/admin' && l.end)).toBe(true)
+    expect(nav.side.some((l) => l.to === '/admin' && l.end)).toBe(true)
     expect(navHasPath(nav.side, '/admin/users')).toBe(true)
     expect(navHasPath(nav.side, '/admin/disputes')).toBe(true)
     expect(navHasPath(nav.side, '/admin/audit')).toBe(true)
@@ -241,13 +230,13 @@ describe('navForCabinet', () => {
     const kind = resolveCabinetKind(baseUser(['master']), { orgs, master: { id: 'm1' } })
     const gated = navForCabinet(kind, (f) => canFeatureFromCaps(caps, f))
     expect(topLevelNavCount(gated.side)).toBeLessThanOrEqual(10)
-    expect(navHasPath(gated.side, '/clients/invite')).toBe(true)
-    expect(navHasPath(gated.side, '/staff?invite=1')).toBe(true)
+    expect(navHasPath(gated.side, '/salon')).toBe(true)
+    expect(navHasPath(gated.side, '/calendar')).toBe(true)
   })
 
   it('Stage 5 closing: exact top-level counts for five capability combos', () => {
     const client = navForCabinet('client')
-    expect(topLevelNavCount(client.side)).toBe(7)
+    expect(topLevelNavCount(client.side)).toBe(6)
 
     const masterCaps = resolveCapabilities(baseUser(['master']), [], {
       id: 'm1',
@@ -258,14 +247,13 @@ describe('navForCabinet', () => {
       master: { id: 'm1', work_types: ['private_practice'] },
     })
     const masterNav = navForCabinet(masterKind, (f) => canFeatureFromCaps(masterCaps, f))
-    expect(topLevelNavCount(masterNav.side)).toBe(9)
+    expect(topLevelNavCount(masterNav.side)).toBe(8)
 
     const orgs = [ownerOrg()]
     const ownerOnlyCaps = resolveCapabilities(baseUser(['client']), orgs, null)
     const ownerOnlyKind = resolveCabinetKind(baseUser(['client']), { orgs, master: null })
     const ownerOnlyNav = navForCabinet(ownerOnlyKind, (f) => canFeatureFromCaps(ownerOnlyCaps, f))
-    // Owner-only: no knowledge/cosmetics (masterLike false); still has pickup Склад + reports.
-    expect(topLevelNavCount(ownerOnlyNav.side)).toBe(9)
+    expect(topLevelNavCount(ownerOnlyNav.side)).toBe(7)
 
     const bothCaps = resolveCapabilities(baseUser(['master']), orgs, {
       id: 'm1',
@@ -276,7 +264,7 @@ describe('navForCabinet', () => {
       master: { id: 'm1', work_types: ['private_practice'] },
     })
     const bothNav = navForCabinet(bothKind, (f) => canFeatureFromCaps(bothCaps, f))
-    expect(topLevelNavCount(bothNav.side)).toBe(10)
+    expect(topLevelNavCount(bothNav.side)).toBe(9)
 
     const dualClientKind = resolveCabinetKind(baseUser(['master', 'client']), {
       orgs,
@@ -285,6 +273,6 @@ describe('navForCabinet', () => {
     })
     const dualClientNav = navForCabinet(dualClientKind, (f) => canFeatureFromCaps(bothCaps, f))
     expect(dualClientKind).toBe('client')
-    expect(topLevelNavCount(dualClientNav.side)).toBe(7)
+    expect(topLevelNavCount(dualClientNav.side)).toBe(6)
   })
 })

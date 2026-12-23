@@ -137,7 +137,20 @@ beforeEach(() => {
             location_city: 'Красноярск',
           },
           {
+            id: 'a3',
+            service_name: 'Укладка',
+            status: 'completed',
+            starts_at: wallTimeInTimezoneToUtcIso(y, m, d, 9, 0, 0, tz),
+            ends_at: startsAt,
+            price_minor: 300000,
+            client_display_name: 'Ольга Синицына',
+            master_display_name: 'Анна Смирнова',
+            location_timezone: tz,
+            location_city: 'Красноярск',
+          },
+          {
             id: 'a2',
+            branch_id: 'b1',
             service_name: 'Окрашивание',
             status: 'pending_confirmation',
             starts_at: pendingAt,
@@ -175,13 +188,32 @@ describe('OwnerStartPage', () => {
     await waitFor(() => expect(screen.getByText('Мария К.')).toBeInTheDocument())
     expect(screen.getByText(/Стрижка · Анна/)).toBeInTheDocument()
     expect(screen.getByText(/записи ждут подтверждения|запись ждёт подтверждения/)).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: /Открыть расписание/ })).toHaveAttribute('href', '/calendar')
+    expect(screen.getByRole('link', { name: /Открыть расписание/ })).toHaveAttribute('href', '/calendar?view=week')
+    expect(screen.getByRole('link', { name: /Все записи/ })).toHaveAttribute('href', '/calendar?view=week&scope=salon')
     expect(screen.getByRole('link', { name: 'Команда' })).toHaveAttribute('href', '/staff')
     expect(screen.getByRole('link', { name: 'Финансы' })).toHaveAttribute('href', '/reports')
-	expect(screen.getByRole('link', { name: 'Склад' })).toHaveAttribute('href', '/inventory')
+    expect(screen.getByRole('link', { name: 'Склад' })).toHaveAttribute('href', '/inventory')
     expect(screen.getByRole('link', { name: 'Настройки салона' })).toHaveAttribute('href', '/salon/settings')
     expect(screen.queryByText(/Кабинет/i)).toBeNull()
-    expect(screen.getByText(/2\s?000\s?₽/)).toBeInTheDocument()
+    // Only completed visits count towards revenue, even when confirmed visits have a price.
+    expect(screen.getByRole('region', { name: 'Показатели дня' })).toHaveTextContent(/3\s?000\s?₽/)
+  })
+
+  it('links to pending requests beyond the home schedule and excludes other branches', async () => {
+    mockedRequest.mockImplementation(async (path: string) => {
+      if (!path.startsWith('/v1/calendar/appointments')) return { items: [] }
+      const params = new URL(path, 'https://salon.test').searchParams
+      if (params.get('status') !== 'pending_confirmation') return { items: [] }
+      expect(params.get('organization_id')).toBe('org1')
+      expect(params.get('branch_id')).toBe('b1')
+      const later = new Date(Date.now() + 40 * 86400000).toISOString()
+      expect(Date.parse(params.get('to')!)).toBeGreaterThan(Date.parse(later))
+      return { items: ['b1', 'b2'].map(branch_id => ({ id: branch_id, branch_id, status: 'pending_confirmation', starts_at: later })) }
+    })
+    renderPage()
+    const link = await screen.findByRole('link', { name: '1 запись ждёт подтверждения' })
+    expect(link).toHaveAttribute('href', '/calendar?panel=pending')
+    expect(screen.getByText('На этот день записей нет')).toBeInTheDocument()
   })
 
   it('lets the owner pick another day in the week strip', async () => {

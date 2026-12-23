@@ -1,9 +1,28 @@
 package store
 
 import (
+	"github.com/google/uuid"
 	"strings"
 	"testing"
 )
+
+func TestKnowledgeWhereCombinesSheetAndRelationalFilters(t *testing.T) {
+	sku := "epica professional\x1f91022"
+	id := uuid.New()
+	where, args, next := knowledgeWhere(KnowledgeListFilter{
+		PublishedOnly: true, PaletteOnly: true, Brands: []string{"50%_"},
+		ProductIDs: []uuid.UUID{id}, ProductKeys: []string{sku},
+		ProductCategoryIDs: []uuid.UUID{uuid.New()}, CategoryProductKeys: []string{sku}, CategoryProductIDs: []uuid.UUID{id},
+	})
+	for _, bit := range []string{"published = TRUE", "shadeCode", "knowledge_article_categories", "knowledge_article_products", "ka.product_id IS NULL", "substring(ka.content"} {
+		if !strings.Contains(where, bit) {
+			t.Fatalf("missing %s: %s", bit, where)
+		}
+	}
+	if next != len(args)+1 || len(args) != 6 || strings.Contains(where, "%!") || args[0].([]string)[0] != `50\%\_` {
+		t.Fatalf("bad query parameters: %s %#v", where, args)
+	}
+}
 
 // A search for "50%" or "a_b" must look for that text, not act as a LIKE wildcard.
 func TestKnowledgeWhereEscapesLikeWildcards(t *testing.T) {

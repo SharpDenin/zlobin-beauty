@@ -530,7 +530,14 @@ func (s *Service) ListStock(ctx context.Context, actor, locationID uuid.UUID) ([
 	if err != nil {
 		return nil, apperr.Internal(err)
 	}
-	incoming, _ := s.store.IncomingByProduct(ctx, loc.OrganizationID)
+	rows, err := s.store.IncomingRemainingByLocation(ctx, loc.OrganizationID, locationID)
+	if err != nil {
+		return nil, apperr.Internal(err)
+	}
+	incoming := make(map[uuid.UUID]float64, len(rows))
+	for _, row := range rows {
+		incoming[row.ProductID] = row.Qty
+	}
 	for i := range items {
 		items[i].QtyIncoming = incoming[items[i].ProductID]
 	}
@@ -1022,11 +1029,7 @@ func (s *Service) CreateSupplierOrder(ctx context.Context, actor uuid.UUID, in C
 			return nil, nil, apperr.Internal(err)
 		}
 		if existing != nil {
-			items, err := s.OrderItems(ctx, existing.ID)
-			if err != nil {
-				return nil, nil, err
-			}
-			return existing, items, nil
+			return s.GetSupplierOrder(ctx, actor, existing.ID)
 		}
 	}
 
@@ -1037,7 +1040,7 @@ func (s *Service) CreateSupplierOrder(ctx context.Context, actor uuid.UUID, in C
 	if loc.OrganizationID != in.BuyerOrgID {
 		return nil, nil, apperr.Validation("location does not belong to buyer organization")
 	}
-	if err := s.requireMembership(ctx, in.BuyerOrgID, actor, "owner", "admin", "master"); err != nil {
+	if err := s.requireOrderBuyer(ctx, actor, in.BuyerOrgID, loc); err != nil {
 		return nil, nil, err
 	}
 
@@ -1100,11 +1103,7 @@ func (s *Service) CreateSupplierOrder(ctx context.Context, actor uuid.UUID, in C
 				return nil, nil, apperr.Internal(gerr)
 			}
 			if existing != nil {
-				items, ierr := s.OrderItems(ctx, existing.ID)
-				if ierr != nil {
-					return nil, nil, ierr
-				}
-				return existing, items, nil
+				return s.GetSupplierOrder(ctx, actor, existing.ID)
 			}
 		}
 		return nil, nil, typedOrInternal(err)
@@ -1120,13 +1119,18 @@ type builtOrderItems struct {
 // buildOrderItems validates products and snapshots prices/names using int64 line totals.
 func buildOrderItems(supplierOrgID uuid.UUID, inputs []OrderItemInput, loadProduct func(uuid.UUID) (*domain.Product, error)) (*builtOrderItems, error) {
 	items := make([]domain.SupplierOrderItem, 0, len(inputs))
-	var subtotal int64
+	// Receipts and their idempotency keys identify a line by product ID.
+	lineByProduct := make(map[uuid.UUID]int, len(inputs))
 	for _, it := range inputs {
 		if it.ProductID == uuid.Nil {
 			return nil, apperr.Validation("item product_id is required")
 		}
 		if it.QtyOrdered <= 0 {
 			return nil, apperr.Validation("item qty must be positive")
+		}
+		if n, ok := lineByProduct[it.ProductID]; ok {
+			items[n].QtyOrdered += it.QtyOrdered
+			continue
 		}
 		p, err := loadProduct(it.ProductID)
 		if err != nil {
@@ -1138,11 +1142,15 @@ func buildOrderItems(supplierOrgID uuid.UUID, inputs []OrderItemInput, loadProdu
 			}
 			return nil, apperr.Validation("product must be published and for_sale")
 		}
-		subtotal += domain.LineTotalMinor(it.QtyOrdered, p.PriceMinor)
+		lineByProduct[it.ProductID] = len(items)
 		items = append(items, domain.SupplierOrderItem{
 			ID: ids.New(), ProductID: it.ProductID, QtyOrdered: it.QtyOrdered,
 			PriceMinor: p.PriceMinor, ProductName: p.Name, ProductSKU: p.SKU,
 		})
+	}
+	var subtotal int64
+	for _, line := range items {
+		subtotal += domain.LineTotalMinor(line.QtyOrdered, line.PriceMinor)
 	}
 	return &builtOrderItems{Items: items, SubtotalMinor: subtotal}, nil
 }
@@ -1169,8 +1177,8 @@ func (s *Service) validateDestinationBranch(ctx context.Context, branchID uuid.U
 		return apperr.Internal(fmt.Errorf("branch lookup status %d: %s", resp.StatusCode, string(body)))
 	}
 	var out struct {
-		Published     bool `json:"published"`
-		PickupEnabled bool `json:"pickup_enabled"`
+		Published     bool  `json:"published"`
+		PickupEnabled bool  `json:"pickup_enabled"`
 		Active        *bool `json:"active"`
 	}
 	if err := json.Unmarshal(body, &out); err != nil {
@@ -1246,10 +1254,14 @@ func (s *Service) requireSalonPickupAccess(ctx context.Context, actor, branchID 
 }
 
 func (s *Service) ListSupplierOrders(ctx context.Context, actor, orgID uuid.UUID, asSupplier bool) ([]domain.SupplierOrder, error) {
-	if err := s.requireAnyMembership(ctx, orgID, actor); err != nil {
+	if asSupplier {
+		if err := s.requireAnyMembership(ctx, orgID, actor); err != nil {
+			return nil, err
+		}
+	} else if err := s.requireBuyer(ctx, orgID, actor); err != nil {
 		return nil, err
 	}
-	items, err := s.store.ListOrders(ctx, orgID, asSupplier)
+	items, err := s.store.ListOrders(ctx, orgID, actor, asSupplier)
 	if err != nil {
 		return nil, apperr.Internal(err)
 	}
@@ -1299,7 +1311,11 @@ func (s *Service) GetSupplierOrder(ctx context.Context, actor, orderID uuid.UUID
 }
 
 func (s *Service) requireOrderAccess(ctx context.Context, actor uuid.UUID, o *domain.SupplierOrder) error {
-	if err := s.requireAnyMembership(ctx, o.BuyerOrgID, actor); err == nil {
+	loc, err := s.getLocationOrErr(ctx, o.LocationID)
+	if err != nil {
+		return err
+	}
+	if err := s.requireOrderBuyer(ctx, actor, o.BuyerOrgID, loc); err == nil {
 		return nil
 	}
 	return s.requireAnyMembership(ctx, o.SupplierOrgID, actor)
@@ -1311,12 +1327,13 @@ func (s *Service) TransitionSupplierOrder(ctx context.Context, actor, orderID uu
 	if err != nil {
 		return nil, err
 	}
-	if !domain.CanTransitionOrder(o.Status, toStatus) {
-		return nil, apperr.Conflict("invalid status transition from " + o.Status + " to " + toStatus)
-	}
 	switch toStatus {
 	case domain.OrderStatusCancelled:
-		if err := s.requireMembership(ctx, o.BuyerOrgID, actor, "owner", "admin", "master"); err != nil {
+		loc, err := s.getLocationOrErr(ctx, o.LocationID)
+		if err != nil {
+			return nil, err
+		}
+		if err := s.requireOrderBuyer(ctx, actor, o.BuyerOrgID, loc); err != nil {
 			return nil, err
 		}
 	default:
@@ -1324,13 +1341,14 @@ func (s *Service) TransitionSupplierOrder(ctx context.Context, actor, orderID uu
 			return nil, err
 		}
 	}
-	now := s.now().UTC()
-	if toStatus == domain.OrderStatusCancelled {
-		if err := s.releaseOrderStock(ctx, actor, o); err != nil {
-			return nil, err
-		}
+	if !domain.CanTransitionOrder(o.Status, toStatus) {
+		return nil, apperr.Conflict("invalid status transition from " + o.Status + " to " + toStatus)
 	}
-	if err := s.store.UpdateOrderStatus(ctx, orderID, toStatus, now, estimatedDeliveryAt); err != nil {
+	now := s.now().UTC()
+	if toStatus == domain.OrderStatusCompleted && o.DestinationBranchID != nil {
+		return nil, apperr.Conflict("finish the scheduled delivery instead")
+	}
+	if err := s.store.UpdateOrderStatus(ctx, *o, actor, toStatus, now, estimatedDeliveryAt); err != nil {
 		if ae, ok := apperr.As(err); ok {
 			return nil, ae
 		}
@@ -1358,9 +1376,10 @@ func (s *Service) maybePrepareDelivery(ctx context.Context, o *domain.SupplierOr
 	if !domain.CanTransitionDelivery(d.Status, domain.DeliveryStatusPreparing) {
 		return nil
 	}
+	previous := d.Status
 	d.Status = domain.DeliveryStatusPreparing
 	d.UpdatedAt = now
-	return s.store.UpdateDelivery(ctx, *d)
+	return s.store.UpdateDelivery(ctx, *d, previous)
 }
 
 func (s *Service) ConfirmSupplierOrder(ctx context.Context, actor, orderID uuid.UUID) (*domain.SupplierOrder, error) {
@@ -1450,6 +1469,7 @@ func (s *Service) ScheduleOrderDelivery(ctx context.Context, actor, orderID uuid
 		return nil, apperr.Validation("window_end must be after window_start")
 	}
 	now := s.now().UTC()
+	previous := d.Status
 	d.Status = domain.DeliveryStatusScheduled
 	d.WindowStart = in.WindowStart
 	d.WindowEnd = in.WindowEnd
@@ -1470,7 +1490,7 @@ func (s *Service) ScheduleOrderDelivery(ctx context.Context, actor, orderID uuid
 		d.TrackingCode = t
 	}
 	d.UpdatedAt = now
-	if err := s.store.UpdateDelivery(ctx, *d); err != nil {
+	if err := s.store.UpdateDelivery(ctx, *d, previous); err != nil {
 		if ae, ok := apperr.As(err); ok {
 			return nil, ae
 		}
@@ -1516,12 +1536,7 @@ func (s *Service) TransitionOrderDelivery(ctx context.Context, actor, orderID uu
 
 	now := s.now().UTC()
 	if toStatus == domain.DeliveryStatusDelivered {
-		// Ship reserved stock first: a shortage must block "delivered" instead of
-		// leaving a completed order with stock still on the supplier shelf.
-		if err := s.shipOrderStock(ctx, actor, o); err != nil {
-			return nil, typedOrInternal(err)
-		}
-		if err := s.store.CompleteDelivery(ctx, d.ID, o.ID, now, now); err != nil {
+		if err := s.store.CompleteDelivery(ctx, d.ID, *o, actor, now); err != nil {
 			return nil, typedOrInternal(err)
 		}
 		d.Status = domain.DeliveryStatusDelivered
@@ -1530,9 +1545,10 @@ func (s *Service) TransitionOrderDelivery(ctx context.Context, actor, orderID uu
 		return d, nil
 	}
 
+	previous := d.Status
 	d.Status = toStatus
 	d.UpdatedAt = now
-	if err := s.store.UpdateDelivery(ctx, *d); err != nil {
+	if err := s.store.UpdateDelivery(ctx, *d, previous); err != nil {
 		if ae, ok := apperr.As(err); ok {
 			return nil, ae
 		}

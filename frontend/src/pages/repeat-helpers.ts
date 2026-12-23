@@ -15,6 +15,7 @@ export type RepeatRequirement = {
 }
 
 export type RepeatPreview = {
+  organization_id?: string
   can_repeat: boolean
   availability_status?: string
   source_appointment_id: string

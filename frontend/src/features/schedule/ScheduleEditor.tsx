@@ -47,6 +47,8 @@ type Props = {
    */
   targetMasterUserId?: string
   targetOrganizationId?: string
+  /** Calendar location may differ from the organization/branch selected in the shell. */
+  location?: { timezone: string; organizationId?: string; branchId?: string }
   onSaved?: () => void
 }
 
@@ -57,14 +59,15 @@ export function ScheduleEditor({
   embedded = false,
   targetMasterUserId,
   targetOrganizationId,
+  location,
   onSaved,
 }: Props) {
   const { accessToken, user } = useAuth()
   const cabinet = useCabinet()
   const qc = useQueryClient()
-  const orgId = targetOrganizationId || cabinet.selectedOrg?.organization.id
-  const branch = cabinet.selectedBranch
-  const salonTz = resolveServiceTimezone(branch?.timezone, branch?.city)
+  const orgId = targetOrganizationId ?? (location ? location.organizationId : cabinet.selectedOrg?.organization.id)
+  const branchId = location ? location.branchId : cabinet.selectedBranch?.id
+  const salonTz = location?.timezone ?? resolveServiceTimezone(cabinet.selectedBranch?.timezone, cabinet.selectedBranch?.city)
   const staffTarget =
     Boolean(targetMasterUserId && targetOrganizationId && targetMasterUserId !== user?.id)
   const [mode, setMode] = useState<'chair' | 'onsite' | 'percentage'>('chair')
@@ -213,7 +216,7 @@ export function ScheduleEditor({
       }
       if (mode === 'percentage') {
         body.organization_id = orgId
-        body.branch_id = branch?.id
+        body.branch_id = branchId
         body.percentage_rate = Number(rate)
       }
       return apiRequest('/v1/me/work-mode-intervals', { method: 'POST', token: accessToken, body })

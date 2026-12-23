@@ -30,7 +30,9 @@ export type NavLink = {
   to: string
   label: string
   end?: boolean
-  /** Nested destinations under a group. Top-level count excludes children. */
+  /** Contextual routes that belong to this section without getting their own menu row. */
+  alsoActive?: string[]
+  /** Platform administration retains its existing groups. */
   children?: NavLink[]
 }
 
@@ -38,7 +40,7 @@ export type NavLink = {
 export function flattenNavLinks(links: NavLink[]): NavLink[] {
   const out: NavLink[] = []
   for (const l of links) {
-    out.push({ to: l.to, label: l.label, end: l.end })
+    out.push({ to: l.to, label: l.label, end: l.end, alsoActive: l.alsoActive })
     if (l.children?.length) out.push(...flattenNavLinks(l.children))
   }
   return out
@@ -50,7 +52,7 @@ export function navHasPath(links: NavLink[], to: string): boolean {
 
 /** Top-level items only (groups count as one). */
 export function topLevelNavCount(links: NavLink[]): number {
-  return links.filter((l) => l.to !== '/more').length
+  return links.length
 }
 
 export type MasterProfile = {
@@ -126,8 +128,6 @@ type CabinetState = {
   setSelectedBranchId: (id: string) => void
   ready: boolean
   can: (feature: CabinetFeature) => boolean
-  primary: NavLink[]
-  secondary: NavLink[]
   side: NavLink[]
 }
 
@@ -238,7 +238,9 @@ export function resolveCabinetKind(
   if (caps.isSupplier) return 'supplier'
   if (caps.isSupplierRep) return 'supplier_rep'
 
-  if (mode === 'client' && caps.isClient) {
+  // Without master access, 'client' is the provider's fallback, not an explicit
+  // mode switch. Owners and admins still need their membership-backed shell.
+  if (mode === 'client' && caps.isClient && caps.isMaster) {
     return 'client'
   }
 
@@ -354,7 +356,8 @@ function canFeature(kind: CabinetKind, feature: CabinetFeature) {
     case 'clients':
       return kind !== 'client' && kind !== 'supplier' && kind !== 'supplier_rep'
     case 'services':
-      return kind !== 'client' && kind !== 'supplier' && kind !== 'supplier_rep' && kind !== 'salon_admin'
+      // Portfolio/services are master surfaces; owners reach them only with a master profile (actionCan).
+      return kind === 'private_master' || kind === 'chair_master' || kind === 'mobile_master' || kind === 'salon_employee'
     case 'location':
       return kind === 'chair_master' || kind === 'mobile_master' || kind === 'salon_employee' || ownerLike
     case 'pickup_orders':
@@ -368,17 +371,18 @@ export function navForCabinet(
   kind: CabinetKind,
   /** When set, owner/admin action links follow membership-backed can() instead of kind alone. */
   actionCan?: (feature: CabinetFeature) => boolean,
-): { primary: NavLink[]; secondary: NavLink[]; side: NavLink[] } {
+): { side: NavLink[] } {
   const check = (feature: CabinetFeature) => (actionCan ? actionCan(feature) : canFeature(kind, feature))
+  const home: NavLink = { to: '/', label: 'Главная', end: true }
+  const messages: NavLink = { to: '/messages', label: 'Сообщения', alsoActive: ['/contacts'] }
+  const knowledge: NavLink = { to: '/knowledge', label: 'Справочник', alsoActive: ['/masterclasses'] }
+  const settings: NavLink = { to: '/settings', label: 'Настройки', alsoActive: ['/profile', '/notifications'] }
   if (kind === 'platform_admin') {
-    const primary: NavLink[] = [
+    return { side: [
       { to: '/admin', label: 'Сводка', end: true },
       { to: '/admin/users', label: 'Пользователи' },
       { to: '/admin/migrations', label: 'Переносы' },
       { to: '/admin/organizations', label: 'Организации' },
-      { to: '/more', label: 'Ещё' },
-    ]
-    const secondary: NavLink[] = [
       {
         to: '/admin/masters',
         label: 'Каталог',
@@ -399,216 +403,49 @@ export function navForCabinet(
           { to: '/admin/disputes', label: 'Споры' },
         ],
       },
-      { to: '/admin/knowledge', label: 'База знаний' },
+      { to: '/admin/knowledge', label: 'Справочник' },
       { to: '/admin/audit', label: 'Журнал' },
-    ]
-    return { primary, secondary, side: [...primary.filter((l) => l.to !== '/more'), ...secondary] }
+      settings,
+    ] }
   }
   if (kind === 'supplier') {
-    const primary: NavLink[] = [
-      { to: '/', label: 'Главная', end: true },
-      { to: '/supplier/products', label: 'Товары' },
-      { to: '/warehouse', label: 'Склад' },
-      { to: '/more', label: 'Ещё' },
-    ]
-    const secondary: NavLink[] = [
-      {
-        to: '/supplier',
-        label: 'Компания',
-        children: [
-          { to: '/supplier', label: 'Профиль компании' },
-          { to: '/supplier/team', label: 'Команда' },
-          { to: '/supplier/recurring', label: 'Регулярные' },
-        ],
-      },
-      {
-        to: '/supplier/orders',
-        label: 'Заказы',
-        children: [
-          { to: '/supplier/orders', label: 'Заказы B2B' },
-          { to: '/supplier/client-orders', label: 'Заказы клиентов' },
-        ],
-      },
-      { to: '/supplier/analytics', label: 'Аналитика' },
-      {
-        to: '/messages',
-        label: 'Общение',
-        children: [
-          { to: '/messages', label: 'Сообщения' },
-          { to: '/contacts', label: 'Контакты' },
-        ],
-      },
-      { to: '/knowledge', label: 'База знаний' },
-    ]
-    return { primary, secondary, side: [...primary.filter((l) => l.to !== '/more'), ...secondary] }
+    return { side: [
+      { ...home, alsoActive: ['/supplier'] },
+      { to: '/supplier/products', label: 'Каталог', alsoActive: ['/warehouse'] },
+      { to: '/supplier/orders', label: 'Входящие заказы', alsoActive: ['/supplier/client-orders', '/supplier/recurring'] },
+      messages,
+      knowledge,
+      settings,
+    ] }
   }
   if (kind === 'supplier_rep') {
-    const primary: NavLink[] = [
-      { to: '/', label: 'Главная', end: true },
-      { to: '/rep', label: 'Сегодня' },
-      { to: '/more', label: 'Ещё' },
-    ]
-    const secondary: NavLink[] = [
-      { to: '/rep/finance', label: 'Деньги' },
-      { to: '/calendar', label: 'Календарь' },
-      {
-        to: '/messages',
-        label: 'Общение',
-        children: [
-          { to: '/messages', label: 'Сообщения' },
-          { to: '/contacts', label: 'Контакты' },
-        ],
-      },
-      { to: '/rep/analytics', label: 'Аналитика' },
-      { to: '/warehouse', label: 'Склад' },
-    ]
-    return { primary, secondary, side: [...primary.filter((l) => l.to !== '/more'), ...secondary] }
+    return { side: [{ ...home, alsoActive: ['/rep'] }, messages, settings] }
   }
   if (kind === 'client') {
-    const primary: NavLink[] = [
-      { to: '/', label: 'Главная', end: true },
-      { to: '/search', label: 'Поиск мастера' },
-      {
-        to: '/shop',
-        label: 'Магазин',
-        children: [
-          { to: '/shop', label: 'Каталог' },
-          { to: '/shop/cart', label: 'Корзина' },
-          { to: '/orders', label: 'Мои заказы' },
-        ],
-      },
-      { to: '/appointments', label: 'Записи' },
-      { to: '/more', label: 'Ещё' },
-    ]
-    const secondary: NavLink[] = [
-      {
-        to: '/messages',
-        label: 'Общение',
-        children: [
-          { to: '/messages', label: 'Сообщения' },
-          { to: '/contacts', label: 'Контакты' },
-        ],
-      },
-      { to: '/models', label: 'Модели' },
-      { to: '/consultations', label: 'Консультации' },
-    ]
-    return { primary, secondary, side: [...primary.filter((l) => l.to !== '/more'), ...secondary] }
+    return { side: [
+      home,
+      { to: '/search', label: 'Найти мастера', alsoActive: ['/masters'] },
+      { to: '/my-appointments', label: 'Мои записи', alsoActive: ['/appointments'] },
+      messages,
+      { to: '/shop', label: 'Домашний уход', alsoActive: ['/orders'] },
+      settings,
+    ] }
   }
 
-  const ownerHome = kind === 'salon_owner' || kind === 'chain_owner' || kind === 'salon_admin'
-  const primary: NavLink[] = [
-    { to: '/', label: ownerHome ? 'Обзор' : 'Сегодня', end: true },
-    {
-      to: '/calendar',
-      label: ownerHome ? 'Расписание' : 'Календарь',
-      children: [
-        { to: '/calendar', label: ownerHome ? 'Расписание' : 'Календарь' },
-        { to: '/calendar?panel=schedule', label: 'График' },
-      ],
-    },
-    { to: '/appointments', label: 'Записи' },
-    { to: '/more', label: 'Ещё' },
-  ]
-
-  const secondary: NavLink[] = [
-    {
-      to: '/messages',
-      label: 'Общение',
-      children: [
-        { to: '/messages', label: 'Сообщения' },
-        { to: '/contacts', label: 'Контакты' },
-      ],
-    },
-  ]
-
-  const clientChildren: NavLink[] = []
-  if (check('clients')) clientChildren.push({ to: '/clients', label: 'Список' })
-  clientChildren.push({ to: '/consultations', label: 'Консультации' })
-  if (check('clients')) clientChildren.push({ to: '/clients/invite', label: 'Пригласить клиента' })
-  if (clientChildren.length) {
-    secondary.push({
-      to: clientChildren[0].to,
-      label: 'Клиенты',
-      children: clientChildren,
-    })
+  const side: NavLink[] = [home]
+  if (check('calendar')) side.push({ to: '/calendar', label: 'Календарь', alsoActive: ['/appointments'] })
+  if (check('clients')) side.push({ to: '/clients', label: 'Клиенты', alsoActive: ['/consultations'] })
+  side.push(messages)
+  if (check('services')) side.push({ to: '/portfolio', label: 'Портфолио' })
+  if (check('staff')) side.push({ to: '/salon', label: 'Салон', alsoActive: ['/staff', '/reports'] })
+  if (check('cosmetics')) {
+    side.push({ to: '/inventory', label: 'Склад', alsoActive: ['/cosmetics', '/pickup-orders'] })
+  } else if (check('pickup_orders')) {
+    side.push({ to: '/pickup-orders', label: 'Склад' })
   }
-
-  const practiceChildren: NavLink[] = [
-    { to: '/portfolio', label: 'Портфолио' },
-    { to: '/masterclasses', label: 'Обучение' },
-    { to: '/models', label: 'Модели' },
-  ]
-  secondary.push({ to: '/portfolio', label: 'Практика', children: practiceChildren })
-
-  if (check('cosmetics') || check('pickup_orders')) {
-    const stockChildren: NavLink[] = []
-    if (check('cosmetics')) {
-      stockChildren.push({ to: '/cosmetics', label: 'Косметика' })
-      stockChildren.push({ to: '/inventory', label: 'Мой склад' })
-      stockChildren.push({ to: '/inventory/receipts', label: 'На приёмке' })
-    }
-    if (check('pickup_orders')) stockChildren.push({ to: '/pickup-orders', label: 'Выдача заказов' })
-    secondary.push({ to: stockChildren[0].to, label: 'Склад', children: stockChildren })
-  }
-
-  if (check('knowledge')) secondary.push({ to: '/knowledge', label: 'База знаний' })
-
-  const salonChildren: NavLink[] = []
-  if (check('staff')) {
-    salonChildren.push({ to: '/staff', label: 'Команда' })
-    salonChildren.push({ to: '/staff?invite=1', label: 'Пригласить мастера' })
-  }
-  if (check('salon_settings')) salonChildren.push({ to: '/salon/settings', label: 'Настройки салона' })
-  salonChildren.push({ to: '/chairs', label: 'Коворкинг рабочего места' })
-  if (kind === 'chain_owner' || kind === 'salon_owner') {
-    salonChildren.push({ to: '/settings/salons', label: 'Мои салоны' })
-    salonChildren.push({ to: '/master', label: 'Профиль мастера' })
-  } else if (kind === 'chair_master' || kind === 'mobile_master') {
-    salonChildren.push({ to: '/master', label: 'Салон' })
-  } else {
-    salonChildren.push({ to: '/master', label: 'Профиль мастера' })
-  }
-  if (check('services')) salonChildren.push({ to: '/services', label: 'Услуги' })
-  if (kind === 'private_master' || kind === 'chair_master' || kind === 'mobile_master' || kind === 'salon_employee') {
-    salonChildren.push({ to: '/dashboard', label: 'Рабочий стол' })
-  }
-  secondary.push({
-    to: salonChildren[0]?.to ?? '/master',
-    label: 'Салон',
-    children: salonChildren,
-  })
-
-  if (check('reports')) secondary.push({ to: '/reports', label: 'Аналитика' })
-
-  // Settings / Profile live in the More account header — not duplicated as nav rows.
-  return { primary, secondary, side: [...primary.filter((l) => l.to !== '/more'), ...secondary] }
-}
-
-export function applyNavOrder(links: NavLink[], order: string[]): NavLink[] {
-  if (!order.length) return links
-  const more = links.filter((l) => l.to === '/more')
-  const rest = links.filter((l) => l.to !== '/more')
-  const byTo = new Map(rest.map((l) => [l.to, l] as const))
-  const out: NavLink[] = []
-  for (const to of order) {
-    const item = byTo.get(to)
-    if (item) {
-      out.push(item)
-      byTo.delete(to)
-    }
-  }
-  for (const item of rest) {
-    if (byTo.has(item.to)) out.push(item)
-  }
-  return [...out, ...more]
-}
-
-export function moveNavPath(order: string[], from: number, to: number): string[] {
-  if (from === to || from < 0 || to < 0 || from >= order.length || to >= order.length) return order
-  const next = [...order]
-  const [item] = next.splice(from, 1)
-  next.splice(to, 0, item)
-  return next
+  if (check('knowledge')) side.push(knowledge)
+  side.push(settings)
+  return { side }
 }
 
 function emptyCapabilities(): UserCapabilities {
@@ -654,7 +491,7 @@ export function CabinetProvider({ children }: { children: ReactNode }) {
   )
 
   // REG-03: master UI mode only when real master capabilities exist (not owner membership alone).
-  const canUseMasterMode = capabilities.isMaster || capabilities.isPlatformAdmin
+  const canUseMasterMode = capabilities.isMaster && !capabilities.isPlatformAdmin
 
   const [modePref, setModePref] = usePreference<InteractionMode | ''>(INTERACTION_MODE_PREF_KEY, '')
   const interactionMode: InteractionMode = (() => {
@@ -674,29 +511,26 @@ export function CabinetProvider({ children }: { children: ReactNode }) {
     interactionMode,
   })
   const actionCan = (feature: CabinetFeature) => canFeatureFromCaps(capabilities, feature)
-  const nav = navForCabinet(kind, actionCan)
-  const [navOrder] = usePreference<string[]>('nav.order', [])
-  const side = applyNavOrder(nav.side, navOrder)
-  const primaryTargets = new Set(nav.primary.map((l) => l.to))
-  const primary = [
-    ...side.filter((l) => primaryTargets.has(l.to) && l.to !== '/more'),
-    ...nav.primary.filter((l) => l.to === '/more'),
-  ]
-  const secondary = side.filter((l) => l.to !== '/more')
+  const { side } = navForCabinet(kind, actionCan)
   const [selectedOrgId, setSelectedOrgId] = useState(() => (typeof localStorage !== 'undefined' ? localStorage.getItem(ORG_KEY) : null))
   const [selectedBranchId, setSelectedBranchId] = useState(() => (typeof localStorage !== 'undefined' ? localStorage.getItem(BRANCH_KEY) : null))
 
   const selectedOrg = useMemo(() => {
-    return orgItems.find((o) => o.organization.id === selectedOrgId) ?? orgItems[0] ?? null
-  }, [orgItems, selectedOrgId])
+    const managedContext = kind === 'salon_owner' || kind === 'chain_owner' || kind === 'salon_admin'
+    const managed = salonOrgs(orgItems).filter((o) => o.roles.some((role) => ['owner', 'admin'].includes(role.toLowerCase())))
+    const options = managedContext && managed.length ? managed : orgItems
+    return options.find((o) => o.organization.id === selectedOrgId) ?? options[0] ?? null
+  }, [kind, orgItems, selectedOrgId])
 
   const selectedBranch = useMemo(() => {
     const branches = selectedOrg?.branches ?? []
-    return branches.find((b) => b.id === selectedBranchId) ?? branches[0] ?? null
+    return branches.find((b) => b.id === selectedBranchId && b.active !== false)
+      ?? branches.find((b) => b.active !== false)
+      ?? null
   }, [selectedOrg, selectedBranchId])
 
   const needsMaster = Boolean(accessToken && (user?.roles.includes('master') || user?.roles.includes('salon_admin')))
-  const ready = !needsMaster || masterQ.isFetched
+  const ready = (!accessToken || orgs.isFetched) && (!needsMaster || masterQ.isFetched)
 
   const workTypes = capabilities.workFormats
   const workType = master?.work_type || workTypes[0]
@@ -727,8 +561,6 @@ export function CabinetProvider({ children }: { children: ReactNode }) {
     ready,
     // ACL-facing features follow capabilities, not the temporary UI mode.
     can: (feature) => canFeatureFromCaps(capabilities, feature),
-    primary,
-    secondary,
     side,
   }
 
@@ -755,8 +587,6 @@ export function useCabinet() {
       setSelectedBranchId: () => undefined,
       ready: true,
       can: () => false,
-      primary: navForCabinet('client').primary,
-      secondary: [] as NavLink[],
       side: navForCabinet('client').side,
     }
   }

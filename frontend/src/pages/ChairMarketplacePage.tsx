@@ -1,13 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useMemo, useState } from 'react'
-import { apiRequest } from '@/shared/api/client'
+import { useState } from 'react'
+import { ApiError, apiRequest } from '@/shared/api/client'
 import { formatUserError } from '@/shared/lib/app-error'
 import { EmptyState } from '@/shared/ui/EmptyState'
 import { ErrorBanner } from '@/shared/ui/ErrorBanner'
 import { toast } from '@/shared/ui/Toast'
 import { useAuth } from '@/features/auth/AuthProvider'
 import { datetimeLocalToIso } from '@/shared/lib/time'
-import { useCabinet } from '@/shared/lib/cabinet'
 import { MediaImage } from '@/shared/ui/MediaImage'
 import {
   LEASE_LABELS,
@@ -22,6 +21,8 @@ type BranchInfo = {
   name: string
   city?: string
   address_line?: string
+  timezone?: string
+  photo_media_id?: string | null
   facilities?: Record<string, boolean>
   facilities_other?: string
   consumables?: {
@@ -34,6 +35,8 @@ type BranchInfo = {
     custom?: string[]
   }
 }
+
+type MarketplaceOffer = SalonChair & { branch: BranchInfo }
 
 const FACILITY_LABELS: Record<string, string> = {
   restroom: 'Санузел',
@@ -54,66 +57,59 @@ const CONSUMABLE_LABELS: Record<string, string> = {
 }
 
 export function ChairMarketplacePage() {
-  const { accessToken } = useAuth()
-  const cabinet = useCabinet()
-  const ownOrgIds = new Set(cabinet.orgs.map((o) => o.organization.id))
+  const { accessToken, user } = useAuth()
   const qc = useQueryClient()
   const [start, setStart] = useState('')
   const [end, setEnd] = useState('')
   const [selected, setSelected] = useState<string | null>(null)
   const [kindFilter, setKindFilter] = useState<'' | SpaceKind>('')
   const [error, setError] = useState<string | null>(null)
-  const tz = 'Asia/Krasnoyarsk'
 
   const chairs = useQuery({
-    queryKey: ['chair-marketplace', kindFilter],
-    queryFn: () =>
-      apiRequest<{ items: SalonChair[] }>(
+    queryKey: ['chair-marketplace', user?.id, kindFilter],
+    queryFn: async ({ signal }) => {
+      const data = await apiRequest<{ items: MarketplaceOffer[] }>(
         `/v1/chairs/marketplace${kindFilter ? `?space_kind=${kindFilter}` : ''}`,
-        { token: accessToken },
-      ),
+        { token: accessToken, signal },
+      )
+      if (data.items.some((item) => item.branch?.id !== item.branch_id)) throw new Error('Missing coworking branch data')
+      return data
+    },
     enabled: Boolean(accessToken),
+    staleTime: 0,
   })
   const leases = useQuery({
-    queryKey: ['my-chair-leases'],
-    queryFn: () => apiRequest<{ items: ChairLease[] }>('/v1/me/chair-leases', { token: accessToken }),
+    queryKey: ['my-chair-leases', user?.id],
+    queryFn: ({ signal }) => apiRequest<{ items: ChairLease[] }>('/v1/me/chair-leases', { token: accessToken, signal }),
     enabled: Boolean(accessToken),
   })
 
-  const listed = (chairs.data?.items ?? []).filter((c) => !ownOrgIds.has(c.organization_id))
-  const branchIds = useMemo(() => [...new Set(listed.map((c) => c.branch_id))], [listed])
-
-  const branches = useQuery({
-    queryKey: ['marketplace-branches', branchIds.join(',')],
-    queryFn: async () => {
-      const entries = await Promise.all(
-        branchIds.map(async (id) => {
-          try {
-            const b = await apiRequest<BranchInfo>(`/v1/branches/${id}`, { token: accessToken })
-            return [id, b] as const
-          } catch {
-            return [id, null] as const
-          }
-        }),
-      )
-      return Object.fromEntries(entries) as Record<string, BranchInfo | null>
-    },
-    enabled: Boolean(accessToken && branchIds.length),
-  })
+  const checking = chairs.isPending || (chairs.isFetching && !chairs.isFetchedAfterMount)
+  const listed = chairs.isSuccess && !checking ? chairs.data.items : []
+  const selectedOffer = listed.find((c) => c.id === selected)
 
   const request = useMutation({
-    mutationFn: () => apiRequest(`/v1/chairs/${selected}/leases`, {
-      method: 'POST',
-      token: accessToken,
-      body: { starts_at: datetimeLocalToIso(start, tz), ends_at: datetimeLocalToIso(end, tz) },
-    }),
+    mutationFn: (offer: MarketplaceOffer) => {
+      const tz = offer.branch.timezone || 'Asia/Krasnoyarsk'
+      return apiRequest(`/v1/chairs/${offer.id}/leases`, {
+        method: 'POST',
+        token: accessToken,
+        body: { starts_at: datetimeLocalToIso(start, tz), ends_at: datetimeLocalToIso(end, tz) },
+      })
+    },
     onSuccess: () => {
       setError(null)
       setSelected(null)
       toast.success('Запрос аренды отправлен')
       void qc.invalidateQueries({ queryKey: ['my-chair-leases'] })
     },
-    onError: (e) => setError(formatUserError(e, 'Не удалось отправить запрос')),
+    onError: (e) => {
+      setError(formatUserError(e, 'Не удалось отправить запрос'))
+      if (e instanceof ApiError && (e.status === 404 || e.code === 'chair_own_salon_lease')) {
+        setSelected(null)
+        void qc.invalidateQueries({ queryKey: ['chair-marketplace'] })
+      }
+    },
   })
 
   const cancelLease = useMutation({
@@ -135,61 +131,68 @@ export function ChairMarketplacePage() {
       </p>
       <div className="segmented" role="radiogroup" aria-label="Фильтр типа">
         <label className={kindFilter === '' ? 'is-active' : ''}>
-          <input type="radio" checked={kindFilter === ''} onChange={() => setKindFilter('')} />
+          <input type="radio" name="marketplace-kind" checked={kindFilter === ''} onChange={() => setKindFilter('')} />
           Все
         </label>
         <label className={kindFilter === 'chair' ? 'is-active' : ''}>
-          <input type="radio" checked={kindFilter === 'chair'} onChange={() => setKindFilter('chair')} />
+          <input type="radio" name="marketplace-kind" checked={kindFilter === 'chair'} onChange={() => setKindFilter('chair')} />
           Места
         </label>
         <label className={kindFilter === 'cabinet' ? 'is-active' : ''}>
-          <input type="radio" checked={kindFilter === 'cabinet'} onChange={() => setKindFilter('cabinet')} />
+          <input type="radio" name="marketplace-kind" checked={kindFilter === 'cabinet'} onChange={() => setKindFilter('cabinet')} />
           Кабинеты
         </label>
       </div>
       {error && <ErrorBanner error={error} />}
-      {!chairs.isLoading && listed.length === 0 && (
+      {checking && <div className="state-box" role="status">Загружаем витрину…</div>}
+      {chairs.isError && (
+        <div className="stack-sm">
+          <ErrorBanner error="Не удалось загрузить витрину коворкинга" />
+          <button className="btn btn-secondary" type="button" disabled={chairs.isFetching} onClick={() => void chairs.refetch()}>Повторить</button>
+        </div>
+      )}
+      {chairs.isSuccess && !checking && listed.length === 0 && (
         <EmptyState
           title="Нет доступных предложений"
-          text="Сейчас в витрине нет чужих мест. Свои публикует владелец в настройках салона после заполнения коворкинга филиала."
+          text="Пока нет опубликованных предложений от других салонов."
         />
       )}
       {listed.map((c) => {
-        const branch = branches.data?.[c.branch_id]
-        const facilityBits = Object.entries(branch?.facilities ?? {})
-          .filter(([, on]) => on)
-          .map(([k]) => FACILITY_LABELS[k] || k)
-        if (branch?.facilities_other) facilityBits.push(branch.facilities_other)
-        const cons = branch?.consumables
+        const branch = c.branch
+        const photo = c.photo_media_ids?.[0] || branch.photo_media_id
+        const facilityBits = Object.entries(FACILITY_LABELS)
+          .filter(([key]) => branch.facilities?.[key])
+          .map(([, label]) => label)
+        if (branch.facilities_other) facilityBits.push(branch.facilities_other)
+        const cons = branch.consumables
         const consumableBits = Object.entries(CONSUMABLE_LABELS)
           .filter(([k]) => Boolean(cons && (cons as Record<string, unknown>)[k]))
           .map(([, label]) => label)
         if (cons?.custom?.length) consumableBits.push(...cons.custom)
         return (
           <article key={c.id} className="card stack" data-testid="marketplace-chair">
-            {c.photo_media_ids?.[0] ? (
-              <MediaImage mediaId={c.photo_media_ids[0]} token={accessToken} alt={c.name} variant="cover" />
+            {photo ? (
+              <MediaImage mediaId={photo} token={accessToken} alt={c.name} variant="cover" />
             ) : null}
             <strong>{c.name}</strong>
             <p className="muted">{SPACE_KIND_LABELS[c.space_kind || 'chair']}</p>
-            {branch ? (
-              <p className="muted">
-                {branch.name}
-                {branch.city ? ` · ${branch.city}` : ''}
-                {branch.address_line ? `, ${branch.address_line}` : ''}
-              </p>
-            ) : null}
+            <p className="muted">
+              {branch.name}
+              {branch.city ? ` · ${branch.city}` : ''}
+              {branch.address_line ? `, ${branch.address_line}` : ''}
+            </p>
             {c.description && <p>{c.description}</p>}
             {c.rent_note && <p className="muted">{c.rent_note}</p>}
             {facilityBits.length ? <p className="muted">Помещение: {facilityBits.join(', ')}</p> : null}
             {consumableBits.length ? <p className="muted">Расходники: {consumableBits.join(', ')}</p> : null}
-            <button className="btn btn-primary" type="button" onClick={() => setSelected(c.id)}>Запросить аренду</button>
+            <button className="btn btn-primary" type="button" disabled={request.isPending} onClick={() => { setError(null); setSelected(c.id) }}>Запросить аренду</button>
           </article>
         )
       })}
-      {selected && (
+      {selectedOffer && (
         <section className="card stack" data-testid="lease-request-form">
           <h2>Период аренды</h2>
+          <p className="muted">{selectedOffer.name} · время филиала</p>
           <div className="field">
             <label htmlFor="lease-start">Начало</label>
             <input id="lease-start" type="datetime-local" value={start} onChange={(e) => setStart(e.target.value)} />
@@ -203,14 +206,22 @@ export function ChairMarketplacePage() {
             type="button"
             data-testid="submit-lease"
             disabled={request.isPending || !start || !end}
-            onClick={() => request.mutate()}
+            onClick={() => request.mutate(selectedOffer)}
           >
             Отправить запрос
           </button>
         </section>
       )}
       <h2>Мои аренды</h2>
-      {(leases.data?.items ?? []).map((l) => (
+      {leases.isPending && <div className="state-box" role="status">Загружаем аренды…</div>}
+      {leases.isError && (
+        <div className="stack-sm">
+          <ErrorBanner error="Не удалось загрузить ваши аренды" />
+          <button className="btn btn-secondary" type="button" disabled={leases.isFetching} onClick={() => void leases.refetch()}>Повторить</button>
+        </div>
+      )}
+      {leases.isSuccess && !leases.data.items?.length && <p className="muted">У вас пока нет аренд.</p>}
+      {leases.isSuccess && (leases.data.items ?? []).map((l) => (
         <article key={l.id} className="card stack" data-testid="my-lease">
           <strong>{l.chair?.name || 'Место'}</strong>
           <p>{LEASE_LABELS[l.status] || l.status}</p>

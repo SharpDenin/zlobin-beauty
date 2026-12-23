@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -13,8 +14,17 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/zlobin/zlobin-beauty/backend/services/organizations/internal/domain"
+	"github.com/zlobin/zlobin-beauty/backend/services/organizations/internal/store"
 	"github.com/zlobin/zlobin-beauty/backend/shared/apperr"
 	"github.com/zlobin/zlobin-beauty/backend/shared/ids"
+)
+
+const (
+	branchCloseWorkTimeout = 45 * time.Second
+	// A running claim outlives its bounded work context so a crashed worker
+	// can be retried without overlapping a live attempt.
+	branchCloseClaimTimeout = time.Minute
+	branchCloseInterrupted  = "Закрытие было прервано. Повторите попытку."
 )
 
 // BranchClosePreflight gathers counts and blockers without mutating state.
@@ -23,6 +33,28 @@ func (s *Service) BranchClosePreflight(ctx context.Context, actor, branchID uuid
 	if err != nil {
 		return nil, err
 	}
+	latest, err := s.store.LatestBranchCloseJob(ctx, branchID)
+	if err != nil {
+		return nil, apperr.Internal(err)
+	}
+	activeCount, err := s.store.CountActiveBranches(ctx, org.ID)
+	if err != nil {
+		return nil, apperr.Internal(err)
+	}
+	return s.branchClosePreflight(ctx, b, org, latest, activeCount)
+}
+
+func (s *Service) branchCloseJobStatus(job *domain.BranchCloseJob) string {
+	if job == nil {
+		return ""
+	}
+	if job.Status == domain.BranchCloseRunning && !job.UpdatedAt.After(s.now().Add(-branchCloseClaimTimeout)) {
+		return domain.BranchCloseFailed
+	}
+	return job.Status
+}
+
+func (s *Service) branchClosePreflight(ctx context.Context, b *domain.Branch, org *domain.Organization, latest *domain.BranchCloseJob, activeCount int) (*domain.BranchClosePreflight, error) {
 	out := &domain.BranchClosePreflight{
 		BranchID:         b.ID,
 		BranchName:       b.Name,
@@ -32,12 +64,14 @@ func (s *Service) BranchClosePreflight(ctx context.Context, actor, branchID uuid
 		AlreadyClosed:    !b.Active,
 		Blockers:         []domain.BranchCloseBlocker{},
 	}
-	latest, _ := s.store.LatestBranchCloseJob(ctx, branchID)
 	if latest != nil {
 		id := latest.ID
 		out.LatestJobID = &id
-		out.LatestJobStatus = latest.Status
+		out.LatestJobStatus = s.branchCloseJobStatus(latest)
 		out.LatestJobError = latest.ErrorMessage
+		if latest.Status == domain.BranchCloseRunning && out.LatestJobStatus == domain.BranchCloseFailed {
+			out.LatestJobError = branchCloseInterrupted
+		}
 		if latest.Status == domain.BranchCloseCompleted {
 			out.CompletedJobID = &id
 			out.ContactPhone = latest.ContactPhone
@@ -50,33 +84,34 @@ func (s *Service) BranchClosePreflight(ctx context.Context, actor, branchID uuid
 			out.ContactDisplay = contactDisplay(latest.ContactPhone, latest.ContactSource)
 			return out, nil
 		}
-		if latest.Status == domain.BranchCloseRunning {
-			out.CanClose = false
+		if out.LatestJobStatus == domain.BranchCloseRunning {
 			out.ContactPhone = latest.ContactPhone
 			out.ContactSource = latest.ContactSource
 			out.ContactDisplay = contactDisplay(latest.ContactPhone, latest.ContactSource)
 			out.FutureAppointments = latest.FutureAppointments
 			out.MastersAffected = latest.MastersAffected
+			out.LastActiveBranch = latest.LastActiveBranch
+			out.WillUnpublishOrg = out.LastActiveBranch && org.Published
 			return out, nil
 		}
 	}
-
-	activeCount, err := s.store.CountActiveBranches(ctx, org.ID)
-	if err != nil {
-		return nil, apperr.Internal(err)
+	if !b.Active && latest == nil {
+		return out, nil
 	}
-	out.LastActiveBranch = b.Active && activeCount <= 1
+	out.LastActiveBranch = activeCount == 0 || (b.Active && activeCount == 1)
 	out.WillUnpublishOrg = out.LastActiveBranch && org.Published
 
-	phone, source := s.resolveCloseContact(ctx, org.ID, b)
-	if latest != nil && (latest.ContactPhone != "" || latest.ContactSource != "") {
+	var phone, source string
+	if latest != nil && (!b.Active || latest.ContactPhone != "" || latest.ContactSource != "") {
 		phone, source = latest.ContactPhone, latest.ContactSource
+	} else {
+		phone, source = s.resolveCloseContact(ctx, org.ID, b)
 	}
 	out.ContactPhone = phone
 	out.ContactSource = source
 	out.ContactDisplay = contactDisplay(phone, source)
 
-	booking, err := s.fetchBookingCloseStats(ctx, branchID, org.ID)
+	booking, err := s.fetchBookingCloseStats(ctx, b.ID, org.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -85,14 +120,13 @@ func (s *Service) BranchClosePreflight(ctx context.Context, actor, branchID uuid
 	out.MastersPrivatePath = booking.MastersPrivatePath
 	out.MastersUnlinkOnly = booking.MastersUnlinkOnly
 
-	blockers, err := s.fetchCommerceBlockers(ctx, branchID)
+	blockers, err := s.fetchCommerceBlockers(ctx, b.ID)
 	if err != nil {
 		return nil, err
 	}
-	out.Blockers = append(blockers, bookingLeaseBlockers(booking)...)
-	canResumeFailed := !b.Active && latest != nil &&
-		(latest.Status == domain.BranchCloseFailed || latest.Status == domain.BranchCloseBlocked)
-	out.CanClose = len(out.Blockers) == 0 && (b.Active || canResumeFailed)
+	out.Blockers = append(out.Blockers, blockers...)
+	out.Blockers = append(out.Blockers, bookingLeaseBlockers(booking)...)
+	out.CanClose = len(out.Blockers) == 0 && org.Status != domain.OrganizationStatusClosed
 	return out, nil
 }
 
@@ -102,112 +136,79 @@ func (s *Service) CloseBranch(ctx context.Context, actor, branchID uuid.UUID) (*
 	if err != nil {
 		return nil, err
 	}
-	if running, _ := s.store.RunningBranchCloseJob(ctx, branchID); running != nil {
-		return running, nil
+	latest, err := s.store.LatestBranchCloseJob(ctx, branchID)
+	if err != nil {
+		return nil, apperr.Internal(err)
 	}
-	latest, _ := s.store.LatestBranchCloseJob(ctx, branchID)
-	if latest != nil && latest.Status == domain.BranchCloseCompleted {
+	switch s.branchCloseJobStatus(latest) {
+	case domain.BranchCloseCompleted, domain.BranchCloseRunning:
 		return latest, nil
 	}
-
-	pre, err := s.BranchClosePreflight(ctx, actor, branchID)
+	if !b.Active && latest == nil {
+		return nil, apperr.Conflict("branch is already inactive")
+	}
+	activeCount, err := s.store.CountActiveBranches(ctx, org.ID)
+	if err != nil {
+		return nil, apperr.Internal(err)
+	}
+	pre, err := s.branchClosePreflight(ctx, b, org, latest, activeCount)
 	if err != nil {
 		return nil, err
 	}
-	// Already inactive: resume failed orchestration or record idempotent completion.
-	if !b.Active {
-		job := domain.BranchCloseJob{
-			ID: ids.New(), BranchID: b.ID, OrganizationID: org.ID, ActorUserID: actor,
-			Status: domain.BranchCloseRunning, ContactPhone: pre.ContactPhone, ContactSource: pre.ContactSource,
-			FutureAppointments: pre.FutureAppointments, MastersAffected: pre.MastersAffected,
-			LastActiveBranch: pre.LastActiveBranch, BlockersJSON: json.RawMessage(`[]`),
-			CreatedAt: s.now().UTC(), UpdatedAt: s.now().UTC(), ResultJSON: json.RawMessage(`{}`),
-		}
-		if latest != nil && (latest.ContactPhone != "" || latest.ContactSource != "") {
-			job.ContactPhone = latest.ContactPhone
-			job.ContactSource = latest.ContactSource
-		}
-		if err := s.store.InsertBranchCloseJob(ctx, job); err != nil {
-			if running, _ := s.store.RunningBranchCloseJob(ctx, branchID); running != nil {
-				return running, nil
-			}
-			return nil, apperr.Internal(err)
-		}
-		return s.finishBranchClose(ctx, &job, org, b, true)
-	}
 
-	now := s.now().UTC()
+	workCtx, cancel := context.WithTimeout(ctx, branchCloseWorkTimeout)
+	defer cancel()
+	now := s.now().UTC().Truncate(time.Microsecond)
 	blockersRaw, _ := json.Marshal(pre.Blockers)
-	job := domain.BranchCloseJob{
+	proposed := domain.BranchCloseJob{
 		ID: ids.New(), BranchID: b.ID, OrganizationID: org.ID, ActorUserID: actor,
 		Status: domain.BranchCloseRunning, ContactPhone: pre.ContactPhone, ContactSource: pre.ContactSource,
 		FutureAppointments: pre.FutureAppointments, MastersAffected: pre.MastersAffected,
-		LastActiveBranch: pre.LastActiveBranch, BlockersJSON: blockersRaw,
-		CreatedAt: now, UpdatedAt: now, ResultJSON: json.RawMessage(`{}`),
+		BlockersJSON: blockersRaw,
+		CreatedAt:    now, UpdatedAt: now, ResultJSON: json.RawMessage(`{}`),
 	}
 	if len(pre.Blockers) > 0 {
-		job.Status = domain.BranchCloseBlocked
-		job.ErrorMessage = "есть незавершённые операции, мешающие закрытию"
-		job.CompletedAt = &now
-		if err := s.store.InsertBranchCloseJob(ctx, job); err != nil {
-			return nil, apperr.Internal(err)
-		}
-		return &job, apperr.Conflict("branch close blocked by unfinished operations").WithDetails(map[string]any{
+		proposed.Status = domain.BranchCloseBlocked
+		proposed.ErrorMessage = "есть незавершённые операции, мешающие закрытию"
+	}
+	job, claimed, err := s.store.ClaimBranchClose(workCtx, proposed, now.Add(-branchCloseClaimTimeout))
+	if errors.Is(err, store.ErrBranchAlreadyInactive) || errors.Is(err, store.ErrOrganizationAlreadyClosed) {
+		return nil, apperr.Conflict(err.Error())
+	}
+	if err != nil {
+		return nil, apperr.Internal(err)
+	}
+	if !claimed {
+		return job, nil
+	}
+	if job.Status == domain.BranchCloseBlocked {
+		return job, apperr.Conflict("branch close blocked by unfinished operations").WithDetails(map[string]any{
 			"job_id": job.ID.String(), "blockers": pre.Blockers,
 		})
 	}
-	if err := s.store.InsertBranchCloseJob(ctx, job); err != nil {
-		if running, _ := s.store.RunningBranchCloseJob(ctx, branchID); running != nil {
-			return running, nil
-		}
-		return nil, apperr.Internal(err)
-	}
-
-	// Freeze immediately so new bookings cannot attach to this branch.
-	if _, err := s.store.TryBeginBranchClose(ctx, branchID, now); err != nil {
-		job.Status = domain.BranchCloseFailed
-		job.ErrorMessage = "не удалось деактивировать филиал"
-		job.UpdatedAt = s.now().UTC()
-		job.CompletedAt = &job.UpdatedAt
-		_ = s.store.UpdateBranchCloseJob(ctx, job)
-		return &job, apperr.Internal(err)
-	}
-	return s.finishBranchClose(ctx, &job, org, b, pre.LastActiveBranch)
+	return s.finishBranchClose(workCtx, job, b)
 }
 
-func (s *Service) finishBranchClose(ctx context.Context, job *domain.BranchCloseJob, org *domain.Organization, b *domain.Branch, lastActive bool) (*domain.BranchCloseJob, error) {
-	cancelRes, err := s.postBookingClose(ctx, b.ID, org.ID, job.ID, job.ContactPhone, job.ContactSource, b.Name)
-	if err != nil {
-		job.Status = domain.BranchCloseFailed
-		job.ErrorMessage = "ошибка отмены записей: " + err.Error()
-		job.UpdatedAt = s.now().UTC()
-		job.CompletedAt = &job.UpdatedAt
-		_ = s.store.UpdateBranchCloseJob(ctx, *job)
-		return job, apperr.Internal(err)
-	}
-
-	if err := s.postMarketplaceClose(ctx, b.ID, org.ID, cancelRes.PrivateMasterUserIDs, cancelRes.UnlinkMasterUserIDs); err != nil {
-		job.Status = domain.BranchCloseFailed
-		job.ErrorMessage = "ошибка обновления мастеров: " + err.Error()
-		job.UpdatedAt = s.now().UTC()
-		job.CompletedAt = &job.UpdatedAt
-		_ = s.store.UpdateBranchCloseJob(ctx, *job)
-		return job, apperr.Internal(err)
-	}
-
-	orgUnpublished := false
-	if lastActive && org.Published {
-		org.Published = false
-		org.UpdatedAt = s.now().UTC()
-		if err := s.store.UpdateOrg(ctx, *org); err != nil {
-			job.Status = domain.BranchCloseFailed
-			job.ErrorMessage = "не удалось снять салон с публикации"
-			job.UpdatedAt = s.now().UTC()
-			job.CompletedAt = &job.UpdatedAt
-			_ = s.store.UpdateBranchCloseJob(ctx, *job)
-			return job, apperr.Internal(err)
+func (s *Service) finishBranchClose(ctx context.Context, job *domain.BranchCloseJob, b *domain.Branch) (*domain.BranchCloseJob, error) {
+	var cancelRes bookingCloseResult
+	if len(job.BookingResultJSON) != 0 {
+		if err := json.Unmarshal(job.BookingResultJSON, &cancelRes); err != nil {
+			return s.failBranchClose(ctx, job, "не удалось прочитать результат отмены записей", err)
 		}
-		orgUnpublished = true
+	} else {
+		res, err := s.postBookingClose(ctx, b.ID, b.OrganizationID, job.ID, job.ContactPhone, job.ContactSource, b.Name)
+		if err != nil {
+			return s.failBranchClose(ctx, job, "ошибка отмены записей", err)
+		}
+		cancelRes = *res
+		raw, _ := json.Marshal(res)
+		if err := s.store.SaveBranchBookingResult(ctx, job, raw); err != nil {
+			return s.failBranchClose(ctx, job, "не удалось сохранить результат отмены записей", err)
+		}
+	}
+
+	if err := s.postMarketplaceClose(ctx, b.ID, b.OrganizationID, cancelRes.PrivateMasterUserIDs, cancelRes.UnlinkMasterUserIDs); err != nil {
+		return s.failBranchClose(ctx, job, "ошибка обновления мастеров", err)
 	}
 
 	result, _ := json.Marshal(map[string]any{
@@ -218,16 +219,24 @@ func (s *Service) finishBranchClose(ctx context.Context, job *domain.BranchClose
 		"intervals_cleared":      cancelRes.IntervalsCleared,
 		"occurrences_cancelled":  cancelRes.OccurrencesCancelled,
 	})
-	done := s.now().UTC()
-	job.Status = domain.BranchCloseCompleted
-	job.OrgUnpublished = orgUnpublished
-	job.ResultJSON = result
-	job.UpdatedAt = done
-	job.CompletedAt = &done
-	if err := s.store.UpdateBranchCloseJob(ctx, *job); err != nil {
-		return nil, apperr.Internal(err)
+	if err := s.store.CompleteBranchClose(ctx, job, result, s.now().UTC()); err != nil {
+		return s.failBranchClose(ctx, job, "не удалось завершить закрытие филиала", err)
 	}
 	return job, nil
+}
+
+func (s *Service) failBranchClose(ctx context.Context, job *domain.BranchCloseJob, message string, cause error) (*domain.BranchCloseJob, error) {
+	// Closing can fail because the caller disconnected. Record the failure
+	// with a separate bounded context so an ordinary retry can still resume it.
+	failCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	now := s.now().UTC()
+	if err := s.store.FailBranchClose(failCtx, job, message, now); err != nil {
+		cause = errors.Join(cause, fmt.Errorf("record branch close failure: %w", err))
+	}
+	job.Status, job.ErrorMessage, job.UpdatedAt, job.CompletedAt = domain.BranchCloseFailed, message, now, &now
+	return job, apperr.Internal(fmt.Errorf("%s (branch %s, job %s): %w", message, job.BranchID, job.ID, cause)).
+		WithDetails(map[string]any{"job_id": job.ID.String()})
 }
 
 func (s *Service) GetBranchCloseJob(ctx context.Context, actor, jobID uuid.UUID) (*domain.BranchCloseJob, error) {
@@ -240,6 +249,9 @@ func (s *Service) GetBranchCloseJob(ctx context.Context, actor, jobID uuid.UUID)
 	}
 	if err := s.requireOwnerAdmin(ctx, job.OrganizationID, actor); err != nil {
 		return nil, err
+	}
+	if status := s.branchCloseJobStatus(job); status != job.Status {
+		job.Status, job.ErrorMessage = status, branchCloseInterrupted
 	}
 	return job, nil
 }
@@ -357,21 +369,21 @@ func (s *Service) identityPhone(ctx context.Context, userID uuid.UUID) string {
 }
 
 type bookingCloseStats struct {
-	FutureAppointments int      `json:"future_appointments"`
-	MastersAffected    int      `json:"masters_affected"`
-	MastersPrivatePath int      `json:"masters_private_path"`
-	MastersUnlinkOnly  int      `json:"masters_unlink_only"`
-	ActiveLeases       int      `json:"active_leases"`
-	RequestedLeases    int      `json:"requested_leases"`
+	FutureAppointments int `json:"future_appointments"`
+	MastersAffected    int `json:"masters_affected"`
+	MastersPrivatePath int `json:"masters_private_path"`
+	MastersUnlinkOnly  int `json:"masters_unlink_only"`
+	ActiveLeases       int `json:"active_leases"`
+	RequestedLeases    int `json:"requested_leases"`
 }
 
 type bookingCloseResult struct {
-	CancelledCount         int         `json:"cancelled_count"`
-	PrivateMasterUserIDs   []uuid.UUID `json:"private_master_user_ids"`
-	UnlinkMasterUserIDs    []uuid.UUID `json:"unlink_master_user_ids"`
-	ChairsDeactivated      int         `json:"chairs_deactivated"`
-	IntervalsCleared       int         `json:"intervals_cleared"`
-	OccurrencesCancelled   int         `json:"occurrences_cancelled"`
+	CancelledCount       int         `json:"cancelled_count"`
+	PrivateMasterUserIDs []uuid.UUID `json:"private_master_user_ids"`
+	UnlinkMasterUserIDs  []uuid.UUID `json:"unlink_master_user_ids"`
+	ChairsDeactivated    int         `json:"chairs_deactivated"`
+	IntervalsCleared     int         `json:"intervals_cleared"`
+	OccurrencesCancelled int         `json:"occurrences_cancelled"`
 }
 
 func (s *Service) fetchBookingCloseStats(ctx context.Context, branchID, orgID uuid.UUID) (*bookingCloseStats, error) {
@@ -472,36 +484,21 @@ func (s *Service) postBookingClose(ctx context.Context, branchID, orgID, jobID u
 		return nil, err
 	}
 	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("status %d: %s", resp.StatusCode, string(body))
-	}
-	var out struct {
-		CancelledCount       int      `json:"cancelled_count"`
-		PrivateMasterUserIDs []string `json:"private_master_user_ids"`
-		UnlinkMasterUserIDs  []string `json:"unlink_master_user_ids"`
-		ChairsDeactivated    int      `json:"chairs_deactivated"`
-		IntervalsCleared     int      `json:"intervals_cleared"`
-		OccurrencesCancelled int      `json:"occurrences_cancelled"`
-	}
-	if err := json.Unmarshal(body, &out); err != nil {
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
 		return nil, err
 	}
-	res := &bookingCloseResult{
-		CancelledCount: out.CancelledCount, ChairsDeactivated: out.ChairsDeactivated,
-		IntervalsCleared: out.IntervalsCleared, OccurrencesCancelled: out.OccurrencesCancelled,
+	if resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("booking close status %d: %s", resp.StatusCode, string(body))
 	}
-	for _, id := range out.PrivateMasterUserIDs {
-		if u, err := uuid.Parse(id); err == nil {
-			res.PrivateMasterUserIDs = append(res.PrivateMasterUserIDs, u)
-		}
+	var out *bookingCloseResult
+	if err := json.Unmarshal(body, &out); err != nil {
+		return nil, fmt.Errorf("decode booking close result: %w", err)
 	}
-	for _, id := range out.UnlinkMasterUserIDs {
-		if u, err := uuid.Parse(id); err == nil {
-			res.UnlinkMasterUserIDs = append(res.UnlinkMasterUserIDs, u)
-		}
+	if out == nil {
+		return nil, errors.New("booking close result is null")
 	}
-	return res, nil
+	return out, nil
 }
 
 func (s *Service) postMarketplaceClose(ctx context.Context, branchID, orgID uuid.UUID, privateIDs, unlinkIDs []uuid.UUID) error {
@@ -517,9 +514,9 @@ func (s *Service) postMarketplaceClose(ctx context.Context, branchID, orgID uuid
 		unlink = append(unlink, id.String())
 	}
 	payload, _ := json.Marshal(map[string]any{
-		"organization_id":          orgID.String(),
-		"private_master_user_ids":  priv,
-		"unlink_master_user_ids":   unlink,
+		"organization_id":         orgID.String(),
+		"private_master_user_ids": priv,
+		"unlink_master_user_ids":  unlink,
 	})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.marketplaceURL+"/v1/internal/branches/"+branchID.String()+"/close", bytes.NewReader(payload))
 	if err != nil {
@@ -534,15 +531,25 @@ func (s *Service) postMarketplaceClose(ctx context.Context, branchID, orgID uuid
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
-		return fmt.Errorf("status %d: %s", resp.StatusCode, string(body))
+		return fmt.Errorf("marketplace close status %d: %s", resp.StatusCode, string(body))
 	}
 	return nil
 }
 
-// OrgClosePreflight aggregates blockers across all active branches of a salon.
+// OrgClosePreflight includes branches frozen by an unfinished close, not just
+// branches that are still active.
 func (s *Service) OrgClosePreflight(ctx context.Context, actor, orgID uuid.UUID) (*domain.OrgClosePreflight, error) {
 	if err := s.requireOwnerAdmin(ctx, orgID, actor); err != nil {
-		return nil, err
+		if ae, ok := apperr.As(err); !ok || ae.Code != apperr.CodeForbidden {
+			return nil, err
+		}
+		receipt, lookupErr := s.store.OrganizationCloseReceipt(ctx, orgID, &actor)
+		if lookupErr != nil {
+			return nil, apperr.Internal(lookupErr)
+		}
+		if receipt == nil {
+			return nil, err
+		}
 	}
 	org, err := s.store.GetOrg(ctx, orgID)
 	if err != nil {
@@ -568,20 +575,33 @@ func (s *Service) OrgClosePreflight(ctx context.Context, actor, orgID uuid.UUID)
 	if err != nil {
 		return nil, apperr.Internal(err)
 	}
+	for _, b := range branches {
+		if b.Active {
+			out.ActiveBranches++
+		}
+	}
+
 	seenBlocker := map[string]domain.BranchCloseBlocker{}
 	for _, b := range branches {
-		if !b.Active {
+		latest, err := s.store.LatestBranchCloseJob(ctx, b.ID)
+		if err != nil {
+			return nil, apperr.Internal(err)
+		}
+		if !b.Active && (latest == nil || latest.Status == domain.BranchCloseCompleted) {
 			continue
 		}
-		out.ActiveBranches++
-		pre, err := s.BranchClosePreflight(ctx, actor, b.ID)
+		pre, err := s.branchClosePreflight(ctx, &b, org, latest, out.ActiveBranches)
 		if err != nil {
 			return nil, err
 		}
 		out.Branches = append(out.Branches, *pre)
 		out.FutureAppointments += pre.FutureAppointments
 		out.MastersAffected += pre.MastersAffected
-		for _, bl := range pre.Blockers {
+		blockers := pre.Blockers
+		if pre.LatestJobStatus == domain.BranchCloseRunning {
+			blockers = append(blockers, branchCloseInProgressBlocker())
+		}
+		for _, bl := range blockers {
 			key := bl.Code + "|" + bl.Href
 			if existing, ok := seenBlocker[key]; ok {
 				existing.Count += bl.Count
@@ -594,18 +614,34 @@ func (s *Service) OrgClosePreflight(ctx context.Context, actor, orgID uuid.UUID)
 	for _, bl := range seenBlocker {
 		out.Blockers = append(out.Blockers, bl)
 	}
-	sort.Slice(out.Blockers, func(i, j int) bool { return out.Blockers[i].Code < out.Blockers[j].Code })
+	sort.Slice(out.Blockers, func(i, j int) bool {
+		if out.Blockers[i].Code == out.Blockers[j].Code {
+			return out.Blockers[i].Href < out.Blockers[j].Href
+		}
+		return out.Blockers[i].Code < out.Blockers[j].Code
+	})
 	out.CanClose = len(out.Blockers) == 0
 	return out, nil
 }
 
-// CloseOrganization soft-closes the salon: closes all active branches, unpublishes, marks status closed.
+func branchCloseInProgressBlocker() domain.BranchCloseBlocker {
+	return domain.BranchCloseBlocker{Code: "branch_close_in_progress", Label: "Филиалы закрываются", Count: 1}
+}
+
+// CloseOrganization resumes any unfinished branch closes before soft-closing the salon.
 func (s *Service) CloseOrganization(ctx context.Context, actor, orgID uuid.UUID) (*domain.OrgCloseResult, error) {
 	pre, err := s.OrgClosePreflight(ctx, actor, orgID)
 	if err != nil {
 		return nil, err
 	}
 	if pre.AlreadyClosed {
+		receipt, err := s.store.OrganizationCloseReceipt(ctx, orgID, nil)
+		if err != nil {
+			return nil, apperr.Internal(err)
+		}
+		if receipt != nil {
+			return receipt, nil
+		}
 		return &domain.OrgCloseResult{
 			OrganizationID: orgID,
 			Status:         domain.OrganizationStatusClosed,
@@ -618,42 +654,36 @@ func (s *Service) CloseOrganization(ctx context.Context, actor, orgID uuid.UUID)
 		})
 	}
 
-	cancelled := 0
-	closed := 0
+	result := domain.OrgCloseResult{OrganizationID: orgID, Status: domain.OrganizationStatusClosed}
 	for _, b := range pre.Branches {
-		if !b.Active && b.AlreadyClosed {
-			continue
-		}
 		job, err := s.CloseBranch(ctx, actor, b.BranchID)
 		if err != nil {
 			return nil, err
 		}
-		if job != nil && job.Status == domain.BranchCloseCompleted {
-			closed++
-			if len(job.ResultJSON) > 0 {
-				var res map[string]any
-				if json.Unmarshal(job.ResultJSON, &res) == nil {
-					if n, ok := res["cancelled_appointments"].(float64); ok {
-						cancelled += int(n)
-					}
-				}
-			}
+		if job.Status != domain.BranchCloseCompleted {
+			return nil, apperr.Conflict("branch close is still in progress").WithDetails(map[string]any{
+				"job_id": job.ID.String(), "blockers": []domain.BranchCloseBlocker{branchCloseInProgressBlocker()},
+			})
 		}
+		result.BranchesClosed++
+		var counts struct {
+			CancelledAppointments int `json:"cancelled_appointments"`
+		}
+		if err := json.Unmarshal(job.ResultJSON, &counts); err != nil {
+			return nil, apperr.Internal(fmt.Errorf("decode branch close result %s: %w", job.ID, err))
+		}
+		result.CancelledAppointments += counts.CancelledAppointments
 	}
 
-	now := s.now().UTC()
-	if err := s.store.CloseOrganization(ctx, orgID, now); err != nil {
+	receipt, err := s.store.CloseOrganization(ctx, actor, result, s.now().UTC())
+	if errors.Is(err, store.ErrOrganizationBranchesPending) {
+		return nil, apperr.Conflict("organization still has branches pending closure")
+	}
+	if err != nil {
 		return nil, apperr.Internal(err)
 	}
-	if _, err := s.store.DeactivateMembershipsForOrg(ctx, orgID); err != nil {
-		return nil, apperr.Internal(err)
+	if receipt == nil {
+		return &result, nil // already closed without a receipt (legacy data)
 	}
-
-	return &domain.OrgCloseResult{
-		OrganizationID:        orgID,
-		Status:                domain.OrganizationStatusClosed,
-		Published:             false,
-		BranchesClosed:        closed,
-		CancelledAppointments: cancelled,
-	}, nil
+	return receipt, nil
 }

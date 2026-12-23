@@ -1,89 +1,112 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useMemo, useState } from 'react'
-import { Link, useLocation } from 'react-router-dom'
-import { MapContainer, TileLayer, CircleMarker, Polyline, Popup } from 'react-leaflet'
-import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis, BarChart, Bar } from 'recharts'
+import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useState, type ReactNode } from 'react'
+import { Link } from 'react-router-dom'
 import { apiRequest } from '@/shared/api/client'
-import { formatUserError } from '@/shared/lib/app-error'
 import { useAuth } from '@/features/auth/AuthProvider'
-import { formatMoney } from '@/shared/lib/money'
+import { fetchBranch, paymentMethodLabel, useSupplierOrg } from '@/shared/lib/commerce'
+import { formatOrderMoney } from '@/shared/lib/money'
 import { clientOrderLabel, statusBadgeClass } from '@/shared/lib/status'
-import { Hint } from '@/shared/ui/Hint'
-import { CalendarPage } from '@/pages/CalendarPage'
-import { CHART } from '@/shared/ui/chart-theme'
+import { AppIcon } from '@/shared/ui/AppIcon'
+import { EmptyState } from '@/shared/ui/EmptyState'
 import { ErrorBanner } from '@/shared/ui/ErrorBanner'
-import { useSupplierOrg } from '@/shared/lib/commerce'
-import 'leaflet/dist/leaflet.css'
+import { Modal } from '@/shared/ui/Modal'
+import { SearchField } from '@/shared/ui/SearchField'
+import './commercial-role.css'
 
 type Delivery = {
   id: string
+  order_number?: string
   status: string
   total_minor: number
   delivery_address: string
   delivery_comment: string
+  pickup_branch_id?: string | null
   payment_method?: string
   amount_collected_minor?: number
-  items: Array<{ product_id: string; product_name: string; brand: string; qty: number; price_minor: number }>
+  items: Array<{ product_id: string; product_name: string; qty: number; price_minor: number }>
 }
+
+type RepTask = {
+  id: string
+  title: string
+  status: string
+  branch_id?: string | null
+  due_at?: string | null
+  description?: string
+  expected_result?: string
+  result_comment?: string
+}
+
 type RouteStop = {
   id: string
   kind: string
-  latitude?: number | null
-  longitude?: number | null
   sort_order: number
-  km_from_prev?: number
   eta_at?: string | null
   window_start?: string | null
   window_end?: string | null
   deadline_at?: string | null
-  priority?: string
   status?: string
   salon_name?: string
   address_line?: string
   city?: string
 }
-type RouteItem = {
-  id: string
-  status: string
-  total_km?: number
-  total_minutes?: number
-  label?: string
-  provider?: string
-  stops?: RouteStop[] | number
+
+type RouteItem = { id: string; planned_date?: string; stops?: RouteStop[] | number }
+type Selection = { kind: 'salon' | 'task' | 'delivery' | 'stop'; id: string }
+
+const taskLabels: Record<string, string> = {
+  open: 'Новая',
+  overdue: 'Просрочена',
+  in_progress: 'В работе',
+  done: 'Выполнена',
+  completed: 'Выполнена',
+  cancelled: 'Отменена',
 }
-type Analytics = {
-  deliveries_today?: number
-  completed_today?: number
-  remaining_today?: number
-  collected_today_minor?: number
-  expected_today_minor?: number
-  collected_month_minor?: number
-  expected_month_minor?: number
-  orders_month?: number
-  completion_rate?: number
-  average_order_minor?: number
-  sales_dynamics?: Array<{ period: string; revenue_minor: number; collected_minor?: number; orders?: number }>
-  popular_products?: Array<{ product_id: string; name: string; revenue_minor: number }>
+
+const stopLabels: Record<string, string> = {
+  pending: 'Ожидает',
+  en_route: 'В пути',
+  arrived: 'На месте',
+  done: 'Выполнена',
+  completed: 'Выполнена',
+  failed: 'Не выполнена',
+  skipped: 'Пропущена',
+}
+
+const isActiveTask = ({ status }: RepTask) => status === 'open' || status === 'in_progress' || status === 'overdue'
+
+export function collectedMinor(input: string) {
+  const raw = input.trim()
+  if (!/^\d+(?:[.,]\d{1,2})?$/.test(raw)) return 0
+  const [whole, cents = ''] = raw.split(/[.,]/)
+  const value = Number(whole) * 100 + Number(cents.padEnd(2, '0'))
+  return Number.isSafeInteger(value) ? value : 0
+}
+
+function WorkList({ children }: { children: ReactNode[] }) {
+  const [expanded, setExpanded] = useState(false)
+  return <div className="stack-sm">
+    {expanded ? children : children.slice(0, 3)}
+    {children.length > 3 && <button className="btn btn-ghost" type="button" aria-expanded={expanded}
+      onClick={() => setExpanded(!expanded)}>{expanded ? 'Свернуть' : `Показать ещё · ${children.length - 3}`}</button>}
+  </div>
 }
 
 export function RepPage() {
   const { accessToken } = useAuth()
-  const loc = useLocation()
-  const section = loc.pathname.includes('/map') ? 'map'
-    : loc.pathname.includes('/finance') ? 'finance'
-      : loc.pathname.includes('/analytics') ? 'analytics'
-        : 'home'
-  const qc = useQueryClient()
-  const [error, setError] = useState<string | null>(null)
-  const [ok, setOk] = useState<string | null>(null)
-  const [activeId, setActiveId] = useState<string | null>(null)
-  const [note, setNote] = useState('')
-  const [collected, setCollected] = useState('')
-  const [paymentReceived, setPaymentReceived] = useState(false)
-  const [selectedStop, setSelectedStop] = useState<string | null>(null)
-
-  const { orgs, supplierOrgId } = useSupplierOrg()
-  const orgId = supplierOrgId
+  const [selection, setSelection] = useState<Selection | null>(null)
+  const [search, setSearch] = useState('')
+  const [deliveryNotice, setDeliveryNotice] = useState(false)
+  const { orgs, supplierOrgs } = useSupplierOrg()
+  const supplierOrg = supplierOrgs.find(({ roles }) => roles.includes('rep'))
+  const orgId = supplierOrg?.organization.id
+  const profile = useQuery({
+    queryKey: ['rep-profile', orgId],
+    queryFn: () => apiRequest<{ organization_id: string; salon_branch_ids?: string[] }>(
+      `/v1/me/representative?organization_id=${orgId}`, { token: accessToken }),
+    enabled: Boolean(accessToken && orgId),
+    retry: false,
+  })
   const deliveries = useQuery({
     queryKey: ['rep-deliveries', orgId],
     queryFn: () => apiRequest<{ items: Delivery[] }>(`/v1/commerce/rep/deliveries?organization_id=${orgId}`, { token: accessToken }),
@@ -91,418 +114,386 @@ export function RepPage() {
   })
   const tasks = useQuery({
     queryKey: ['rep-tasks', orgId],
-    queryFn: () => apiRequest<{ items: Array<{ id: string; title: string; status: string; priority?: string; due_at?: string }> }>(`/v1/organizations/${orgId}/tasks`, { token: accessToken }),
+    queryFn: () => apiRequest<{ items: RepTask[] }>(`/v1/organizations/${orgId}/tasks`, { token: accessToken }),
     enabled: Boolean(accessToken && orgId),
-  })
-  const myRep = useQuery({
-    queryKey: ['my-rep'],
-    queryFn: () => apiRequest<{ id: string }>(`/v1/me/representative`, { token: accessToken }),
-    enabled: Boolean(accessToken),
-    retry: false,
   })
   const routes = useQuery({
     queryKey: ['rep-routes', orgId],
     queryFn: () => apiRequest<{ items: RouteItem[] }>(`/v1/organizations/${orgId}/routes`, { token: accessToken }),
     enabled: Boolean(accessToken && orgId),
   })
-  const analytics = useQuery({
-    queryKey: ['rep-analytics', orgId],
-    queryFn: () => apiRequest<Analytics>(`/v1/commerce/rep/analytics?organization_id=${orgId}&period=month`, { token: accessToken }),
-    enabled: Boolean(accessToken && orgId),
+  const taskItems = tasks.data?.items ?? []
+  const deliveryItems = deliveries.data?.items ?? []
+  const activeTasks = taskItems.filter(isActiveTask).sort((a, b) => (a.due_at || 'z').localeCompare(b.due_at || 'z'))
+  const inDelivery = deliveryItems.filter((order) => order.status === 'in_delivery')
+  // Resolve only salons referenced by work already assigned to this representative.
+  const branchIds = [...new Set(
+    [...(profile.data?.organization_id === orgId ? profile.data?.salon_branch_ids ?? [] : []),
+      ...activeTasks.map((task) => task.branch_id), ...inDelivery.map((order) => order.pickup_branch_id)]
+      .filter((id): id is string => Boolean(id)),
+  )]
+  const branchQueries = useQueries({
+    queries: branchIds.map((id) => ({
+      queryKey: ['branch', id],
+      queryFn: () => fetchBranch(accessToken, id),
+      enabled: Boolean(accessToken),
+    })),
   })
+  const salons = branchQueries.flatMap(({ data }) => data ? [data] : [])
+  const branchError = profile.error ?? branchQueries.find((query) => query.isError)?.error
+  const salonsLoading = profile.isLoading || tasks.isLoading || deliveries.isLoading || branchQueries.some((query) => query.isLoading)
+  const salonQuery = search.trim().toLocaleLowerCase('ru-RU')
+  const visibleSalons = salons.filter((salon) => (
+    [salon.name, salon.city, salon.address_line].join(' ').toLocaleLowerCase('ru-RU').includes(salonQuery)
+  ))
+  const stops = (routes.data?.items ?? []).flatMap((route) => Array.isArray(route.stops)
+    ? route.stops.map((stop) => ({ ...stop, day: route.planned_date?.slice(0, 10) ?? '' })) : [])
+    .filter((stop) => !['done', 'completed', 'skipped', 'failed'].includes(stop.status ?? ''))
+    .sort((a, b) => a.day.localeCompare(b.day) || a.sort_order - b.sort_order)
 
-  const recommend = useMutation({
-    mutationFn: () =>
-      apiRequest(`/v1/organizations/${orgId}/routes/recommend`, {
-        token: accessToken,
-        body: {
-          representative_id: myRep.data?.id,
-          date: new Date().toISOString().slice(0, 10),
-          origin_lat: 56.010543,
-          origin_lng: 92.852576,
-          stops: (deliveries.data?.items ?? []).slice(0, 5).map((d, i) => {
-            const start = new Date()
-            start.setHours(11 + i, 30, 0, 0)
-            const end = new Date(start.getTime() + 40 * 60_000)
-            return {
-              kind: 'delivery',
-              priority: i === 0 ? 'high' : 'normal',
-              expected_duration_min: 20,
-              latitude: 56.010543 + i * 0.01,
-              longitude: 92.852576 + i * 0.012,
-              window_start: start.toISOString(),
-              window_end: end.toISOString(),
-              deadline_at: end.toISOString(),
-              note: d.delivery_address,
-            }
-          }),
-        },
-      }),
-    onSuccess: async () => {
-      setOk('Рекомендованный маршрут построен')
-      await qc.invalidateQueries({ queryKey: ['rep-routes'] })
-    },
-    onError: (e) => setError(formatUserError(e, 'Не удалось построить маршрут')),
-  })
+  const selectedSalon = selection?.kind === 'salon' ? salons.find((salon) => salon.id === selection.id) : undefined
+  const selectedTask = selection?.kind === 'task' ? taskItems.find((task) => task.id === selection.id) : undefined
+  const selectedDelivery = selection?.kind === 'delivery' ? deliveryItems.find((order) => order.id === selection.id) : undefined
+  const selectedStop = selection?.kind === 'stop' ? stops.find((stop) => stop.id === selection.id) : undefined
+  const closeDetails = () => setSelection(null)
+  const salonName = (id?: string | null) => salons.find((salon) => salon.id === id)?.name
 
-  const stopStatus = useMutation({
-    mutationFn: ({ id, status }: { id: string; status: string }) =>
-      apiRequest(`/v1/organizations/${orgId}/routes/stops/${id}/status`, { token: accessToken, body: { status } }),
-    onSuccess: async () => {
-      setOk('Статус остановки обновлён')
-      await qc.invalidateQueries({ queryKey: ['rep-routes'] })
-    },
-    onError: (e) => setError(formatUserError(e, 'Не удалось обновить остановку')),
-  })
-
-  const complete = useMutation({
-    mutationFn: (order: Delivery) =>
-      apiRequest(`/v1/commerce/rep/deliveries/${order.id}/complete`, {
-        token: accessToken,
-        body: {
-          items: order.items.map((it) => ({ product_id: it.product_id, qty_delivered: it.qty })),
-          note: note.trim(),
-          amount_collected_minor: Math.round((Number(collected) || 0) * 100),
-          payment_received: paymentReceived,
-        },
-      }),
-    onSuccess: async () => {
-      setOk('Доставка подтверждена')
-      setActiveId(null)
-      await qc.invalidateQueries({ queryKey: ['rep-deliveries'] })
-      await qc.invalidateQueries({ queryKey: ['rep-analytics'] })
-    },
-    onError: (e) => setError(formatUserError(e, 'Ошибка доставки')),
-  })
-
-  const pending = (deliveries.data?.items ?? []).filter((d) => d.status === 'in_delivery' || d.status === 'confirmed' || d.status === 'picking')
-  const toCollect = pending
-  const collectedToday = toCollect.reduce((s, d) => s + (d.amount_collected_minor ?? 0), 0)
-  const pendingToday = toCollect.reduce((s, d) => s + Math.max(0, d.total_minor - (d.amount_collected_minor ?? 0)), 0)
-  const route = (routes.data?.items ?? []).find((r) => Array.isArray(r.stops) && r.stops.length > 1) ?? routes.data?.items[0]
-  const stops = useMemo(() => Array.isArray(route?.stops) ? [...route!.stops as RouteStop[]].sort((a, b) => a.sort_order - b.sort_order) : [], [route])
-  const points = stops.filter((s) => typeof s.latitude === 'number' && typeof s.longitude === 'number') as Array<RouteStop & { latitude: number; longitude: number }>
-  const center: [number, number] = points[0] ? [points[0].latitude, points[0].longitude] : [56.0105, 92.8526]
-  const a = analytics.data
-  const openTasks = (tasks.data?.items ?? []).filter((t) => t.status === 'open' || t.status === 'in_progress')
-  const overdueTasks = (tasks.data?.items ?? []).filter((t) => t.status === 'overdue' || (t.due_at && new Date(t.due_at) < new Date() && t.status !== 'done' && t.status !== 'completed'))
-  const nextStop = points.find((s) => s.status !== 'done' && s.status !== 'completed' && s.status !== 'failed') ?? points[0]
-  const deliveryStops = points.filter((s) => s.kind === 'delivery')
-
-  const nearestDelivery = pending[0]
-  const doneStops = stops.filter((s) => s.status === 'done' || s.status === 'completed').length
-  const leftStops = Math.max(0, points.length - doneStops)
-  const nearestDeadline = points
-    .map((s) => s.deadline_at || s.window_end)
-    .filter(Boolean)
-    .sort()[0]
-
-  if (orgs.isLoading) return <main className="page"><div className="state-box">Загрузка…</div></main>
-  if (!orgId) {
-    return <main className="page"><div className="state-box">Нужна организация поставщика, где вы представитель.</div></main>
+  if (orgs.isLoading) return <main className="page"><div className="skeleton skeleton-card" aria-busy="true" /></main>
+  if (orgs.isError && !orgId) {
+    return <main className="page"><ErrorBanner error={orgs.error} fallbackTitle="Не удалось загрузить организацию" /></main>
+  }
+  if (!orgId || !supplierOrg) {
+    return <main className="page"><EmptyState title="Поставщик не назначен" text="Попросите поставщика назначить вас представителем." /></main>
   }
 
-  const tabs = [
-    { to: '/rep', label: 'Сегодня' },
-    { to: '/rep/finance', label: 'Деньги' },
-    { to: '/rep/analytics', label: 'Аналитика' },
-  ]
+  function taskRow(task: RepTask, showSalon = true) {
+    return (
+      <RepRow key={task.id} title={task.title} subtitle={[showSalon && salonName(task.branch_id), task.due_at && dateTime(task.due_at)].filter(Boolean).join(' · ')}
+        trailing={<TaskBadge task={task} />} onOpen={() => setSelection({ kind: 'task', id: task.id })} />
+    )
+  }
+
+  function deliveryRow(order: Delivery, showSalon = true) {
+    return (
+      <RepRow key={order.id} testId={`rep-delivery-${order.id}`} title={deliveryTitle(order)}
+        subtitle={showSalon ? salonName(order.pickup_branch_id) || order.delivery_address : undefined}
+        trailing={<span className="badge badge-progress">{clientOrderLabel(order.status)}</span>}
+        onOpen={() => {
+          setDeliveryNotice(false)
+          setSelection({ kind: 'delivery', id: order.id })
+        }} />
+    )
+  }
 
   return (
-    <main className="page stack">
-      <div className="row between">
+    <main className="page stack commercial-workspace rep-workspace">
+      <header className="commercial-hero">
         <div className="stack-sm">
-          <p className="eyebrow">Представитель</p>
-          <h1>Сегодня</h1>
-          <p className="muted">Рабочий день: маршрут, доставки и инкассация. <Hint id="rep-home" title="Маршрут">Карта показывает рекомендованный порядок остановок с расстоянием и ETA.</Hint></p>
+          <h1>Торговый представитель</h1>
+          <p>{supplierOrg.organization.name}</p>
         </div>
-      </div>
-      <div className="tabs">
-        {tabs.map((t) => (
-          <Link key={t.to} to={t.to} className={loc.pathname === t.to ? 'active' : ''}>{t.label}</Link>
-        ))}
-      </div>
-      {error && <ErrorBanner error={error} />}
-      {ok && <div className="state-box success">{ok}</div>}
-
-      {section === 'home' && (
-        <>
-          <div className="row wrap gap">
-            <Link className="btn btn-secondary btn-compact" to="/warehouse" data-testid="rep-warehouse-link">Склад и остатки</Link>
-            <Link className="btn btn-secondary btn-compact" to="/shop">Маркет</Link>
-          </div>
-          {(overdueTasks.length > 0 || nearestDelivery) && (
-            <section className="card stack">
-              <h2>Важно сейчас</h2>
-              {overdueTasks.length > 0 && <p className="badge badge-danger">Просроченные задачи: {overdueTasks.length}</p>}
-              {overdueTasks.slice(0, 3).map((t) => (
-                <article key={t.id} className="list-item row between"><strong>{t.title}</strong><span>просрочено</span></article>
-              ))}
-              {nearestDelivery && (
-                <p>Ближайшая доставка: {nearestDelivery.delivery_address || 'салон'} · {formatMoney(nearestDelivery.total_minor)}</p>
-              )}
-            </section>
+      </header>
+      <div className="commercial-rep-layout">
+        <section className="card stack commercial-work-panel" aria-labelledby="rep-salons">
+          <h2 id="rep-salons">Мои салоны</h2>
+          <SearchField value={search} onChange={setSearch} label="Найти салон" placeholder="Название или адрес" clearable />
+          {salonsLoading && <div className="skeleton skeleton-line" aria-busy="true" />}
+          <ErrorBanner error={branchError} fallbackTitle="Не удалось загрузить данные салонов" />
+          {!salonsLoading && !branchError && !tasks.isError && !deliveries.isError && visibleSalons.length === 0 && (
+            <p>{salonQuery ? 'Салоны не найдены.' : 'Салоны появятся здесь, когда вам назначат задачу или доставку.'}</p>
           )}
-          <div className="kpi-grid">
-            <article className="card stack-sm"><span className="muted">Задач сегодня</span><strong>{openTasks.length}</strong></article>
-            <article className="card stack-sm"><span className="muted">Доставок сегодня</span><strong>{a?.deliveries_today ?? pending.length}</strong></article>
-            <article className="card stack-sm"><span className="muted">Выполнено</span><strong>{a?.completed_today ?? 0}</strong></article>
-            <article className="card stack-sm"><span className="muted">Просрочено</span><strong>{overdueTasks.length}</strong></article>
-            <article className="card stack-sm"><span className="muted">К получению сегодня</span><strong>{formatMoney(a?.expected_today_minor ?? pendingToday)}</strong></article>
-            <article className="card stack-sm"><span className="muted">К получению месяц</span><strong>{formatMoney(a?.expected_month_minor ?? 0)}</strong></article>
-          </div>
-          <section className="card stack">
-            <h2>Маршрут дня</h2>
-            <p className="muted">{route ? `${route.label || 'Рекомендованный маршрут'} · ${route.total_km?.toFixed?.(1) ?? route.total_km ?? '—'} км · ${route.total_minutes ?? '—'} мин` : 'Маршрут ещё не построен'}</p>
-            {nextStop && <p>Следующая остановка: {stopKind(nextStop.kind)} {nextStop.eta_at ? `· ETA ${new Date(nextStop.eta_at).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}` : ''}</p>}
-          </section>
-          <section className="card stack">
-            <h2>Ближайшие задачи</h2>
-            {openTasks.length === 0 && <p className="muted">Нет задач</p>}
-            {openTasks.map((t) => (
-              <article key={t.id} className="list-item row between">
-                <strong>{t.title}</strong>
-                <span className={`badge ${statusBadgeClass(t.status)}`}>{t.status}</span>
-              </article>
-            ))}
-          </section>
-          <CalendarPage embedded />
-        </>
-      )}
-
-      {section === 'map' && (
-        <section className="card stack">
-          <div className="row between">
-            <div>
-              <p className="eyebrow">Рекомендованный маршрут</p>
-              <h2>Карта маршрута</h2>
-            </div>
-            <button className="btn btn-primary" type="button" disabled={recommend.isPending || !myRep.data?.id} onClick={() => recommend.mutate()}>
-              {recommend.isPending ? 'Строим…' : 'Построить рекомендованный маршрут'}
-            </button>
-          </div>
-          <p className="muted">
-            {route
-              ? `${points.length} остановок · пройдено ${doneStops} · осталось ${leftStops} · ${Number(route.total_km ?? 0).toFixed(1)} км · прогноз ${route.total_minutes ?? '—'} мин${nearestDeadline ? ` · ближайший дедлайн ${new Date(nearestDeadline).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}` : ''}`
-              : 'Постройте рекомендованный маршрут по сегодняшним доставкам'}
-          </p>
-          <p className="muted">Город: Красноярск · эвристика расстояний (haversine), не идеально оптимальный маршрут.</p>
-          <div className="map-wrap map-compact">
-            <MapContainer center={center} zoom={12} style={{ height: 380, width: '100%' }}>
-              <TileLayer attribution="&copy; OpenStreetMap" url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" />
-                  {points.map((s, i) => (
-                <CircleMarker
-                  key={s.id}
-                  center={[s.latitude, s.longitude]}
-                  radius={nextStop?.id === s.id ? 14 : 10}
-                  pathOptions={{
-                    color: s.status === 'done' || s.status === 'completed' ? CHART.success : nextStop?.id === s.id ? CHART.danger : CHART.accent,
-                    fillOpacity: 0.85,
-                  }}
-                  eventHandlers={{ click: () => setSelectedStop(s.id) }}
-                >
-                  <Popup>
-                    <strong>#{i + 1} {stopKind(s.kind)}</strong>
-                    <div>{s.status === 'done' ? 'пройдена' : s.status === 'failed' ? 'не удалось' : nextStop?.id === s.id ? 'следующая' : 'ожидает'}</div>
-                    <div>{s.eta_at ? `ETA ${new Date(s.eta_at).toLocaleTimeString('ru-RU')}` : 'ETA уточняется'}</div>
-                  </Popup>
-                </CircleMarker>
+          {visibleSalons.length > 0 && (
+            <WorkList key={salonQuery}>
+              {visibleSalons.map((salon) => (
+                <RepRow key={salon.id} title={salon.name}
+                  subtitle={[salon.city, salon.address_line].filter(Boolean).join(' · ')}
+                  onOpen={() => setSelection({ kind: 'salon', id: salon.id })} />
               ))}
-              {points.length > 1 && (
-                <Polyline positions={points.map((s) => [s.latitude, s.longitude] as [number, number])} pathOptions={{ color: CHART.gold, weight: 4 }} />
-              )}
-            </MapContainer>
-          </div>
-          <ol className="list">
-            {points.map((s, i) => {
-              const delivery = s.kind === 'delivery' ? toCollect[Math.max(0, deliveryStops.indexOf(s))] : undefined
-              const open = selectedStop === s.id
-              const title = s.salon_name || delivery?.delivery_address || stopKind(s.kind)
-              const address = s.address_line || delivery?.delivery_address || s.city || ''
-              const windowLabel = formatWindow(s.window_start, s.window_end, s.eta_at)
-              const collect = delivery ? Math.max(0, delivery.total_minor - (delivery.amount_collected_minor ?? 0)) : 0
-              const orderLabel = delivery?.items?.[0]?.product_name ? `Заказ · ${delivery.items[0].product_name}` : delivery ? 'Заказ' : stopKind(s.kind)
-              return (
-                <li key={s.id} className="list-item" onClick={() => setSelectedStop(s.id)}>
-                  <div className="row between">
-                    <strong>{i + 1}. {title}{nextStop?.id === s.id ? ' · следующая' : s.status === 'done' || s.status === 'completed' ? ' · пройдена' : ''}</strong>
-                    <span>{s.km_from_prev != null ? `${s.km_from_prev.toFixed(1)} км` : ''}</span>
-                  </div>
-                  {address && <p className="muted">{address}</p>}
-                  <p className="muted">{[windowLabel, orderLabel, collect ? `Получить ${formatMoney(collect)}` : null].filter(Boolean).join(' · ')}</p>
-                  {open && (
-                    <div className="stack-sm" style={{ marginTop: 8 }}>
-                      <p><strong>Салон:</strong> {title}</p>
-                      <p><strong>Адрес:</strong> {address || 'не указан'}</p>
-                      <p><strong>Окно:</strong> {windowLabel || 'уточняется'}</p>
-                      <p><strong>Задача / заказ:</strong> {orderLabel}</p>
-                      <p><strong>Дедлайн:</strong> {s.deadline_at ? new Date(s.deadline_at).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }) : '—'}</p>
-                      <p><strong>К получению:</strong> {delivery ? formatMoney(collect) : '—'}</p>
-                      <p><strong>Статус:</strong> {stopStatusLabel(s.status)}</p>
-                      {delivery && <Link className="btn btn-secondary btn-compact" to="/rep/finance">Открыть заказ</Link>}
-                      <Link className="btn btn-secondary btn-compact" to="/search">Открыть салон</Link>
-                      <div className="row">
-                        <button className="btn btn-secondary btn-compact" type="button" onClick={(e) => { e.stopPropagation(); stopStatus.mutate({ id: s.id, status: 'en_route' }) }}>Начать</button>
-                        <button className="btn btn-primary btn-compact" type="button" onClick={(e) => { e.stopPropagation(); stopStatus.mutate({ id: s.id, status: 'done' }) }}>Выполнено</button>
-                        <button className="btn btn-secondary btn-compact" type="button" onClick={(e) => { e.stopPropagation(); stopStatus.mutate({ id: s.id, status: 'failed' }) }}>Не удалось</button>
-                      </div>
-                    </div>
-                  )}
-                </li>
-              )
-            })}
-          </ol>
+            </WorkList>
+          )}
         </section>
-      )}
+        <section className="card stack commercial-work-panel" aria-labelledby="rep-tasks">
+          <h2 id="rep-tasks">Задачи</h2>
+          {tasks.isLoading && <div className="skeleton skeleton-line" aria-busy="true" />}
+          <ErrorBanner error={tasks.error} fallbackTitle="Не удалось загрузить задачи" />
+          {tasks.isSuccess && activeTasks.length === 0 && <p>Открытых задач нет.</p>}
+          {activeTasks.length > 0 && <WorkList>{activeTasks.map((task) => taskRow(task))}</WorkList>}
+          <ErrorBanner error={routes.error} fallbackTitle="Не удалось загрузить остановки" />
+          {stops.length > 0 && (
+            <details className="commercial-route-stops">
+              <summary>Остановки маршрута · {stops.length}</summary>
+              <div className="stack-sm">
+                {stops.map((stop) => (
+                  <RepRow key={stop.id} testId={`rep-stop-${stop.id}`} title={stopTitle(stop)} subtitle={[stop.day.split('-').reverse().join('.'), stopWindow(stop)].filter(Boolean).join(' · ')}
+                    trailing={<span className="badge badge-default">{stopLabels[stop.status ?? 'pending'] ?? 'Статус уточняется'}</span>}
+                    onOpen={() => setSelection({ kind: 'stop', id: stop.id })} />
+                ))}
+              </div>
+            </details>
+          )}
+        </section>
+      </div>
 
-      {section === 'finance' && (
-        <>
-          <section className="card stack">
-            <h2>Сегодня <Hint id="rep-finance" title="Инкассация">Отметьте оплату по заказу. Суммы дня и месяца считаются отдельно.</Hint></h2>
-            <div className="table-wrap">
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th>Салон</th>
-                    <th>Заказ</th>
-                    <th>Способ оплаты</th>
-                    <th>Сумма</th>
-                    <th>Статус</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {toCollect.map((d) => (
-                    <tr key={d.id}>
-                      <td>{d.delivery_address || 'Салон'}</td>
-                      <td>{d.items?.[0]?.product_name ? `Заказ · ${d.items[0].product_name}` : 'Заказ'}</td>
-                      <td>{d.payment_method === 'bank_transfer' ? 'перевод' : d.payment_method === 'card' ? 'карта' : 'наличные'}</td>
-                      <td>{formatMoney(Math.max(0, d.total_minor - (d.amount_collected_minor ?? 0)))}</td>
-                      <td>{clientOrderLabel(d.status)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            {toCollect.length === 0 && <p className="muted">Нет заказов с инкассацией</p>}
-            {toCollect.map((d) => (
-              <article key={`pay-${d.id}`} className="list-item">
-                <div className="row between">
-                  <strong>{d.delivery_address || 'Салон'}</strong>
-                  <button className="btn btn-primary btn-compact" type="button" onClick={() => setActiveId(d.id)}>Отметить оплату</button>
-                </div>
-                {activeId === d.id && (
-                  <div className="stack" style={{ marginTop: 12 }}>
-                    <input value={collected} onChange={(e) => setCollected(e.target.value)} placeholder="Получено, ₽" />
-                    <label className="field-check">
-                      <input type="checkbox" checked={paymentReceived} onChange={(e) => setPaymentReceived(e.target.checked)} />
-                      <span>Оплата получена</span>
-                    </label>
-                    <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Комментарий" />
-                    <button className="btn btn-primary" type="button" onClick={() => complete.mutate(d)}>Сохранить</button>
-                  </div>
-                )}
-              </article>
-            ))}
-            <div className="row between"><strong>Получено</strong><strong>{formatMoney(collectedToday)}</strong></div>
-            <div className="row between"><strong>Осталось</strong><strong>{formatMoney(pendingToday)}</strong></div>
-            <div className="row between"><strong>Итого на день</strong><strong>{formatMoney(toCollect.reduce((s, d) => s + d.total_minor, 0))}</strong></div>
-          </section>
-          <section className="card stack">
-            <h2>Месяц</h2>
-            <div className="kpi-grid">
-              <article className="card stack-sm"><span className="muted">Получено за месяц</span><strong>{formatMoney(a?.collected_month_minor ?? 0)}</strong></article>
-              <article className="card stack-sm"><span className="muted">Ожидается</span><strong>{formatMoney(a?.expected_month_minor ?? 0)}</strong></article>
-              <article className="card stack-sm"><span className="muted">Количество заказов</span><strong>{a?.orders_month ?? 0}</strong></article>
-              <article className="card stack-sm"><span className="muted">Средняя сумма</span><strong>{formatMoney(a?.average_order_minor ?? 0)}</strong></article>
-            </div>
-            <div className="dashboard-chart">
-              <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={a?.sales_dynamics ?? []}>
-                  <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                  <XAxis dataKey="period" />
-                  <YAxis tickFormatter={(v) => String(Math.round(Number(v) / 100))} />
-                  <Tooltip formatter={(v) => formatMoney(Number(v))} />
-                  <Area type="monotone" dataKey="collected_minor" stroke={CHART.accent} fill={CHART.accentSoft} name="Собрано" />
-                </AreaChart>
-              </ResponsiveContainer>
-            </div>
-          </section>
-        </>
-      )}
-
-      {section === 'analytics' && (
-        <div className="stack">
-          <h2>Личная аналитика</h2>
-          <div className="kpi-grid">
-            <article className="card stack-sm"><span className="muted">Доставок сегодня</span><strong>{a?.deliveries_today ?? 0}</strong></article>
-            <article className="card stack-sm"><span className="muted">Выполнено / осталось</span><strong>{a?.completed_today ?? 0} / {a?.remaining_today ?? 0}</strong></article>
-            <article className="card stack-sm"><span className="muted">Выполнение</span><strong>{Math.round((a?.completion_rate ?? 0) * 100)}%</strong></article>
-            <article className="card stack-sm"><span className="muted">Собрано</span><strong>{formatMoney(a?.collected_today_minor ?? 0)}</strong></article>
-            <article className="card stack-sm"><span className="muted">Задач закрыто</span><strong>{(tasks.data?.items ?? []).filter((t) => t.status === 'done' || t.status === 'completed').length}</strong></article>
-            <article className="card stack-sm"><span className="muted">Просроченные задачи</span><strong>{overdueTasks.length}</strong></article>
-          </div>
-          <section className="card stack">
-            <h2>Доставки по дням</h2>
-            <div className="dashboard-chart">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={a?.sales_dynamics ?? []}>
-                  <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                  <XAxis dataKey="period" />
-                  <YAxis allowDecimals={false} />
-                  <Tooltip />
-                  <Bar dataKey="orders" fill={CHART.gold} name="Доставки" radius={6} />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          </section>
-          <section className="card stack">
-            <h2>Собрано денег</h2>
-            <div className="dashboard-chart">
-              <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={a?.sales_dynamics ?? []}>
-                  <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                  <XAxis dataKey="period" />
-                  <YAxis tickFormatter={(v) => String(Math.round(Number(v) / 100))} />
-                  <Tooltip formatter={(v) => formatMoney(Number(v))} />
-                  <Area type="monotone" dataKey="collected_minor" stroke={CHART.accent} fill={CHART.accentSoft} name="Собрано" />
-                  <Area type="monotone" dataKey="revenue_minor" stroke={CHART.clay} fill="transparent" name="Продажи" />
-                </AreaChart>
-              </ResponsiveContainer>
-            </div>
-          </section>
-          <section className="card stack">
-            <h2>Популярные товары</h2>
-            {(a?.popular_products ?? []).length === 0 && <p className="muted">Пока нет продаж</p>}
-            {(a?.popular_products ?? []).map((p) => (
-              <article key={p.product_id} className="list-item row between">
-                <span>{p.name}</span>
-                <span>{formatMoney(p.revenue_minor)}</span>
-              </article>
-            ))}
-          </section>
+      <section className="card stack commercial-work-panel" aria-labelledby="rep-deliveries">
+        <div className="row between">
+          <h2 id="rep-deliveries">Доставки</h2>
+          <Link className="btn btn-secondary" to="/warehouse" data-testid="rep-warehouse-link">Склад и остатки</Link>
         </div>
+        {deliveryNotice && <p className="state-box success" role="status">Доставка подтверждена</p>}
+        <ErrorBanner error={deliveries.error} fallbackTitle="Не удалось загрузить доставки" />
+        {deliveries.isLoading && <div className="skeleton skeleton-line" aria-busy="true" />}
+        {deliveries.isSuccess && inDelivery.length === 0 && <p>Нет заказов в доставке.</p>}
+        {inDelivery.length > 0 && <WorkList>{inDelivery.map((order) => deliveryRow(order))}</WorkList>}
+      </section>
+
+      {selectedSalon && (
+        <Modal open onClose={closeDetails} title={selectedSalon.name}>
+          <p>{[selectedSalon.city, selectedSalon.address_line].filter(Boolean).join(' · ')}</p>
+          {selectedSalon.phone && <p>Телефон салона: {selectedSalon.phone}</p>}
+          <h3>Задачи и доставки</h3>
+          {activeTasks.filter((task) => task.branch_id === selectedSalon.id).map((task) => taskRow(task, false))}
+          {inDelivery.filter((order) => order.pickup_branch_id === selectedSalon.id).map((order) => deliveryRow(order, false))}
+          {!activeTasks.some((task) => task.branch_id === selectedSalon.id) && !inDelivery.some((order) => order.pickup_branch_id === selectedSalon.id) && (
+            <p>Нет открытых задач и доставок.</p>
+          )}
+        </Modal>
       )}
+      {selectedTask && (
+        <RepTaskDetails key={selectedTask.id} task={selectedTask} branchName={salonName(selectedTask.branch_id)} orgId={orgId} onClose={closeDetails} />
+      )}
+      {selectedDelivery && (
+        <RepDeliveryDetails key={selectedDelivery.id} order={selectedDelivery} branchName={salonName(selectedDelivery.pickup_branch_id)}
+          orgId={orgId} onClose={closeDetails} onCompleted={() => { setDeliveryNotice(true); closeDetails() }} />
+      )}
+      {selectedStop && <RepStopDetails key={selectedStop.id} stop={selectedStop} orgId={orgId} onClose={closeDetails} />}
     </main>
   )
 }
 
-function stopKind(kind: string) {
-  if (kind === 'delivery') return 'Доставка'
-  if (kind === 'salon_visit') return 'Посещение салона'
-  if (kind === 'task' || kind === 'work_task') return 'Задача'
-  return 'Остановка'
+function RepRow({
+  title, subtitle, trailing, onOpen, testId,
+}: {
+  title: string; subtitle?: string; trailing?: ReactNode; onOpen: () => void; testId?: string
+}) {
+  return (
+    <button className="list-item commercial-work-row" data-testid={testId} type="button" onClick={onOpen}>
+      <span className="commercial-work-copy">
+        <strong>{title}</strong>
+        {subtitle && <span className="muted">{subtitle}</span>}
+      </span>
+      {trailing && <span className="commercial-work-meta">{trailing}</span>}
+      <AppIcon name="chevronRight" size={18} />
+    </button>
+  )
 }
 
-function stopStatusLabel(status?: string) {
-  if (status === 'done' || status === 'completed') return 'пройдена'
-  if (status === 'failed') return 'не удалось'
-  if (status === 'en_route') return 'в пути'
-  return 'ожидает'
+function TaskBadge({ task }: { task: RepTask }) {
+  const overdue = task.status === 'overdue'
+    || (isActiveTask(task) && Boolean(task.due_at && new Date(task.due_at).getTime() < Date.now()))
+  return (
+    <span className={`badge ${overdue ? 'badge-danger' : statusBadgeClass(task.status)}`}>
+      {overdue ? 'Просрочена' : taskLabels[task.status] ?? 'Статус уточняется'}
+    </span>
+  )
 }
 
-function formatWindow(start?: string | null, end?: string | null, eta?: string | null) {
-  const fmt = (v?: string | null) => (v ? new Date(v).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }) : '')
-  if (start && end) return `${fmt(start)}–${fmt(end)}`
-  if (eta) return `ETA ${fmt(eta)}`
-  return ''
+function RepTaskDetails({ task, branchName, orgId, onClose }: {
+  task: RepTask; branchName?: string; orgId: string; onClose: () => void
+}) {
+  const { accessToken } = useAuth()
+  const qc = useQueryClient()
+  const [comment, setComment] = useState(task.result_comment ?? '')
+  const update = useMutation({
+    mutationFn: (status: 'in_progress' | 'done') => apiRequest<RepTask>(`/v1/tasks/${task.id}/status`, {
+      token: accessToken,
+      body: { status, comment: comment.trim() },
+    }),
+    onSuccess: async (result) => {
+      qc.setQueryData<{ items: RepTask[] }>(['rep-tasks', orgId], (old) => old && ({
+        items: old.items.map((row) => row.id === task.id ? result : row),
+      }))
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ['rep-tasks', orgId] }),
+        qc.invalidateQueries({ queryKey: ['planner-field-tasks', orgId] }),
+        qc.invalidateQueries({ queryKey: ['supplier-reps', orgId] }),
+      ])
+    },
+  })
+  const open = isActiveTask(task)
+  const titleLine = [branchName, task.due_at && dateTime(task.due_at)].filter(Boolean).join(' · ')
+  return (
+    <Modal open onClose={() => { if (!update.isPending) onClose() }} title={task.title}>
+      <div className="row"><TaskBadge task={task} />{titleLine && <p>{titleLine}</p>}</div>
+      {task.description && <p>{task.description}</p>}
+      {task.expected_result && <p>Ожидаемый результат: {task.expected_result}</p>}
+      <ErrorBanner error={update.error} fallbackTitle="Не удалось обновить задачу" />
+      {update.isSuccess && <p role="status" className="state-box success">Статус задачи обновлён</p>}
+      {open ? (
+        <>
+          <label className="field">
+            <span>Комментарий к задаче</span>
+            <textarea value={comment} onChange={(event) => setComment(event.target.value)} rows={2} />
+          </label>
+          <div className="row">
+            {task.status !== 'in_progress' && (
+              <button className="btn btn-secondary" type="button" disabled={update.isPending} onClick={() => update.mutate('in_progress')}>Начать задачу</button>
+            )}
+            <button className="btn btn-primary" type="button" disabled={update.isPending} onClick={() => update.mutate('done')}>Завершить задачу</button>
+          </div>
+        </>
+      ) : task.result_comment && <p>{task.result_comment}</p>}
+    </Modal>
+  )
+}
+
+function RepDeliveryDetails({ order, branchName, orgId, onClose, onCompleted }: {
+  order: Delivery; branchName?: string; orgId: string; onClose: () => void; onCompleted: () => void
+}) {
+  const { accessToken } = useAuth()
+  const qc = useQueryClient()
+  const [comment, setComment] = useState('')
+  const [received, setReceived] = useState(false)
+  const [amount, setAmount] = useState('')
+  const [partial, setPartial] = useState(false)
+  const [quantities, setQuantities] = useState<Record<string, string>>({})
+  const lines = order.items.map((item) => {
+    const raw = partial ? quantities[item.product_id] ?? String(item.qty) : String(item.qty)
+    const qty = /^\d+(?:[.,]\d{1,3})?$/.test(raw.trim()) ? Number(raw.replace(',', '.')) : NaN
+    return { ...item, raw, qty, ordered: item.qty, valid: Number.isFinite(qty) && qty >= 0 && qty <= item.qty }
+  })
+  const validLines = lines.every((line) => line.valid) && lines.some((line) => line.qty > 0)
+  const deliveredMinor = partial
+    ? lines.reduce((sum, line) => sum + Math.round(line.qty * line.price_minor), 0)
+    : order.total_minor
+  const validTotal = validLines && Number.isSafeInteger(deliveredMinor)
+  const amountMinor = collectedMinor(amount)
+  const canConfirm = order.status === 'in_delivery' && validTotal
+    && (!received || (amountMinor > 0 && amountMinor <= deliveredMinor))
+  const complete = useMutation({
+    mutationFn: () => apiRequest<Delivery>(`/v1/commerce/rep/deliveries/${order.id}/complete`, {
+      token: accessToken,
+      body: {
+        items: lines.map((item) => ({ product_id: item.product_id, qty_delivered: item.qty })),
+        note: comment.trim(),
+        amount_collected_minor: received ? amountMinor : 0,
+        payment_received: received,
+      },
+    }),
+    onSuccess: (updated) => {
+      qc.setQueryData<{ items: Delivery[] }>(['rep-deliveries', orgId], (old) => old && ({
+        items: old.items.map((item) => item.id === order.id ? updated : item),
+      }))
+      void qc.invalidateQueries({ queryKey: ['rep-deliveries', orgId] })
+      void qc.invalidateQueries({ queryKey: ['supplier-client-orders', orgId] })
+      void qc.invalidateQueries({ queryKey: ['commerce-stock'] })
+      void qc.invalidateQueries({ queryKey: ['commerce-movements'] })
+      void qc.invalidateQueries({ queryKey: ['salon-pickup'] })
+      onCompleted()
+    },
+  })
+  return (
+    <Modal open onClose={() => { if (!complete.isPending) onClose() }} title={deliveryTitle(order)}>
+      {branchName && <strong>{branchName}</strong>}
+      {order.delivery_address && <p>{order.delivery_address}</p>}
+      {order.delivery_comment && <p>{order.delivery_comment}</p>}
+      <div className="row between">
+        <strong role="status">{validTotal ? `К оплате ${formatOrderMoney(deliveredMinor)}` : 'Проверьте количество'}</strong>
+        {order.payment_method && <p>{paymentMethodLabel(order.payment_method)}</p>}
+      </div>
+      {order.status === 'in_delivery' && (
+        <label className="field-check">
+          <input type="checkbox" checked={partial} disabled={complete.isPending}
+            onChange={(event) => setPartial(event.target.checked)} />
+          <span>Передать часть заказа</span>
+        </label>
+      )}
+      {partial ? (
+        <div className="stack-sm">
+          <p className="muted">Укажите переданное количество. Остальные товары останутся на складе поставщика.</p>
+          {lines.map((line) => (
+            <label key={line.product_id} className="field">
+              <span>{line.product_name} · из {line.ordered}</span>
+              <input inputMode="decimal" aria-label={`Передано — ${line.product_name}`} value={line.raw}
+                aria-invalid={!line.valid} disabled={complete.isPending}
+                onChange={(event) => setQuantities({ ...quantities, [line.product_id]: event.target.value })} />
+              {!line.valid && <small role="alert">Укажите от 0 до {line.ordered} с точностью до тысячных.</small>}
+            </label>
+          ))}
+          {lines.every((line) => line.qty === 0) && <small role="alert">Укажите хотя бы один переданный товар.</small>}
+        </div>
+      ) : (
+        <ul className="commercial-work-lines">
+          {order.items.map((item) => <li key={item.product_id}>{item.product_name} · {item.qty} шт</li>)}
+        </ul>
+      )}
+      <ErrorBanner error={complete.error} fallbackTitle="Не удалось подтвердить доставку" />
+      {order.status === 'in_delivery' && (
+        <form className="stack" onSubmit={(event) => { event.preventDefault(); if (canConfirm && !complete.isPending) complete.mutate() }}>
+          <label className="field">
+            <span>Комментарий к доставке</span>
+            <textarea value={comment} onChange={(event) => setComment(event.target.value)} rows={2} />
+          </label>
+          <label className="field-check">
+            <input type="checkbox" checked={received} onChange={(event) => setReceived(event.target.checked)} />
+            <span>Оплата получена</span>
+          </label>
+          {received && (
+            <label className="field">
+              <span>Получено, ₽</span>
+              <input inputMode="decimal" aria-label="Получено, ₽" value={amount} onChange={(event) => setAmount(event.target.value)} required />
+              {amount && validTotal && !canConfirm && <small role="alert">Укажите сумму от 0,01 ₽ до {formatOrderMoney(deliveredMinor)}.</small>}
+              {canConfirm && amountMinor < deliveredMinor && <small>Осталось получить {formatOrderMoney(deliveredMinor - amountMinor)}</small>}
+            </label>
+          )}
+          <button type="submit" className="btn btn-primary" disabled={complete.isPending || !canConfirm}>
+            {complete.isPending ? 'Подтверждаем…' : 'Подтвердить доставку'}
+          </button>
+        </form>
+      )}
+    </Modal>
+  )
+}
+
+function RepStopDetails({ stop, orgId, onClose }: { stop: RouteStop; orgId: string; onClose: () => void }) {
+  const { accessToken } = useAuth()
+  const qc = useQueryClient()
+  const update = useMutation({
+    mutationFn: (status: string) => apiRequest(`/v1/organizations/${orgId}/routes/stops/${stop.id}/status`, {
+      token: accessToken, body: { status },
+    }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['rep-routes', orgId] }),
+  })
+  return (
+    <Modal open onClose={() => { if (!update.isPending) onClose() }} title={stopTitle(stop)}>
+      <p>{[stop.city, stop.address_line, stopWindow(stop)].filter(Boolean).join(' · ')}</p>
+      <div><span className="badge badge-default">{stopLabels[stop.status ?? 'pending'] ?? 'Статус уточняется'}</span></div>
+      {stop.deadline_at && <p>Срок: {dateTime(stop.deadline_at)}</p>}
+      <ErrorBanner error={update.error} fallbackTitle="Не удалось обновить остановку" />
+      {update.isSuccess && <p className="state-box success" role="status">Статус остановки обновлён</p>}
+      <div className="row">
+        {(!stop.status || stop.status === 'pending') && <button className="btn btn-secondary" type="button" disabled={update.isPending} onClick={() => update.mutate('en_route')}>Начать</button>}
+        {stop.status === 'en_route' && <button className="btn btn-secondary" type="button" disabled={update.isPending} onClick={() => update.mutate('arrived')}>На месте</button>}
+        <button className="btn btn-primary" type="button" disabled={update.isPending} onClick={() => update.mutate('done')}>Выполнено</button>
+        <button className="btn btn-secondary" type="button" disabled={update.isPending} onClick={() => update.mutate('failed')}>Не удалось</button>
+      </div>
+    </Modal>
+  )
+}
+
+function deliveryTitle(order: Delivery) {
+  return order.order_number ? `Заказ ${order.order_number}` : order.items[0]?.product_name || 'Заказ в доставке'
+}
+
+function dateTime(value: string) {
+  return new Date(value).toLocaleString('ru-RU', { dateStyle: 'medium', timeStyle: 'short' })
+}
+
+function stopTitle(stop: RouteStop) {
+  return stop.salon_name || (stop.kind === 'delivery' ? 'Доставка' : stop.kind === 'salon_visit' ? 'Визит в салон' : 'Остановка')
+}
+
+function stopWindow(stop: RouteStop) {
+  const time = (value: string) => new Date(value).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })
+  if (stop.window_start && stop.window_end) return `${time(stop.window_start)}–${time(stop.window_end)}`
+  return stop.eta_at ? `Ожидаемое время: ${time(stop.eta_at)}` : ''
 }

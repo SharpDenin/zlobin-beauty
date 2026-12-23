@@ -32,3 +32,19 @@ func TestRedactColorFormulaHidesTechnicalFields(t *testing.T) {
 		t.Fatal("owner/allowed viewer must see formula")
 	}
 }
+
+func TestValidFormulaComponents(t *testing.T) {
+	for _, raw := range []string{`[]`, `["8.1 15 г",{"label":"9.1","amount":"30 г"}]`,
+		`[{"code":"8.1","grams":12.5},{"name":"8.1","brand":"EPICA","qty":"15,5","unit":"г"}]`,
+		`[{"product_id":"a1000001-0001-4000-8000-000000000001","qty":4}]`} {
+		if !validFormulaComponents(json.RawMessage(raw)) {
+			t.Errorf("valid dose rejected: %s", raw)
+		}
+	}
+	for _, raw := range []string{`{}`, `null`, `[" "]`, `[null]`, `[2]`, `[{}]`, `[{"label":7}]`,
+		`[{"label":"8.1","qty":{}}]`, `[{"label":"8.1","brand":false}]`, `[{"product_id":"invalid"}]`} {
+		if validFormulaComponents(json.RawMessage(raw)) {
+			t.Errorf("invalid dose accepted: %s", raw)
+		}
+	}
+}

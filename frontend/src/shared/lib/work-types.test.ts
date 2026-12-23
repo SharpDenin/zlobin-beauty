@@ -10,12 +10,13 @@ import {
 } from './work-types'
 
 describe('work formats', () => {
-  it('exposes exactly four canonical options', () => {
+  it('exposes exactly five canonical options in registration order', () => {
     expect(CANONICAL_WORK_TYPE_OPTIONS.map((o) => o.value)).toEqual([
       'private_practice',
       'percentage_based',
       'mobile_service',
       'chair_rental',
+      'coworking',
     ])
     const labels = CANONICAL_WORK_TYPE_OPTIONS.map((o) => o.label)
     expect(new Set(labels).size).toBe(labels.length)
@@ -49,11 +50,14 @@ describe('work formats', () => {
     expect(workTypeNeedsSalon(['private_practice', 'mobile_service'])).toBe(false)
     expect(workTypeNeedsSalon(['employee'])).toBe(false)
     expect(workTypeNeedsSalon(['chair_rental', 'percentage_based'])).toBe(false)
+    expect(workTypeNeedsSalon(['coworking'])).toBe(false)
   })
 
   it('labels aliases consistently and keeps employee distinct', () => {
     expect(workTypeLabel('chair_master')).toBe(workTypeLabel('chair_rental'))
-    expect(workTypeLabel('private_master')).toBe('Частный мастер')
+    expect(workTypeLabel('private_master')).toBe('Свободный мастер')
+    expect(workTypeLabel('private_practice')).toBe(workTypeLabel('private_master'))
+    expect(workTypeLabel('coworking')).toBe('На коворкинге')
     expect(hasLegacyEmployeeFormat(['employee', 'private_practice'])).toBe(true)
     expect(hasLegacyEmployeeFormat(['private_practice'])).toBe(false)
   })

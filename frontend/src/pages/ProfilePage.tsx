@@ -3,7 +3,7 @@ import { useForm } from 'react-hook-form'
 import { z } from 'zod'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { apiRequest } from '@/shared/api/client'
 import { userError } from '@/shared/lib/app-error'
 import { useAuth } from '@/features/auth/AuthProvider'
@@ -12,10 +12,9 @@ import { workTypesLabel } from '@/shared/lib/work-types'
 import { useFormDraft } from '@/shared/lib/useFormDraft'
 import { PageHeader } from '@/app/layout'
 import { ErrorBanner } from '@/shared/ui/ErrorBanner'
-import { InteractionModeSwitch } from '@/shared/ui/InteractionModeSwitch'
 import { MasterPortrait } from '@/shared/ui/MasterPortrait'
+import { Modal } from '@/shared/ui/Modal'
 import { toast } from '@/shared/ui/Toast'
-import { premiumLabel } from '@/features/dashboard/premiumLabel'
 import { roleTitle } from '@/features/dashboard/roleTitle'
 import '@/features/dashboard/dashboard.css'
 
@@ -39,8 +38,10 @@ function roleLabel(role: string) {
 export function ProfilePage() {
   const { user, accessToken, updateUser } = useAuth()
   const qc = useQueryClient()
+  const navigate = useNavigate()
   const [error, setError] = useState<string | null>(null)
   const [ok, setOk] = useState<string | null>(null)
+  const [roleOpen, setRoleOpen] = useState(false)
 
   const form = useForm<z.infer<typeof profileSchema>>({
     resolver: zodResolver(profileSchema),
@@ -101,7 +102,9 @@ export function ProfilePage() {
   })
 
   const cabinet = useCabinet()
-  const showSubscription = cabinet.capabilities.isMaster || cabinet.capabilities.isSalonOwner || cabinet.capabilities.isSupplier
+  const workingRole = cabinet.capabilities.isSalonOwner
+    ? 'Владелец салона'
+    : cabinet.capabilities.isSalonAdmin ? 'Администратор салона' : 'Мастер'
   const photoMediaId = (cabinet.master as { photo_media_id?: string | null } | null)?.photo_media_id ?? null
 
   return (
@@ -148,17 +151,30 @@ export function ProfilePage() {
 
       {cabinet.canUseMasterMode && (
         <section className="card stack">
-          <h2>Режим интерфейса</h2>
-          <InteractionModeSwitch
-            mode={cabinet.interactionMode}
-            onChange={cabinet.setInteractionMode}
-            canUseMasterMode={cabinet.canUseMasterMode}
-          />
-          {cabinet.canUseMasterMode && (
-            <Link className="btn btn-secondary" to="/master">Форматы работы и профиль мастера</Link>
-          )}
+          <h2>Роль</h2>
+          <div className="row gap wrap">
+            <button type="button" className="btn btn-secondary" onClick={() => setRoleOpen(true)}>Сменить роль</button>
+            {cabinet.kind !== 'client' && <Link className="btn btn-secondary" to="/master">Профиль мастера</Link>}
+          </div>
         </section>
       )}
+      <Modal open={roleOpen && cabinet.canUseMasterMode} onClose={() => setRoleOpen(false)} title="Выберите роль" size="sm">
+        <div className="stack-sm" data-testid="interaction-mode-switch">
+          {([
+            { mode: 'master', label: workingRole },
+            { mode: 'client', label: 'Клиент' },
+          ] as const).map(({ mode, label }) => (
+            <button key={mode} type="button" className="btn btn-secondary" aria-pressed={cabinet.interactionMode === mode}
+              onClick={() => {
+                cabinet.setInteractionMode(mode)
+                setRoleOpen(false)
+                navigate('/')
+              }}>
+              {label}
+            </button>
+          ))}
+        </div>
+      </Modal>
 
       <section className="card stack">
         <h2>Личные данные</h2>
@@ -183,34 +199,21 @@ export function ProfilePage() {
         </form>
       </section>
 
-      <SubscriptionHints />
+      <InterfaceHints />
 
       <section className="card stack">
         <h2>Действия</h2>
         <div className="profile-actions">
-          <Link className="btn btn-secondary" to="/appointments">Мои записи</Link>
-          {showSubscription && <Link className="btn btn-secondary" to="/profile/subscription">Подписка</Link>}
-          <Link className="btn btn-secondary" to="/messages">Сообщения</Link>
-          <Link className="btn btn-secondary" to="/notifications">Уведомления</Link>
           <Link className="btn btn-secondary" to="/settings">Настройки</Link>
-          <Link className="btn btn-secondary" to="/settings/account">Выйти из аккаунта</Link>
+          <Link className="btn btn-secondary" to="/settings/account">Аккаунт и выход</Link>
         </div>
       </section>
     </main>
   )
 }
 
-function SubscriptionHints() {
+function InterfaceHints() {
   const { accessToken } = useAuth()
-  const sub = useQuery({
-    queryKey: ['me-subscription'],
-    queryFn: () =>
-      apiRequest<{ effective_plan: string; status: string; trial_ends_at?: string }>(
-        '/v1/me/subscription',
-        { token: accessToken },
-      ),
-    enabled: Boolean(accessToken),
-  })
   const hints = useQuery({
     queryKey: ['me-hints'],
     queryFn: () => apiRequest<{ hints_enabled: boolean }>('/v1/me/hints', { token: accessToken }),
@@ -228,10 +231,7 @@ function SubscriptionHints() {
   })
   return (
     <section className="card stack-sm">
-      <h2>Подписка</h2>
-      <Link className="dash-premium-pill" to="/profile/subscription" data-testid="profile-premium-pill">
-        {premiumLabel(sub.data)}
-      </Link>
+      <h2>Интерфейс</h2>
       <label className="field-check">
         <input
           type="checkbox"

@@ -3,7 +3,7 @@ import { QueryClientProvider } from '@tanstack/react-query'
 import { queryClient } from '@/shared/api/query-client'
 import { AuthProvider, homePathForUser, useAuth } from '@/features/auth/AuthProvider'
 import { AppShell, RequireAdmin, RequireAuth, RequireCabinetFeature, RequireMaster, RequireSupplier } from '@/app/layout'
-import { CabinetProvider } from '@/shared/lib/cabinet'
+import { CabinetProvider, useCabinet } from '@/shared/lib/cabinet'
 import { LoginPage } from '@/pages/LoginPage'
 import { RegisterPage } from '@/pages/RegisterPage'
 import { ForgotPasswordPage } from '@/pages/ForgotPasswordPage'
@@ -19,7 +19,7 @@ import { MasterPage } from '@/pages/MasterPage'
 import { AppointmentsPage } from '@/pages/AppointmentsPage'
 import { MasterCabinetPage } from '@/pages/MasterCabinetPage'
 import { HairConsultationDetailPage, HairConsultationsPage } from '@/pages/HairConsultationsPage'
-import { DashboardPage } from '@/pages/DashboardPage'
+import { MasterStatisticsPage } from '@/pages/MasterStatisticsPage'
 import { PortfolioPage } from '@/pages/PortfolioPage'
 import { AppointmentDetailPage } from '@/pages/AppointmentDetailPage'
 import { ClientCardPage } from '@/pages/ClientCardPage'
@@ -31,11 +31,9 @@ import { SupplierHomePage } from '@/pages/SupplierHomePage'
 import { SupplierProductsPage } from '@/pages/SupplierProductsPage'
 import { SupplierProductEditPage } from '@/pages/SupplierProductEditPage'
 import { SupplierOrdersPage } from '@/pages/SupplierOrdersPage'
-import { SalonReportsPage } from '@/pages/SalonReportsPage'
 import { ShopPage } from '@/pages/ShopPage'
 import { SalonPickupPage } from '@/pages/SalonPickupPage'
 import { SupplierClientOrdersPage } from '@/pages/SupplierClientOrdersPage'
-import { RepPage } from '@/pages/RepPage'
 import { AdminCatalogsPage } from '@/pages/AdminCatalogsPage'
 import { AdminDashboardPage } from '@/features/admin/AdminDashboardPage'
 import { AdminUserDetailPage, AdminUsersPage } from '@/features/admin/AdminUsersPage'
@@ -70,31 +68,34 @@ import { CosmeticsOrdersPage } from '@/pages/CosmeticsOrdersPage'
 import { ServicesPage } from '@/pages/ServicesPage'
 import { KnowledgeListPage } from '@/pages/KnowledgeListPage'
 import { KnowledgeArticlePage } from '@/pages/KnowledgeArticlePage'
-import { KnowledgeEditorPage } from '@/pages/KnowledgeEditorPage'
-import { SupplierAnalyticsPage } from '@/pages/SupplierAnalyticsPage'
 import { SupplierTeamPage } from '@/pages/SupplierTeamPage'
-import { SupplierRepDetailPage } from '@/pages/SupplierRepDetailPage'
 import { RecurringPage } from '@/pages/RecurringPage'
 import { StaffPage } from '@/pages/StaffPage'
 import { InviteMasterPage } from '@/pages/InviteMasterPage'
 import { SalonSettingsPage } from '@/pages/SalonSettingsPage'
+import { SalonOverviewPage } from '@/pages/SalonOverviewPage'
 import { SettingsLayout } from '@/pages/settings/SettingsLayout'
 import { SettingsAppearancePage } from '@/pages/settings/SettingsAppearancePage'
 import { SettingsNotificationsPage } from '@/pages/settings/SettingsNotificationsPage'
 import { SettingsSalonsPage } from '@/pages/settings/SettingsSalonsPage'
 import { SettingsAccountPage } from '@/pages/settings/SettingsAccountPage'
 import { ChairMarketplacePage } from '@/pages/ChairMarketplacePage'
-import { SubscriptionPage } from '@/pages/SubscriptionPage'
 import { MessagesPage } from '@/pages/MessagesPage'
 import { ContactsPage } from '@/pages/ContactsPage'
 import { MasterclassCreatePage, MasterclassDetailPage, MasterclassListPage } from '@/pages/MasterclassPages'
-import { ModelRequestCreatePage, ModelRequestDetailPage, ModelsPage } from '@/pages/ModelPages'
 import { MasterInventoryPage, MasterReceiptsPage } from '@/pages/MasterInventoryPage'
 import { ErrorBoundary } from '@/shared/ui/ErrorBoundary'
 import { ToastProvider } from '@/shared/ui/Toast'
 import { PwaProvider } from '@/features/pwa/PwaProvider'
 import { PageLoading } from '@/shared/ui/PageLoading'
-import type { ReactNode } from 'react'
+import { lazy, type ReactNode } from 'react'
+
+// Keep the editor and chart engines out of the startup bundle. Workbox still
+// precaches these route chunks with the rest of the installed app.
+const KnowledgeEditorPage = lazy(() => import('@/pages/KnowledgeEditorPage').then(m => ({ default: m.KnowledgeEditorPage })))
+const SalonReportsPage = lazy(() => import('@/pages/SalonReportsPage').then(m => ({ default: m.SalonReportsPage })))
+const SupplierAnalyticsPage = lazy(() => import('@/pages/SupplierAnalyticsPage').then(m => ({ default: m.SupplierAnalyticsPage })))
+const SupplierRepDetailPage = lazy(() => import('@/pages/SupplierRepDetailPage').then(m => ({ default: m.SupplierRepDetailPage })))
 
 function PublicOnly({ children }: { children: ReactNode }) {
   const { user, loading } = useAuth()
@@ -113,6 +114,14 @@ function LoginRoute() {
       <LoginPage redirectTo={from && from !== '/login' ? from : undefined} />
     </PublicOnly>
   )
+}
+
+function LegacyAppointmentsRoute() {
+  const { kind, can } = useCabinet()
+  const { search } = useLocation()
+  if (kind === 'client') return <Navigate to={`/my-appointments${search}`} replace />
+  if (can('calendar')) return <Navigate to={`/calendar${search || '?view=week'}`} replace />
+  return <Navigate to={kind === 'platform_admin' ? '/admin' : '/'} replace />
 }
 
 export function App() {
@@ -139,7 +148,8 @@ export function App() {
                 <Route path="/" element={<HomePage />} />
                 <Route path="/search" element={<SearchPage />} />
                 <Route path="/masters/:id" element={<MasterPage />} />
-                <Route path="/appointments" element={<AppointmentsPage />} />
+                <Route path="/appointments" element={<LegacyAppointmentsRoute />} />
+                <Route path="/my-appointments" element={<AppointmentsPage />} />
                 <Route path="/appointments/:id" element={<AppointmentDetailPage />} />
                 <Route path="/clients/by-appointment/:appointmentId" element={<ClientCardPage />} />
                 <Route path="/clients/:id" element={<ClientCardPage />} />
@@ -147,12 +157,10 @@ export function App() {
                 <Route path="/messages" element={<MessagesPage />} />
                 <Route path="/messages/:id" element={<MessagesPage />} />
                 <Route path="/contacts" element={<ContactsPage />} />
-                <Route path="/models" element={<ModelsPage />} />
-                <Route path="/models/:id" element={<ModelRequestDetailPage />} />
                 <Route path="/consultations" element={<HairConsultationsPage />} />
                 <Route path="/consultations/:id" element={<HairConsultationDetailPage />} />
                 <Route path="/profile" element={<ProfilePage />} />
-                <Route path="/profile/subscription" element={<SubscriptionPage />} />
+                <Route path="/profile/subscription" element={<Navigate to="/profile" replace />} />
                 <Route path="/settings" element={<SettingsLayout />}>
                   <Route index element={<Navigate to="appearance" replace />} />
                   <Route path="appearance" element={<SettingsAppearancePage />} />
@@ -169,16 +177,19 @@ export function App() {
                 <Route path="/orders" element={<ShopPage />} />
                 <Route path="/orders/:orderId" element={<ShopPage />} />
                 <Route path="/shop/:id" element={<ShopPage />} />
-                <Route path="/rep" element={<RepPage />} />
-                <Route path="/rep/map" element={<RepPage />} />
-                <Route path="/rep/finance" element={<RepPage />} />
-                <Route path="/rep/analytics" element={<RepPage />} />
+                <Route path="/rep" element={<Navigate to="/" replace />} />
+                <Route path="/rep/*" element={<Navigate to="/" replace />} />
                 <Route path="/knowledge" element={<KnowledgeListPage />} />
                 <Route path="/knowledge/new" element={<KnowledgeEditorPage />} />
                 <Route path="/knowledge/:id/edit" element={<KnowledgeEditorPage />} />
                 <Route path="/knowledge/:id" element={<KnowledgeArticlePage />} />
-                <Route path="/calendar" element={<CalendarPage />} />
+                <Route element={<RequireCabinetFeature feature="calendar" />}>
+                  <Route path="/calendar" element={<CalendarPage />} />
+                  <Route path="/schedule" element={<Navigate to="/calendar?panel=schedule" replace />} />
+                </Route>
                 <Route path="/warehouse" element={<WarehousePage />} />
+                <Route path="/warehouse/receipts" element={<MasterReceiptsPage />} />
+                <Route path="/warehouse/receipts/:orderId" element={<MasterReceiptsPage />} />
                 <Route element={<RequireAdmin />}>
                   <Route path="/admin" element={<AdminDashboardPage />} />
                   <Route path="/admin/users" element={<AdminUsersPage />} />
@@ -208,15 +219,13 @@ export function App() {
                 </Route>
                 <Route element={<RequireMaster />}>
                   <Route path="/master" element={<MasterCabinetPage />} />
-                  <Route path="/dashboard" element={<DashboardPage />} />
+                  <Route path="/dashboard" element={<Navigate to="/master/statistics" replace />} />
+                  <Route path="/master/statistics" element={<MasterStatisticsPage />} />
                   <Route path="/portfolio" element={<PortfolioPage />} />
                   <Route path="/masterclasses" element={<MasterclassListPage />} />
                   <Route path="/masterclasses/new" element={<MasterclassCreatePage />} />
                   <Route path="/masterclasses/:id" element={<MasterclassDetailPage />} />
-                  <Route path="/models/new" element={<ModelRequestCreatePage />} />
-                  <Route path="/schedule" element={<Navigate to="/calendar?panel=schedule" replace />} />
                   <Route path="/chairs" element={<ChairMarketplacePage />} />
-                  <Route path="/clients" element={<ClientsPage />} />
                   <Route path="/clients/invite" element={<InviteClientPage />} />
                   <Route path="/services" element={<ServicesPage />} />
                   <Route path="/services/:id" element={<ServicesPage />} />
@@ -229,10 +238,16 @@ export function App() {
                   <Route path="/inventory/receipts" element={<MasterReceiptsPage />} />
                   <Route path="/inventory/:productId" element={<MasterInventoryPage />} />
                   <Route path="/inventory" element={<MasterInventoryPage />} />
+                </Route>
+                <Route element={<RequireCabinetFeature feature="clients" />}>
+                  <Route path="/clients" element={<ClientsPage />} />
+                </Route>
+                <Route element={<RequireCabinetFeature feature="pickup_orders" />}>
                   <Route path="/pickup-orders" element={<SalonPickupPage />} />
                 </Route>
                 {/* Owner/admin org tools: membership via RequireCabinetFeature — no identity salon_owner required. */}
                 <Route element={<RequireCabinetFeature feature="staff" />}>
+                  <Route path="/salon" element={<SalonOverviewPage />} />
                   <Route path="/staff" element={<StaffPage />} />
                   <Route path="/staff/invite" element={<InviteMasterPage />} />
                 </Route>

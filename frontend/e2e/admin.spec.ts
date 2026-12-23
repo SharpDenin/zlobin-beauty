@@ -89,7 +89,7 @@ test.describe('platform admin', () => {
       await expect(page.getByRole('heading').first()).toBeVisible()
     }
     await page.goto('/admin/knowledge?audience_kind=professional')
-    await expect(page.getByRole('heading', { name: 'База знаний' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Справочник' })).toBeVisible()
     const article = visibleAdminLink(page).first()
     if (await article.count()) {
       await article.click()

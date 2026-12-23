@@ -1,5 +1,8 @@
+import type { ProductSheet } from './palette'
+
 export type KnowledgeArticle = {
   id: string
+  product_sheet?: ProductSheet
   title: string
   category: string
   content?: string | Record<string, unknown>
@@ -61,7 +64,7 @@ export function filtersFromSearch(params: URLSearchParams): KnowledgeFilters {
   }
 }
 
-export function filtersToSearch(f: KnowledgeFilters): URLSearchParams {
+export function filtersToSearch(f: KnowledgeFilters, palette?: URLSearchParams): URLSearchParams {
   const p = new URLSearchParams()
   if (f.q.trim()) p.set('q', f.q.trim())
   for (const v of f.category) p.append('category', v)
@@ -71,6 +74,11 @@ export function filtersToSearch(f: KnowledgeFilters): URLSearchParams {
   for (const v of f.product_category_id) p.append('product_category_id', v)
   if (f.favorites) p.set('favorites', '1')
   if (f.sort) p.set('sort', f.sort)
+  // Palette controls are local to the page and never go to the list API.
+  for (const key of ['tone', 'tone_sort']) {
+    const value = palette?.get(key)
+    if (value) p.set(key, value)
+  }
   return p
 }
 
@@ -97,6 +105,7 @@ export function knowledgeApiQuery(f: KnowledgeFilters, extra?: { limit?: number;
 }
 
 export type KnowledgeListResponse = {
+  scanned?: number
   items: KnowledgeArticle[]
   total: number
   limit: number

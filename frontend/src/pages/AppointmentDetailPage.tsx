@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { z } from 'zod'
 import { zodResolver } from '@hookform/resolvers/zod'
@@ -8,6 +8,7 @@ import { apiRequest } from '@/shared/api/client'
 import { userError } from '@/shared/lib/app-error'
 import { useAuth } from '@/features/auth/AuthProvider'
 import { useMessenger } from '@/features/messenger/MessengerProvider'
+import { useCabinet } from '@/shared/lib/cabinet'
 import { formatMoney } from '@/shared/lib/money'
 import { shortPersonName } from '@/features/owner-home/owner-home-helpers'
 import { appointmentStatusLabel, statusBadgeClass } from '@/shared/lib/status'
@@ -17,12 +18,12 @@ import { EmptyState } from '@/shared/ui/EmptyState'
 import { MediaImage } from '@/shared/ui/MediaImage'
 import { Modal } from '@/shared/ui/Modal'
 import { useToast } from '@/shared/ui/Toast'
-import { useMobileLayout } from '@/shared/ui/useMobileLayout'
-import { ServiceSchemeForm, buildCategoryFields } from '@/features/scheme/ServiceSchemeForm'
+import { ServiceSchemeForm, buildCategoryFields, emptySchemeDose } from '@/features/scheme/ServiceSchemeForm'
 import { VisitSchemeSummary } from '@/features/scheme/VisitSchemeSummary'
 import { hasColorFormulaInput } from '@/shared/lib/visit-visibility'
 import { AppointmentMaterialsForm } from '@/pages/MasterInventoryPage'
 import { CalendarAvailability } from '@/pages/CalendarAvailability'
+import { managedBookingBranch } from '@/pages/calendar-booking'
 import { RescheduleDialog } from '@/pages/RescheduleDialog'
 import { canRescheduleAppointment } from '@/pages/reschedule-helpers'
 import { formatDualTime, formatLocalInTimezone } from '@/shared/lib/time'
@@ -36,16 +37,21 @@ type Appointment = {
   starts_at: string
   ends_at: string
   price_minor: number
+  currency?: string
   duration_minutes: number
   master_user_id: string
   client_user_id: string
   client_display_name?: string
   master_display_name?: string
   organization_id: string
+  branch_id?: string
   cancel_reason?: string
+  booked_for_note?: string
   location_timezone?: string
   location_name?: string
   location_city?: string
+  location_address?: string
+  work_mode?: string
   booking_mode?: string
   visit_group_id?: string | null
   hidden_for_me?: boolean
@@ -55,7 +61,7 @@ type Appointment = {
   first_visit_with_master?: boolean
 }
 
-const cancelSchema = z.object({ reason: z.string().min(2, 'Укажите причину') })
+const cancelSchema = z.object({ reason: z.string().trim().min(2, 'Укажите причину') })
 const reviewSchema = z.object({
   master_rating: z.coerce.number().min(1).max(5),
   result_rating: z.coerce.number().min(1).max(5),
@@ -65,43 +71,61 @@ const reviewSchema = z.object({
 
 export function AppointmentDetailPage() {
   const { id } = useParams()
+  return <AppointmentDetail key={id} id={id} />
+}
+
+function AppointmentDetail({ id }: { id?: string }) {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
-  const fromArchive = searchParams.get('from') === 'archive'
+  const from = searchParams.get('from')
   const { accessToken, user } = useAuth()
-  const compact = useMobileLayout()
+  const cabinet = useCabinet()
   const messenger = useMessenger()
   const qc = useQueryClient()
   const toast = useToast()
   const [error, setError] = useState<string | null>(null)
   const [ok, setOk] = useState<string | null>(null)
   const [cardBusy, setCardBusy] = useState(false)
-  const [hiddenView, setHiddenView] = useState(fromArchive)
   const [beforeDraft, setBeforeDraft] = useState<string | null>(null)
   const [afterDraft, setAfterDraft] = useState<string | null>(null)
   const [technique, setTechnique] = useState('')
   const [schemeFields, setSchemeFields] = useState<Record<string, string>>({})
   const [notes, setNotes] = useState('')
-  const [productName, setProductName] = useState('')
-  const [productQty, setProductQty] = useState('')
-  const [proportion, setProportion] = useState('')
+  const [doses, setDoses] = useState(() => [emptySchemeDose()])
   const [skipScheme, setSkipScheme] = useState(false)
   const [skipConfirmed, setSkipConfirmed] = useState(false)
   const [omitFormula, setOmitFormula] = useState(false)
   const [rescheduleOpen, setRescheduleOpen] = useState(false)
-  const [cancelOpen, setCancelOpen] = useState(false)
+  const [decision, setDecision] = useState<'cancel' | 'reject' | null>(null)
+  const lastDecision = useRef<typeof decision>(null)
   const [moreOpen, setMoreOpen] = useState(false)
 
   const query = useQuery({
-    queryKey: ['appointment', id],
+    queryKey: ['appointment', id, user?.id],
     queryFn: () => apiRequest<Appointment>(`/v1/appointments/${id}`, { token: accessToken }),
     enabled: Boolean(id && accessToken),
+  })
+  const current = query.data
+  const isMaster = Boolean(user?.id && user.id === current?.master_user_id && cabinet.kind !== 'client')
+  const isClient = Boolean(user?.id && user.id === current?.client_user_id)
+  const managedBranch = managedBookingBranch(cabinet.selectedOrg, cabinet.selectedBranch, cabinet.kind)
+  const isManaged = Boolean(managedBranch && current?.branch_id === managedBranch.id
+    && current.organization_id === cabinet.selectedOrg?.organization.id)
+  const canCheckDelegation = Boolean(accessToken && isManaged && !isClient && !isMaster
+    && managedBranch?.active !== false && current?.status === 'pending_confirmation')
+  const staff = useQuery({
+    queryKey: ['calendar-staff', current?.organization_id],
+    queryFn: () => apiRequest<{ items: Array<{ user_id: string; role: string; status: string }> }>(
+      `/v1/organizations/${current!.organization_id}/staff`, { token: accessToken },
+    ),
+    enabled: canCheckDelegation,
+    retry: false,
   })
 
   const history = useQuery({
     queryKey: ['appointment-history', id],
     queryFn: () => apiRequest<{ items: Array<{ from_status: string | null; to_status: string; reason: string; created_at: string }> }>(`/v1/appointments/${id}/history`, { token: accessToken }),
-    enabled: Boolean(id && accessToken),
+    enabled: Boolean(id && accessToken && moreOpen),
     retry: false,
   })
 
@@ -112,7 +136,7 @@ export function AppointmentDetailPage() {
         `/v1/appointments/${id}/photos`,
         { token: accessToken },
       ),
-    enabled: Boolean(id && accessToken),
+    enabled: Boolean(id && accessToken && moreOpen && (isMaster || isClient)),
   })
 
   const visitGroup = useQuery({
@@ -126,7 +150,7 @@ export function AppointmentDetailPage() {
     queryKey: ['me-subscription'],
     queryFn: () =>
       apiRequest<{ effective_plan: string; features?: string[] }>('/v1/me/subscription', { token: accessToken }),
-    enabled: Boolean(accessToken),
+    enabled: Boolean(accessToken && isMaster),
   })
   const canSkipScheme = Boolean(subscription.data?.features?.includes('skip_service_scheme'))
   const isPremium = subscription.data?.effective_plan === 'premium'
@@ -153,18 +177,22 @@ export function AppointmentDetailPage() {
       apiRequest(input.path, { method: 'POST', token: accessToken, body: input.body }),
     onSuccess: async (_, vars) => {
       setError(null)
-      const cancelled = vars.path.endsWith('/cancel')
-      setOk(cancelled && compact ? 'Запись отменена' : 'Изменения сохранены')
-      await qc.invalidateQueries({ queryKey: ['appointment', id] })
-      await qc.invalidateQueries({ queryKey: ['appointments'] })
-      await qc.invalidateQueries({ queryKey: ['appointment-history', id] })
-      if (cancelled) {
-        setCancelOpen(false)
-        await qc.invalidateQueries({ queryKey: ['calendar-appointments'] })
-        await qc.invalidateQueries({ queryKey: ['slots'] })
-      }
-      if (vars.path.includes('complete')) {
-        await qc.invalidateQueries({ queryKey: ['clients'] })
+      const action = vars.path.split('/').at(-1)
+      setOk(action === 'cancel' ? 'Запись отменена'
+        : action === 'reject' ? 'Запись отклонена'
+          : action === 'confirm' ? 'Запись подтверждена' : 'Изменения сохранены')
+      if (action === 'cancel' || action === 'reject') setDecision(null)
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ['appointment', id] }),
+        qc.invalidateQueries({ queryKey: ['appointments'] }),
+        qc.invalidateQueries({ queryKey: ['appointment-history', id] }),
+        qc.invalidateQueries({ queryKey: ['calendar-appointments'] }),
+        qc.invalidateQueries({ queryKey: ['owner-start-appointments'] }),
+        qc.invalidateQueries({ queryKey: ['slots'] }),
+      ])
+      if (action === 'complete') {
+        await Promise.all(['clients', 'client-formulas', 'client-visits', 'me-inventory', 'repeat-options']
+          .map(key => qc.invalidateQueries({ queryKey: [key] })))
       }
     },
     onError: (e) => {
@@ -177,12 +205,14 @@ export function AppointmentDetailPage() {
     mutationFn: (mode: 'hide' | 'unhide') =>
       apiRequest(`/v1/appointments/${id}/${mode}`, { method: 'POST', token: accessToken }),
     onSuccess: async (_data, mode) => {
-      setHiddenView(mode === 'hide')
+      setError(null)
       setOk(mode === 'hide' ? 'Запись скрыта в архив' : 'Запись возвращена из архива')
       toast.success(mode === 'hide' ? 'Запись скрыта' : 'Запись возвращена')
+      qc.setQueryData<Appointment>(['appointment', id, user?.id], (data) => data && { ...data, hidden_for_me: mode === 'hide' })
       await qc.invalidateQueries({ queryKey: ['appointment', id] })
       await qc.invalidateQueries({ queryKey: ['appointments'] })
       await qc.invalidateQueries({ queryKey: ['calendar-appointments'] })
+      await qc.invalidateQueries({ queryKey: ['owner-start-appointments'] })
     },
     onError: (e) => {
       setError(userError(e, 'Не удалось изменить видимость записи'))
@@ -207,20 +237,48 @@ export function AppointmentDetailPage() {
   }
 
   const a = query.data
-  const isHidden = hiddenView || Boolean(a.hidden_for_me)
-  const isMaster = user?.id === a.master_user_id
-  const isClient = user?.id === a.client_user_id
+  const isHidden = a.hidden_for_me ?? from === 'archive'
   const cancellable = ['pending_confirmation', 'confirmed'].includes(a.status)
-  const canReschedule = canRescheduleAppointment(a.status, a.booking_mode)
+  const canManageTiming = isClient || isMaster || isManaged
+  const canReschedule = (isClient || isMaster || (isManaged && managedBranch?.active !== false))
+    && canRescheduleAppointment(a.status, a.booking_mode)
+  const canCancel = canManageTiming && cancellable
+  const canDecline = (isMaster || isManaged) && !isClient && a.status === 'pending_confirmation'
   const canStart = isMaster && a.status === 'confirmed'
   const canComplete = isMaster && a.status === 'in_progress'
   const canNoShow = isMaster && a.status === 'confirmed'
   const canReview = isClient && a.status === 'completed'
   const canUploadPhotos = isMaster && ['confirmed', 'in_progress', 'completed'].includes(a.status)
-  const canConfirm = isMaster && a.status === 'pending_confirmation'
-  const needsCardView = Boolean(a.requires_client_card_view)
-  const hasFormula = hasColorFormulaInput(schemeFields, productName)
+  const canConfirmForSalon = canCheckDelegation && (!a.work_mode || ['percentage', 'chair'].includes(a.work_mode))
+    && Boolean(staff.data?.items.some((member) => member.user_id === a.master_user_id && member.status === 'active'
+      && ['master', 'owner', 'admin'].includes(member.role)))
+  const canConfirm = a.status === 'pending_confirmation' && (isMaster || canConfirmForSalon)
+  const needsCardView = isMaster && Boolean(a.requires_client_card_view)
+  const components = doses.filter(dose => dose.name.trim())
+  const missingDoseName = doses.some(dose => !dose.name.trim() && (dose.brand.trim() || dose.qty.trim() || dose.proportion.trim()))
+  const hasFormula = hasColorFormulaInput(schemeFields, 'product' in schemeFields ? '' : components[0]?.name)
   const canOmitFormula = isPremium && hasFormula
+  const timezone = resolveServiceTimezone(a.location_timezone, a.location_city)
+  const start = formatLocalInTimezone(a.starts_at, timezone, { hour: '2-digit', minute: '2-digit' })
+  const end = formatLocalInTimezone(a.ends_at, timezone, { hour: '2-digit', minute: '2-digit' })
+  const day = formatLocalInTimezone(a.starts_at, timezone, { day: 'numeric', month: 'long', year: 'numeric' })
+  const personalPending = from === 'pending' && searchParams.get('scope') === 'personal'
+  const backTo = isClient
+    ? `/my-appointments${from === 'archive' ? '?panel=archive' : from === 'history' ? '?tab=history' : ''}`
+    : `/calendar${from === 'pending' || from === 'archive' ? `?panel=${from}${personalPending ? '&scope=personal' : ''}` : ''}`
+
+  function openDecision(next: 'cancel' | 'reject') {
+    if (lastDecision.current !== next) cancelForm.reset()
+    lastDecision.current = next
+    setError(null)
+    setDecision(next)
+  }
+
+  function closeDecision() {
+    if (act.isPending) return
+    setError(null)
+    setDecision(null)
+  }
 
   async function openClientCard() {
     if (!accessToken || !id) return
@@ -233,7 +291,9 @@ export function AppointmentDetailPage() {
         body: {},
       })
       await qc.invalidateQueries({ queryKey: ['appointment', id] })
-      navigate(`/clients/${res.client_card_id}?fromAppointment=${id}&returnTo=${encodeURIComponent(`/appointments/${id}`)}`)
+      const context = searchParams.toString()
+      const returnTo = `/appointments/${id}${context ? `?${context}` : ''}`
+      navigate(`/clients/${res.client_card_id}?fromAppointment=${id}&returnTo=${encodeURIComponent(returnTo)}`)
     } catch (e) {
       setError(userError(e, 'Не удалось открыть карточку клиента'))
     } finally {
@@ -274,9 +334,10 @@ export function AppointmentDetailPage() {
 
   return (
     <main className="page stack">
-      <div className="row between">
+      <div className="row between wrap">
         <h1>Запись</h1>
-        <div className="row">
+        <div className="row gap wrap">
+          <Link className="btn btn-ghost" to={backTo}>{isClient ? 'Мои записи' : 'К календарю'}</Link>
           {(isClient || isMaster) && (
             <button
               className="btn btn-secondary btn-compact"
@@ -297,36 +358,28 @@ export function AppointmentDetailPage() {
               Написать
             </button>
           )}
-          <span className={`badge ${statusBadgeClass(a.status)}`}>{appointmentStatusLabel(a.status)}</span>
         </div>
       </div>
 
       <section className="card stack-sm appt-summary" data-testid="appointment-summary">
-        <div className="appt-summary-who">
-          <span className="appt-card-avatar" aria-hidden="true">
-            {(shortPersonName(isMaster ? a.client_display_name : a.master_display_name) || (isMaster ? 'К' : 'М')).trim().slice(0, 1).toUpperCase()}
-          </span>
-          <div className="stack-sm" style={{ minWidth: 0 }}>
-            <strong>
-              {shortPersonName(isMaster ? a.client_display_name : a.master_display_name)
-                || (isMaster ? 'Клиент' : 'Мастер')}
-            </strong>
-            <p>{a.service_name}</p>
-            <p>
-              {(() => {
-                const tz = resolveServiceTimezone(a.location_timezone, a.location_city)
-                const start = formatLocalInTimezone(a.starts_at, tz, { hour: '2-digit', minute: '2-digit' })
-                const end = formatLocalInTimezone(a.ends_at, tz, { hour: '2-digit', minute: '2-digit' })
-                const day = formatLocalInTimezone(a.starts_at, tz, { day: 'numeric', month: 'short' })
-                return `${start}–${end} · ${day}`
-              })()}
-            </p>
-            {a.location_timezone || a.location_city ? (
-              <p className="muted caption">{formatDualTime(a.starts_at, resolveServiceTimezone(a.location_timezone, a.location_city))}</p>
-            ) : null}
-          </div>
+        <div className="row between wrap gap">
+          <h2>{a.service_name}</h2>
+          <span className={`badge ${statusBadgeClass(a.status)}`}>{appointmentStatusLabel(a.status)}</span>
         </div>
-        <p><span className={`badge ${statusBadgeClass(a.status)}`}>{appointmentStatusLabel(a.status)}</span></p>
+        <p><strong>{start}–{end}</strong> · {day}{a.duration_minutes > 0 ? ` · ${a.duration_minutes} мин` : ''}</p>
+        {a.location_timezone || a.location_city ? (
+          <p className="muted caption">{formatDualTime(a.starts_at, timezone)}</p>
+        ) : null}
+        <p>Мастер: {shortPersonName(a.master_display_name) || (isMaster ? 'Вы' : 'не указан')}</p>
+        {!isClient && <p>Клиент: {shortPersonName(a.client_display_name) || 'не указан'}</p>}
+        {(a.location_name || a.location_address || a.location_city) && (
+          <p className="muted">{[a.location_name, a.location_address || a.location_city].filter(Boolean).join(' · ')}</p>
+        )}
+        {typeof a.price_minor === 'number' && <p>Стоимость: {formatMoney(a.price_minor, a.currency)}</p>}
+        {a.booked_for_note && <p>Комментарий к записи: {a.booked_for_note}</p>}
+        {isClient && a.status === 'completed' && (
+          <Link className="btn btn-secondary" to={`/clients/by-appointment/${a.id}`}>Моя карточка и окрашивания</Link>
+        )}
         {a.cancel_reason && <p>Причина отмены: {a.cancel_reason}</p>}
       </section>
 
@@ -356,8 +409,8 @@ export function AppointmentDetailPage() {
         </section>
       )}
 
-      {error && !(compact && cancelOpen) && <ErrorBanner error={error} />}
-      {ok && <div className="state-box success">{ok}</div>}
+      {error && !decision && <ErrorBanner error={error} />}
+      {ok && <div className="state-box success" role="status">{ok}</div>}
 
       {isMaster && a.allergy_test_recommended && (
         <section className="card stack-sm" data-testid="allergy-test-warning" role="status">
@@ -391,7 +444,7 @@ export function AppointmentDetailPage() {
                 {cardBusy ? 'Открываем…' : 'Открыть карточку клиента'}
               </button>
               <button className="btn btn-primary btn-block" type="button" disabled data-testid="confirm-appointment-disabled">
-                Подтвердить
+                Подтвердить запись
               </button>
             </>
           ) : (
@@ -407,6 +460,7 @@ export function AppointmentDetailPage() {
           )}
         </section>
       )}
+      {canCheckDelegation && staff.isError && <ErrorBanner error={staff.error} fallbackTitle="Не удалось проверить доступ к подтверждению" />}
 
       <button
         className="btn btn-ghost"
@@ -433,22 +487,17 @@ export function AppointmentDetailPage() {
         <AppointmentMaterialsForm appointmentId={a.id} orgId={a.organization_id} />
       )}
 
-      {moreOpen && a.status === 'completed' && (
+      {moreOpen && a.status === 'completed' && (isMaster || isClient) && (
         <section className="card stack">
           <h2>Схема услуги</h2>
           <VisitSchemeSummary appointmentId={a.id} accessToken={accessToken} />
         </section>
       )}
 
+      {(canStart || canComplete || canNoShow || isMaster || canDecline || canCancel || canReschedule) && (
       <section className="card stack">
         <h2>Действия</h2>
-        <div className="row">
-          {canStart && (
-            <button className="btn btn-primary" type="button" disabled={act.isPending} onClick={() => act.mutate({ path: `/v1/appointments/${a.id}/start` })}>
-              Начать приём
-            </button>
-          )}
-          {canComplete && (
+        {canComplete && (
             <div className="stack">
               <h3>Схема услуги</h3>
               <p className="muted">
@@ -466,13 +515,10 @@ export function AppointmentDetailPage() {
                 onTechniqueChange={setTechnique}
                 notes={notes}
                 onNotesChange={setNotes}
-                productName={productName}
-                onProductNameChange={setProductName}
-                productQty={productQty}
-                onProductQtyChange={setProductQty}
-                proportion={proportion}
-                onProportionChange={setProportion}
+                doses={doses}
+                onDosesChange={setDoses}
               />
+              {missingDoseName && <p role="alert" className="error">Укажите продукт для каждой заполненной дозировки.</p>}
               {canSkipScheme && (
                 <label className="field-check">
                   <input
@@ -504,7 +550,7 @@ export function AppointmentDetailPage() {
                     checked={omitFormula}
                     onChange={(e) => setOmitFormula(e.target.checked)}
                   />
-                  <span>Не указывать формулу</span>
+                  <span>Скрыть формулу от клиента и других мастеров</span>
                 </label>
               )}
               <p className="muted saloni-only-mobile">После сохранения визит будет отмечен завершённым.</p>
@@ -512,7 +558,7 @@ export function AppointmentDetailPage() {
                 className="btn btn-primary"
                 type="button"
                 data-testid="complete-appointment"
-                disabled={act.isPending || (skipScheme && !skipConfirmed)}
+                disabled={act.isPending || missingDoseName || (skipScheme && !skipConfirmed)}
                 onClick={() =>
                   act.mutate({
                     path: `/v1/appointments/${a.id}/complete`,
@@ -522,7 +568,7 @@ export function AppointmentDetailPage() {
                       technique,
                       notes,
                       category_fields: buildCategoryFields(undefined, schemeFields, technique),
-                      components: productName ? [{ name: productName, qty: productQty, proportion, unit: 'г' }] : [],
+                      components,
                     },
                   })
                 }
@@ -530,56 +576,29 @@ export function AppointmentDetailPage() {
                 Завершить
               </button>
             </div>
+        )}
+        {isMaster && (
+        <div className="row gap wrap">
+          {canStart && (
+            <button className="btn btn-primary" type="button" disabled={act.isPending} onClick={() => act.mutate({ path: `/v1/appointments/${a.id}/start` })}>
+              Начать приём
+            </button>
           )}
           {canNoShow && (
             <button className="btn btn-danger" type="button" disabled={act.isPending} onClick={() => act.mutate({ path: `/v1/appointments/${a.id}/no-show`, body: { reason: 'no_show' } })}>
               Неявка
             </button>
           )}
-          {isMaster && (
-            <button
-              className="btn btn-secondary"
-              type="button"
-              data-testid="open-client-card"
-              disabled={cardBusy}
-              onClick={() => void openClientCard()}
-            >
-              Карточка клиента
-            </button>
-          )}
+          <button
+            className="btn btn-secondary"
+            type="button"
+            data-testid="open-client-card"
+            disabled={cardBusy || act.isPending}
+            onClick={() => void openClientCard()}
+          >
+            Карточка клиента
+          </button>
         </div>
-
-        {(isMaster || isClient) && (
-          <div className="stack-sm">
-            <p className="muted">
-              {isHidden
-                ? 'Запись в архиве: скрыта из обычного списка и календаря. Статус и история сохранены.'
-                : 'Можно скрыть запись в архив — без отмены и без удаления данных.'}
-            </p>
-            <button
-              type="button"
-              className={`btn btn-block ${isHidden ? 'btn-primary' : 'btn-secondary'}`}
-              data-testid="appointment-hide-toggle"
-              disabled={hideMut.isPending}
-              onClick={() => hideMut.mutate(isHidden ? 'unhide' : 'hide')}
-            >
-              {isHidden ? 'Вернуть из архива' : 'Скрыть в архив'}
-            </button>
-            <Link className="btn btn-ghost btn-compact" to="/appointments">
-              К списку записей
-            </Link>
-          </div>
-        )}
-
-        {cancellable && !compact && (
-          <form className="stack saloni-cancel-appointment" onSubmit={cancelForm.handleSubmit((v) => act.mutate({ path: `/v1/appointments/${a.id}/cancel`, body: v }))}>
-            <div className="field">
-              <label htmlFor="reason">Отмена · причина</label>
-              <input id="reason" aria-invalid={Boolean(cancelForm.formState.errors.reason)} {...cancelForm.register('reason')} />
-              {cancelForm.formState.errors.reason && <span className="error">{cancelForm.formState.errors.reason.message}</span>}
-            </div>
-            <button className="btn btn-danger btn-block" type="submit" disabled={act.isPending}>Отменить запись</button>
-          </form>
         )}
 
         {canReschedule && (
@@ -587,58 +606,82 @@ export function AppointmentDetailPage() {
             {(visitGroup.data?.items.length ?? 0) > 1 && (
               <p className="muted">Это часть визита из двух услуг. Переносится только эта процедура.</p>
             )}
-            <button className="btn btn-secondary btn-block" type="button" onClick={() => setRescheduleOpen(true)}>
+            <button className="btn btn-secondary btn-block" type="button" disabled={act.isPending} onClick={() => setRescheduleOpen(true)}>
               Перенести
             </button>
           </div>
         )}
+        {(canDecline || canCancel) && (
+          <div className="row gap wrap saloni-cancel-appointment" aria-label="Отмена визита">
+            {canDecline ? (
+              <button type="button" className="btn btn-ghost" disabled={act.isPending} onClick={() => openDecision('reject')}>
+                Отклонить запись
+              </button>
+            ) : (
+              <button type="button" className="btn btn-ghost" disabled={act.isPending} onClick={() => openDecision('cancel')}>
+                Отменить запись
+              </button>
+            )}
+          </div>
+        )}
       </section>
+      )}
 
-      {compact && cancellable && (
-        <section className="card stack saloni-cancel-appointment" aria-label="Отмена визита">
-          <button type="button" className="btn btn-ghost" disabled={act.isPending} onClick={() => {
-            setError(null)
-            setCancelOpen(true)
-          }}>Отменить запись</button>
-          <Modal open={cancelOpen} title="Отмена записи" showClose={false}
-            onClose={() => {
-              if (!act.isPending) {
-                setError(null)
-                setCancelOpen(false)
-              }
-            }}>
-            <form className="stack" onSubmit={cancelForm.handleSubmit((v) => act.mutate({ path: `/v1/appointments/${a.id}/cancel`, body: v }))}>
-              <p><strong>{a.service_name}</strong> · {formatLocalInTimezone(a.starts_at, resolveServiceTimezone(a.location_timezone, a.location_city), { dateStyle: 'medium', timeStyle: 'short' })}</p>
-              <p role="note">
-                {a.booking_mode === 'fixed_window' ? 'Отменяется только ваша запись, а не сеанс. ' : 'Запись будет отменена, а время освободится. '}
-                Отменённую запись нельзя восстановить.
-              </p>
-              <div className="field">
-                <label htmlFor="mobile-cancel-reason">Причина отмены *</label>
-                <input id="mobile-cancel-reason" aria-invalid={Boolean(cancelForm.formState.errors.reason)} disabled={act.isPending} {...cancelForm.register('reason')} />
-                {cancelForm.formState.errors.reason && <span className="error">{cancelForm.formState.errors.reason.message}</span>}
-              </div>
-              {error && <ErrorBanner error={error} fallbackTitle="Не удалось отменить запись" />}
-              <button type="submit" className="btn btn-danger btn-block" disabled={act.isPending}>{act.isPending ? 'Отменяем…' : 'Подтвердить отмену'}</button>
-              <button type="button" className="btn btn-ghost btn-block" disabled={act.isPending} onClick={() => {
-                setError(null)
-                setCancelOpen(false)
-              }}>Оставить запись</button>
-            </form>
-          </Modal>
+      {(isMaster || isClient || (isManaged && isHidden)) && (
+        <section className="card stack-sm" aria-label="Архив записи">
+          <p className="muted">
+            {isHidden
+              ? 'Запись в архиве: скрыта из обычного списка и календаря. Статус и история сохранены.'
+              : 'Можно скрыть запись без отмены и без удаления данных.'}
+          </p>
+          <button type="button" className="btn btn-secondary" data-testid="appointment-hide-toggle"
+            disabled={hideMut.isPending} onClick={() => hideMut.mutate(isHidden ? 'unhide' : 'hide')}>
+            {isHidden ? 'Вернуть из архива' : 'Скрыть в архив'}
+          </button>
         </section>
       )}
 
+      <Modal open={Boolean(decision)} title={decision === 'reject' ? 'Отклонить запись' : 'Отмена записи'}
+        showClose={false} onClose={closeDecision}>
+        <form className="stack" onSubmit={cancelForm.handleSubmit((body) => {
+          if (decision && (decision === 'reject' ? canDecline : canCancel)) {
+            act.mutate({ path: `/v1/appointments/${a.id}/${decision}`, body })
+          }
+        })}>
+          <p><strong>{a.service_name}</strong> · {day} · {start}–{end}</p>
+          <p role="note">
+            {a.booking_mode === 'fixed_window' ? 'Отменяется только эта запись, а не сеанс.' : 'Запись будет отменена, а время освободится.'}
+            {' '}Отменённую запись нельзя восстановить.
+          </p>
+          <div className="field">
+            <label htmlFor="appointment-decision-reason">{decision === 'reject' ? 'Причина отклонения *' : 'Причина отмены *'}</label>
+            <input id="appointment-decision-reason" aria-invalid={Boolean(cancelForm.formState.errors.reason)}
+              disabled={act.isPending} {...cancelForm.register('reason')} />
+            {cancelForm.formState.errors.reason && <span className="error">{cancelForm.formState.errors.reason.message}</span>}
+          </div>
+          {error && <ErrorBanner error={error} fallbackTitle={decision === 'reject' ? 'Не удалось отклонить запись' : 'Не удалось отменить запись'} />}
+          <button type="submit" className="btn btn-danger btn-block" disabled={act.isPending}>
+            {act.isPending ? 'Сохраняем…' : decision === 'reject' ? 'Подтвердить отклонение' : 'Подтвердить отмену'}
+          </button>
+          <button type="button" className="btn btn-ghost btn-block" disabled={act.isPending} onClick={closeDecision}>
+            Оставить запись
+          </button>
+        </form>
+      </Modal>
+
       <RescheduleDialog
-        open={rescheduleOpen}
+        open={rescheduleOpen && canReschedule}
         onClose={() => setRescheduleOpen(false)}
         appointment={a}
         token={accessToken}
-        canOpenCalendar={isMaster}
-        onSuccess={() => setOk('Запись перенесена')}
+        canOpenCalendar={isMaster || isManaged}
+        onSuccess={() => {
+          setOk('Запись перенесена')
+          void qc.invalidateQueries({ queryKey: ['owner-start-appointments'] })
+        }}
       />
 
-      {moreOpen && (
+      {moreOpen && (isMaster || isClient) && (
       <section className="card stack">
         <h2>Фото до / после</h2>
         <p className="muted">Видят мастер и клиент этой записи. Загрузка — только мастер.</p>

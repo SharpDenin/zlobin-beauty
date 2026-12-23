@@ -60,6 +60,7 @@ func (a *API) Routes(mux *http.ServeMux, jwtSecret string) {
 	mux.Handle("POST /v1/organizations/{orgID}/routes/recommend", auth(http.HandlerFunc(a.recommendRoute)))
 	mux.Handle("POST /v1/organizations/{orgID}/routes/stops/{id}/status", auth(http.HandlerFunc(a.stopStatus)))
 	mux.Handle("GET /v1/branches/{branchID}/readiness", auth(http.HandlerFunc(a.branchReadiness)))
+	mux.Handle("GET /v1/branches/{branchID}/coworking", auth(http.HandlerFunc(a.branchCoworking)))
 	mux.Handle("GET /v1/branches/{branchID}/close/preflight", auth(http.HandlerFunc(a.branchClosePreflight)))
 	mux.Handle("POST /v1/branches/{branchID}/close", auth(http.HandlerFunc(a.branchClose)))
 	mux.Handle("GET /v1/branch-close-jobs/{jobID}", auth(http.HandlerFunc(a.getBranchCloseJob)))
@@ -81,6 +82,7 @@ func (a *API) Routes(mux *http.ServeMux, jwtSecret string) {
 	mux.HandleFunc("POST /v1/internal/users/{userID}/deactivate-memberships", a.internalDeactivateMemberships)
 	mux.HandleFunc("GET /v1/internal/branches/{branchID}/publication", a.branchPublication)
 	mux.HandleFunc("GET /v1/internal/branches/{branchID}/coworking", a.internalBranchCoworking)
+	mux.HandleFunc("POST /v1/internal/coworking/branches", a.internalCoworkingBranches)
 	mux.HandleFunc("GET /v1/internal/organizations/{orgID}/contact-policy", a.internalContactPolicy)
 	mux.HandleFunc("GET /v1/internal/organizations/{orgID}/members", a.internalOrgMembers)
 	mux.HandleFunc("GET /v1/internal/organizations/{orgID}", a.internalOrg)
@@ -200,38 +202,6 @@ func (a *API) branchPublication(w http.ResponseWriter, r *http.Request) {
 		"branch_published": b.Published,
 		"org_published":    org.Published,
 		"branch_active":    b.Active,
-	})
-}
-
-func (a *API) internalBranchCoworking(w http.ResponseWriter, r *http.Request) {
-	expected := a.internalToken
-	if expected == "" || r.Header.Get("X-Internal-Token") != expected {
-		httpx.WriteError(w, r, a.log, apperr.Unauthorized("invalid internal token"))
-		return
-	}
-	branchID, err := uuid.Parse(r.PathValue("branchID"))
-	if err != nil {
-		httpx.WriteError(w, r, a.log, apperr.Validation("invalid branch id"))
-		return
-	}
-	b, err := a.svc.GetBranch(r.Context(), branchID)
-	if err != nil {
-		httpx.WriteError(w, r, a.log, err)
-		return
-	}
-	ready, err := a.svc.BranchCoworkingReady(r.Context(), branchID)
-	if err != nil {
-		httpx.WriteError(w, r, a.log, err)
-		return
-	}
-	httpx.JSON(w, http.StatusOK, map[string]any{
-		"offers_coworking": b.OffersCoworking,
-		"ready":            ready,
-		"chair_count":      b.ChairCount,
-		"cabinet_count":    b.CabinetCount,
-		"facilities":       b.Facilities,
-		"facilities_other": b.FacilitiesOther,
-		"consumables":      b.Consumables,
 	})
 }
 
@@ -390,22 +360,22 @@ func (a *API) createBranch(w http.ResponseWriter, r *http.Request) {
 }
 
 type patchBranchReq struct {
-	Name             *string  `json:"name"`
-	City             *string  `json:"city"`
-	AddressLine      *string  `json:"address_line"`
-	Phone            *string  `json:"phone"`
-	Timezone         *string  `json:"timezone"`
-	Published        *bool    `json:"published"`
-	PickupEnabled    *bool    `json:"pickup_enabled"`
-	Latitude         *float64 `json:"latitude"`
-	Longitude        *float64 `json:"longitude"`
-	WorkingHoursNote *string  `json:"working_hours_note"`
-	PhotoMediaID     *string  `json:"photo_media_id"`
-	OffersCoworking  *bool    `json:"offers_coworking"`
-	ChairCount       *int     `json:"chair_count"`
-	CabinetCount     *int     `json:"cabinet_count"`
-	Facilities       map[string]bool `json:"facilities"`
-	FacilitiesOther  *string  `json:"facilities_other"`
+	Name             *string                   `json:"name"`
+	City             *string                   `json:"city"`
+	AddressLine      *string                   `json:"address_line"`
+	Phone            *string                   `json:"phone"`
+	Timezone         *string                   `json:"timezone"`
+	Published        *bool                     `json:"published"`
+	PickupEnabled    *bool                     `json:"pickup_enabled"`
+	Latitude         *float64                  `json:"latitude"`
+	Longitude        *float64                  `json:"longitude"`
+	WorkingHoursNote *string                   `json:"working_hours_note"`
+	PhotoMediaID     *string                   `json:"photo_media_id"`
+	OffersCoworking  *bool                     `json:"offers_coworking"`
+	ChairCount       *int                      `json:"chair_count"`
+	CabinetCount     *int                      `json:"cabinet_count"`
+	Facilities       map[string]bool           `json:"facilities"`
+	FacilitiesOther  *string                   `json:"facilities_other"`
 	Consumables      *domain.BranchConsumables `json:"consumables"`
 }
 
@@ -427,7 +397,7 @@ func (a *API) updateBranch(w http.ResponseWriter, r *http.Request) {
 		Phone: req.Phone, Timezone: req.Timezone, Published: req.Published,
 		PickupEnabled: req.PickupEnabled, Latitude: req.Latitude, Longitude: req.Longitude,
 		WorkingHoursNote: req.WorkingHoursNote,
-		OffersCoworking: req.OffersCoworking, ChairCount: req.ChairCount, CabinetCount: req.CabinetCount,
+		OffersCoworking:  req.OffersCoworking, ChairCount: req.ChairCount, CabinetCount: req.CabinetCount,
 		FacilitiesOther: req.FacilitiesOther,
 	}
 	if req.Facilities != nil {
@@ -593,11 +563,11 @@ func (a *API) orgClose(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.JSON(w, http.StatusOK, map[string]any{
-		"organization_id":         res.OrganizationID.String(),
-		"status":                  res.Status,
-		"published":               res.Published,
-		"branches_closed":         res.BranchesClosed,
-		"cancelled_appointments":  res.CancelledAppointments,
+		"organization_id":        res.OrganizationID.String(),
+		"status":                 res.Status,
+		"published":              res.Published,
+		"branches_closed":        res.BranchesClosed,
+		"cancelled_appointments": res.CancelledAppointments,
 	})
 }
 
@@ -613,17 +583,17 @@ func orgClosePreflightDTO(p *domain.OrgClosePreflight) map[string]any {
 		branches = append(branches, branchClosePreflightDTO(&p.Branches[i]))
 	}
 	return map[string]any{
-		"organization_id":      p.OrganizationID.String(),
-		"organization_name":    p.OrganizationName,
-		"status":               p.Status,
-		"published":            p.Published,
-		"already_closed":       p.AlreadyClosed,
-		"active_branches":      p.ActiveBranches,
-		"future_appointments":  p.FutureAppointments,
-		"masters_affected":     p.MastersAffected,
-		"blockers":             blockers,
-		"can_close":            p.CanClose,
-		"branches":             branches,
+		"organization_id":     p.OrganizationID.String(),
+		"organization_name":   p.OrganizationName,
+		"status":              p.Status,
+		"published":           p.Published,
+		"already_closed":      p.AlreadyClosed,
+		"active_branches":     p.ActiveBranches,
+		"future_appointments": p.FutureAppointments,
+		"masters_affected":    p.MastersAffected,
+		"blockers":            blockers,
+		"can_close":           p.CanClose,
+		"branches":            branches,
 	}
 }
 
@@ -1042,6 +1012,7 @@ func parseUUIDList(raw []string) []uuid.UUID {
 
 func repDTO(r domain.SupplierRepresentative) map[string]any {
 	return map[string]any{
+		"organization_id": r.OrganizationID.String(), "salon_branch_ids": r.SalonBranchIDs,
 		"id": r.ID.String(), "user_id": r.UserID.String(),
 		"city": r.City, "territory": r.Territory, "active": r.Active,
 		"display_name": r.DisplayName, "email": r.Email,
@@ -1135,7 +1106,16 @@ func (a *API) getRep(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) myRep(w http.ResponseWriter, r *http.Request) {
 	claims, _ := httpx.ClaimsFrom(r.Context())
-	rep, err := a.svc.MyRepresentative(r.Context(), claims.UserID)
+	var orgID uuid.UUID
+	if raw := r.URL.Query().Get("organization_id"); raw != "" {
+		id, err := uuid.Parse(raw)
+		if err != nil || id == uuid.Nil {
+			httpx.WriteError(w, r, a.log, apperr.Validation("invalid organization_id"))
+			return
+		}
+		orgID = id
+	}
+	rep, err := a.svc.MyRepresentative(r.Context(), claims.UserID, orgID)
 	if err != nil {
 		httpx.WriteError(w, r, a.log, err)
 		return

@@ -23,8 +23,8 @@ describe('roleTitle', () => {
 
   it('maps expected Russian titles', () => {
     expect(roleTitle('salon_owner')).toBe('Владелец салона')
-    expect(roleTitle('private_master')).toBe('Частный мастер')
-    expect(roleTitle('supplier')).toBe('Поставщик')
-    expect(roleTitle('supplier_rep')).toBe('Представитель поставщика')
+    expect(roleTitle('private_master')).toBe('Свободный мастер')
+    expect(roleTitle('supplier')).toBe('Руководитель поставщика')
+    expect(roleTitle('supplier_rep')).toBe('Торговый представитель')
   })
 })

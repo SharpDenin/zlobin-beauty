@@ -28,7 +28,9 @@ describe('nav-history', () => {
   it('marks primary destinations as main nav paths', () => {
     expect(isMainNavPath('/')).toBe(true)
     expect(isMainNavPath('/calendar')).toBe(true)
-    expect(isMainNavPath('/appointments')).toBe(true)
+    expect(isMainNavPath('/my-appointments')).toBe(true)
+    expect(isMainNavPath('/appointments')).toBe(false)
+    expect(isMainNavPath('/salon')).toBe(true)
     expect(isMainNavPath('/services')).toBe(false)
     expect(isMainNavPath('/master')).toBe(false)
   })

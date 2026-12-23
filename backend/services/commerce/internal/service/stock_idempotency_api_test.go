@@ -75,7 +75,7 @@ func TestStockAdjustAndReceiptIdempotency(t *testing.T) {
 	master1 := login("master1@demo.local")
 	supplier := login("supplier1@demo.local")
 
-	orgsOf := func(token string) (orgID string) {
+	orgsOf := func(token string, wantSupplier bool) (orgID string) {
 		t.Helper()
 		res, raw := do(http.MethodGet, "/v1/organizations/mine", token, "", nil)
 		if res.StatusCode >= 300 {
@@ -91,16 +91,16 @@ func TestStockAdjustAndReceiptIdempotency(t *testing.T) {
 		}
 		_ = json.Unmarshal(raw, &out)
 		for _, it := range out.Items {
-			if it.Organization.Type != "supplier" {
+			if (it.Organization.Type == "supplier") == wantSupplier {
 				return it.Organization.ID
 			}
 		}
-		t.Fatal("no salon org")
+		t.Fatalf("no matching organization (supplier=%v)", wantSupplier)
 		return ""
 	}
 
-	m2Org := orgsOf(master2)
-	m1Org := orgsOf(master1)
+	m2Org := orgsOf(master2, false)
+	m1Org := orgsOf(master1, false)
 
 	res, raw := do(http.MethodGet, "/v1/me/inventory?organization_id="+m2Org, master2, "", nil)
 	if res.StatusCode != 200 {
@@ -159,8 +159,8 @@ func TestStockAdjustAndReceiptIdempotency(t *testing.T) {
 		}
 		var out struct {
 			Items []struct {
-				ID             string `json:"id"`
-				IdempotencyKey string `json:"idempotency_key"`
+				ID             string  `json:"id"`
+				IdempotencyKey string  `json:"idempotency_key"`
 				Qty            float64 `json:"qty"`
 			} `json:"items"`
 		}
@@ -292,9 +292,9 @@ func TestStockAdjustAndReceiptIdempotency(t *testing.T) {
 	}
 
 	// Salon / supplier receipt idempotency.
-	res, raw = do(http.MethodGet, "/v1/commerce/locations?organization_id="+orgsOf(supplier), supplier, "", nil)
+	res, raw = do(http.MethodGet, "/v1/commerce/locations?organization_id="+orgsOf(supplier, true), supplier, "", nil)
 	if res.StatusCode != 200 {
-		res, raw = do(http.MethodGet, "/v1/commerce/locations?organization_id="+m2Org, master2, "", nil)
+		t.Fatalf("supplier locations %d %s", res.StatusCode, raw)
 	}
 	var locs struct {
 		Items []struct {
@@ -304,20 +304,15 @@ func TestStockAdjustAndReceiptIdempotency(t *testing.T) {
 	}
 	_ = json.Unmarshal(raw, &locs)
 	var salonLoc string
-	actor := master2
-	orgForLoc := m2Org
+	actor := supplier
 	for _, l := range locs.Items {
-		if l.Kind == "salon" || l.Kind == "supplier" {
+		if l.Kind == "supplier" {
 			salonLoc = l.ID
 			break
 		}
 	}
-	if salonLoc == "" && len(locs.Items) > 0 {
-		salonLoc = locs.Items[0].ID
-	}
 	if salonLoc == "" {
-		t.Log("skip receipt tests: no stock location")
-		return
+		t.Fatal("missing supplier warehouse")
 	}
 
 	listStock := func(token, loc string) float64 {
@@ -342,14 +337,8 @@ func TestStockAdjustAndReceiptIdempotency(t *testing.T) {
 
 	beforeR := listStock(actor, salonLoc)
 	if beforeR < 0 {
-		actor = supplier
-		beforeR = listStock(actor, salonLoc)
-		if beforeR < 0 {
-			t.Log("skip receipt: cannot list stock")
-			return
-		}
+		t.Fatal("supplier cannot read their warehouse")
 	}
-	_ = orgForLoc
 	idemR := "rcpt-" + tag
 	bodyR := map[string]any{
 		"location_id": salonLoc, "product_id": productID, "kind": "receipt", "qty": 4, "reason": "receipt " + tag,

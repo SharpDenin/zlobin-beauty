@@ -48,16 +48,36 @@ func NormalizePaymentMethod(m string) string {
 // same credit direction as payment: negative amount_minor equal to the
 // delivered merchandise value.
 func ClientOrderReturnCreditMinor(items []ClientOrderItem) int64 {
+	// Legacy orders lack delivery quantities on every line. A zero next
+	// to a delivered line means that product was left with the supplier.
+	hasDelivery := false
+	for _, it := range items {
+		if it.QtyDelivered > 0 {
+			hasDelivery = true
+			break
+		}
+	}
 	var total int64
 	for _, it := range items {
 		qty := it.QtyDelivered
-		if qty <= 1e-9 {
+		if !hasDelivery {
 			qty = it.Qty
 		}
-		total += int64(qty*float64(it.PriceMinor) + 0.5)
+		total += LineTotalMinor(qty, it.PriceMinor)
 	}
 	if total == 0 {
 		return 0
 	}
 	return -total
+}
+
+// CollectedPaymentStatus leaves online authorizations intact until pickup.
+func CollectedPaymentStatus(previous string, total, collected int64) string {
+	if collected == 0 {
+		return previous
+	}
+	if collected == total {
+		return PaymentStatusPaid
+	}
+	return PaymentStatusPartiallyPaid
 }

@@ -518,15 +518,15 @@ SELECT EXISTS(SELECT 1 FROM model_request_interests WHERE user_id=$1 AND request
 // AddModelRequestInterest inserts interest under SERIALIZABLE isolation and
 // rejects overlapping intervals among the user's existing interests.
 func (s *Store) AddModelRequestInterest(ctx context.Context, userID, requestID uuid.UUID, now time.Time) error {
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback(ctx)
-	if _, err := tx.Exec(ctx, `SET TRANSACTION ISOLATION LEVEL SERIALIZABLE`); err != nil {
-		return err
-	}
+	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.Serializable}, func(tx pgx.Tx) error {
+		return addModelRequestInterest(ctx, tx, userID, requestID, now)
+	})
+	// PostgreSQL can abort any statement, including INSERT, before COMMIT.
+	// The service must retry the full overlap check with a fresh snapshot.
+	return mapSerialize(err)
+}
 
+func addModelRequestInterest(ctx context.Context, tx pgx.Tx, userID, requestID uuid.UUID, now time.Time) error {
 	var status string
 	var starts, ends time.Time
 	var masterID uuid.UUID
@@ -578,19 +578,10 @@ WHERE i.user_id=$1`, userID)
 		return err
 	}
 
-	if _, err := tx.Exec(ctx, `
+	_, err = tx.Exec(ctx, `
 INSERT INTO model_request_interests(user_id, request_id, created_at)
-VALUES ($1,$2,$3)`, userID, requestID, now); err != nil {
-		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
-			return nil
-		}
-		return err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return mapSerialize(err)
-	}
-	return nil
+VALUES ($1,$2,$3) ON CONFLICT (user_id, request_id) DO NOTHING`, userID, requestID, now)
+	return err
 }
 
 func (s *Store) RemoveModelRequestInterest(ctx context.Context, userID, requestID uuid.UUID) error {

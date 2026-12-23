@@ -88,6 +88,21 @@ func (s *Store) ListCardsForUser(ctx context.Context, userID uuid.UUID) ([]domai
 	return scanCards(rows)
 }
 
+// ListCardsForOrganization optionally restricts the result to clients already
+// associated with a branch. A nil clientIDs slice means organization-wide.
+func (s *Store) ListCardsForOrganization(ctx context.Context, orgID uuid.UUID, clientIDs []uuid.UUID) ([]domain.ClientCard, error) {
+	rows, err := s.pool.Query(ctx, `
+SELECT `+cardColumns+`
+FROM client_cards
+WHERE organization_id=$1 AND ($2::uuid[] IS NULL OR user_id=ANY($2))
+ORDER BY updated_at DESC, id`, orgID, clientIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanCards(rows)
+}
+
 // ListCardsForMaster returns the client cards the given master has served,
 // optionally filtered to a single organization.
 func (s *Store) ListCardsForMaster(ctx context.Context, masterUserID uuid.UUID, orgID *uuid.UUID) ([]domain.ClientCard, error) {
@@ -189,7 +204,8 @@ type VisitStats struct {
 	LastVisitAt  *time.Time
 }
 
-func (s *Store) VisitStatsForCards(ctx context.Context, cardIDs []uuid.UUID) (map[uuid.UUID]VisitStats, error) {
+// A nil appointmentIDs slice counts all visits on the requested cards.
+func (s *Store) VisitStatsForCards(ctx context.Context, cardIDs, appointmentIDs []uuid.UUID) (map[uuid.UUID]VisitStats, error) {
 	out := make(map[uuid.UUID]VisitStats, len(cardIDs))
 	if len(cardIDs) == 0 {
 		return out, nil
@@ -197,8 +213,8 @@ func (s *Store) VisitStatsForCards(ctx context.Context, cardIDs []uuid.UUID) (ma
 	rows, err := s.pool.Query(ctx, `
 SELECT client_card_id, COUNT(*)::int, MIN(completed_at), MAX(completed_at)
 FROM visits
-WHERE client_card_id = ANY($1)
-GROUP BY client_card_id`, cardIDs)
+WHERE client_card_id = ANY($1) AND ($2::uuid[] IS NULL OR appointment_id=ANY($2))
+GROUP BY client_card_id`, cardIDs, appointmentIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -271,10 +287,20 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
 	return err
 }
 
+func (s *Store) SetFormulaRepeat(ctx context.Context, cardID, actor, formulaID uuid.UUID, requested bool) (bool, error) {
+	tag, err := s.pool.Exec(ctx, `
+UPDATE color_formulas SET repeat_requested = $4
+WHERE client_card_id = $1 AND id = $3
+  AND EXISTS (SELECT 1 FROM client_cards WHERE id = $1 AND user_id = $2)
+  AND id = (SELECT id FROM color_formulas WHERE client_card_id = $1 ORDER BY created_at DESC, id DESC LIMIT 1)`,
+		cardID, actor, formulaID, requested)
+	return tag.RowsAffected() == 1, err
+}
+
 func (s *Store) ListFormulas(ctx context.Context, cardID uuid.UUID) ([]domain.ColorFormula, error) {
 	rows, err := s.pool.Query(ctx, `
-SELECT id, client_card_id, visit_id, name, brand, components, oxidizer, ratio, comment, created_by, created_at, omit_formula
-FROM color_formulas WHERE client_card_id=$1 ORDER BY created_at DESC`, cardID)
+SELECT id, client_card_id, visit_id, name, brand, components, oxidizer, ratio, comment, created_by, created_at, omit_formula, repeat_requested
+FROM color_formulas WHERE client_card_id=$1 ORDER BY created_at DESC, id DESC`, cardID)
 	if err != nil {
 		return nil, err
 	}
@@ -283,7 +309,7 @@ FROM color_formulas WHERE client_card_id=$1 ORDER BY created_at DESC`, cardID)
 	for rows.Next() {
 		var f domain.ColorFormula
 		var comps []byte
-		if err := rows.Scan(&f.ID, &f.ClientCardID, &f.VisitID, &f.Name, &f.Brand, &comps, &f.Oxidizer, &f.Ratio, &f.Comment, &f.CreatedBy, &f.CreatedAt, &f.OmitFormula); err != nil {
+		if err := rows.Scan(&f.ID, &f.ClientCardID, &f.VisitID, &f.Name, &f.Brand, &comps, &f.Oxidizer, &f.Ratio, &f.Comment, &f.CreatedBy, &f.CreatedAt, &f.OmitFormula, &f.RepeatRequested); err != nil {
 			return nil, err
 		}
 		f.Components = comps

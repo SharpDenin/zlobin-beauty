@@ -39,6 +39,23 @@ func (a *API) registerShopRoutes(mux *http.ServeMux, auth func(http.Handler) htt
 	mux.Handle("GET /v1/commerce/imports/products/template", auth(http.HandlerFunc(a.productImportTemplate)))
 }
 
+func (a *API) internalKnowledgeProducts(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ProductIDs  []uuid.UUID `json:"product_ids"`
+		CategoryIDs []uuid.UUID `json:"category_ids"`
+	}
+	if err := httpx.DecodeJSON(r, &req); err != nil || len(req.ProductIDs)+len(req.CategoryIDs) > 500 {
+		httpx.WriteError(w, r, a.log, apperr.Validation("invalid product filters"))
+		return
+	}
+	items, err := a.svc.KnowledgeProducts(r.Context(), req.ProductIDs, req.CategoryIDs)
+	if err != nil {
+		httpx.WriteError(w, r, a.log, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
 func (a *API) listShopProducts(w http.ResponseWriter, r *http.Request) {
 	claims, _ := httpx.ClaimsFrom(r.Context())
 	var roles []string
@@ -54,7 +71,7 @@ func (a *API) listShopProducts(w http.ResponseWriter, r *http.Request) {
 			limit = n
 		}
 	}
-	items, err := a.svc.ListShopProducts(r.Context(), q, brand, limit)
+	items, err := a.svc.ListShopProducts(r.Context(), q, brand, limit, professional)
 	if err != nil {
 		httpx.WriteError(w, r, a.log, err)
 		return
@@ -97,6 +114,9 @@ func (a *API) getShopProduct(w http.ResponseWriter, r *http.Request) {
 	dto := shopProductDTO(*p)
 	vOut := make([]map[string]any, 0, len(variants))
 	for _, v := range variants {
+		if !domain.ProductVisibleTo(v.Audience, hasProfessionalRole(roles)) {
+			continue
+		}
 		vOut = append(vOut, shopProductDTO(v))
 	}
 	dto["variants"] = vOut
@@ -688,7 +708,12 @@ func (a *API) handoverSalonPickupOrder(w http.ResponseWriter, r *http.Request) {
 		PaymentReceived      bool  `json:"payment_received"`
 		AmountCollectedMinor int64 `json:"amount_collected_minor"`
 	}
-	_ = httpx.DecodeJSON(r, &req)
+	if r.ContentLength != 0 {
+		if err := httpx.DecodeJSON(r, &req); err != nil {
+			httpx.WriteError(w, r, a.log, apperr.Validation("invalid json body"))
+			return
+		}
+	}
 	order, err := a.svc.HandoverSalonPickupOrder(r.Context(), claims.UserID, id, service.HandoverPickupInput{
 		PaymentReceived: req.PaymentReceived, AmountCollectedMinor: req.AmountCollectedMinor,
 	})

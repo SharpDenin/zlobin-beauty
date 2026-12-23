@@ -1,6 +1,7 @@
 import { useMemo, type CSSProperties } from 'react'
 import type { EventInput } from '@fullcalendar/core'
 import { initials } from '@/shared/lib/initials'
+import { addDaysYmd } from '@/shared/lib/time'
 import {
   appointmentToneClass,
   calendarColorClass,
@@ -17,15 +18,16 @@ type Props = {
   masters: MasterCol[]
   events: EventInput[]
   timezone: string
-  /** Monday (or week start) of the visible week in wall time. */
+  /** Selected first day of the rolling seven-day period. */
   weekStart: Date
   loading?: boolean
   onEventClick: (id: string) => void
   onMasterClick?: (masterUserId: string) => void
-  compact?: boolean
+  onCreateDay?: (day: string, masterUserId: string) => void
+  canCreateDay?: (masterUserId: string) => boolean
 }
 
-const WEEKDAY_LABELS = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'] as const
+const WEEKDAY_LABELS = ['Вс', 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб'] as const
 
 function eventMasterUserId(e: EventInput): string | null {
   const p = e.extendedProps as { masterUserId?: string; ownerUserId?: string } | undefined
@@ -50,28 +52,13 @@ function eventClasses(e: EventInput): string {
   return ''
 }
 
-function addDays(d: Date, n: number) {
-  const next = new Date(d)
-  next.setDate(next.getDate() + n)
-  return next
-}
-
-function startOfWeekMonday(d: Date, timezone: string) {
-  // Build Monday 00:00 in wall calendar sense using zoned YMD of the anchor.
-  const ymd = zonedYmd(d, timezone)
-  const [y, mo, day] = ymd.split('-').map(Number)
-  const local = new Date(d)
-  local.setFullYear(y, mo - 1, day)
-  local.setHours(12, 0, 0, 0)
-  const weekday = local.getDay() // 0 Sun .. 6 Sat
-  const delta = weekday === 0 ? -6 : 1 - weekday
-  local.setDate(local.getDate() + delta)
-  local.setHours(0, 0, 0, 0)
-  return local
-}
-
-export function weekStartFromDate(d: Date, timezone: string) {
-  return startOfWeekMonday(d, timezone)
+export function calendarWeekDays(date: Date, timezone: string) {
+  const start = zonedYmd(date, timezone)
+  const firstDay = new Date(start).getUTCDay()
+  return Array.from({ length: 7 }, (_, i) => ({
+    ymd: addDaysYmd(start, i),
+    label: WEEKDAY_LABELS[(firstDay + i) % 7],
+  }))
 }
 
 export function CalendarMastersWeek({
@@ -82,15 +69,10 @@ export function CalendarMastersWeek({
   loading,
   onEventClick,
   onMasterClick,
-  compact,
+  onCreateDay,
+  canCreateDay,
 }: Props) {
-  const days = useMemo(() => {
-    const start = startOfWeekMonday(weekStart, timezone)
-    return Array.from({ length: 7 }, (_, i) => {
-      const day = addDays(start, i)
-      return { day, ymd: zonedYmd(day, timezone), label: WEEKDAY_LABELS[i] }
-    })
-  }, [weekStart, timezone])
+  const days = useMemo(() => calendarWeekDays(weekStart, timezone), [weekStart, timezone])
 
   const eventsByMasterDay = useMemo(() => {
     const map = new Map<string, EventInput[]>()
@@ -149,7 +131,7 @@ export function CalendarMastersWeek({
                   className="cal-masters-week-master-btn cal-touch"
                   data-testid={`calendar-master-open-${m.userId}`}
                   onClick={() => onMasterClick?.(m.userId)}
-                  aria-label={compact ? `Открыть день мастера ${m.name}` : `Открыть карточку мастера ${m.name}`}
+                  aria-label={`Открыть календарь мастера ${m.name}`}
                 >
                   {m.photoUrl ? (
                     <img className="cal-masters-avatar" src={m.photoUrl} alt="" loading="lazy" decoding="async" />
@@ -170,12 +152,21 @@ export function CalendarMastersWeek({
                 {days.map((d) => {
                   const list = eventsByMasterDay.get(`${m.userId}:${d.ymd}`) ?? []
                   const dayNum = d.ymd.slice(8)
+                  const header = (
+                    <>
+                      <span className="cal-masters-week-day-label">{d.label}</span>
+                      <span className="muted">{dayNum}</span>
+                    </>
+                  )
                   return (
                     <section key={d.ymd} className="cal-masters-week-day">
-                      <header className="cal-masters-week-day-head">
-                        <span className="cal-masters-week-day-label">{d.label}</span>
-                        <span className="muted">{dayNum}</span>
-                      </header>
+                      {onCreateDay && canCreateDay?.(m.userId) !== false ? (
+                        <button type="button" className="cal-masters-week-day-head"
+                          aria-label={`Добавить запись: ${m.name}, ${dayNum}.${d.ymd.slice(5, 7)}`}
+                          onClick={() => onCreateDay(d.ymd, m.userId)}>
+                          {header}
+                        </button>
+                      ) : <header className="cal-masters-week-day-head">{header}</header>}
                       <div className="cal-masters-week-day-events">
                         {list.length === 0 ? (
                           <p className="muted cal-masters-week-empty">—</p>

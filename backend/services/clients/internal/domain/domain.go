@@ -8,24 +8,24 @@ import (
 )
 
 type ClientCard struct {
-	ID                 uuid.UUID
-	OrganizationID     uuid.UUID
-	UserID             uuid.UUID
-	DisplayName        string
-	Phone              *string
-	Email              *string
-	Preferences        string
-	PhotoMediaID       *uuid.UUID
-	BirthDate          *time.Time
-	LoyaltyStatus      string
-	SkinType           string
-	SkinFeatures       string
-	SkinPhotoMediaIDs  json.RawMessage
-	GeneralNotes       string
-	Allergies          string
-	CreatedAt          time.Time
-	UpdatedAt          time.Time
-	ContactsHidden     bool
+	ID                uuid.UUID
+	OrganizationID    uuid.UUID
+	UserID            uuid.UUID
+	DisplayName       string
+	Phone             *string
+	Email             *string
+	Preferences       string
+	PhotoMediaID      *uuid.UUID
+	BirthDate         *time.Time
+	LoyaltyStatus     string
+	SkinType          string
+	SkinFeatures      string
+	SkinPhotoMediaIDs json.RawMessage
+	GeneralNotes      string
+	Allergies         string
+	CreatedAt         time.Time
+	UpdatedAt         time.Time
+	ContactsHidden    bool
 }
 
 // VisitNoteView is a visit note with visit context for card history.
@@ -71,19 +71,20 @@ type VisitNote struct {
 }
 
 type ColorFormula struct {
-	ID           uuid.UUID
-	ClientCardID uuid.UUID
-	VisitID      *uuid.UUID
-	Name         string
-	Brand        string
-	Components   json.RawMessage
-	Oxidizer     string
-	Ratio        string
-	Comment      string
-	CreatedBy    uuid.UUID
-	CreatedAt    time.Time
-	OmitFormula  bool
-	Redacted     bool
+	ID              uuid.UUID
+	ClientCardID    uuid.UUID
+	VisitID         *uuid.UUID
+	Name            string
+	Brand           string
+	Components      json.RawMessage
+	Oxidizer        string
+	Ratio           string
+	Comment         string
+	CreatedBy       uuid.UUID
+	CreatedAt       time.Time
+	OmitFormula     bool
+	Redacted        bool
+	RepeatRequested bool
 }
 
 const (

@@ -19,7 +19,7 @@ type DirectoryUser struct {
 	Roles       []string
 }
 
-func (s *Store) SearchDirectory(ctx context.Context, q string, limit int) ([]DirectoryUser, error) {
+func (s *Store) SearchDirectory(ctx context.Context, q string, limit int, clientsOnly bool) ([]DirectoryUser, error) {
 	q = strings.TrimSpace(q)
 	if q == "" {
 		return []DirectoryUser{}, nil
@@ -29,8 +29,11 @@ func (s *Store) SearchDirectory(ctx context.Context, q string, limit int) ([]Dir
 	}
 	email := strings.ToLower(q)
 	phone := normalizePhone(q)
-	prefix := q + "%"
-	contains := "%" + q + "%"
+	// Match a literal name. An empty normalized phone must not match users
+	// who have no phone on file when searching for a name.
+	pattern := strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(q)
+	prefix := pattern + "%"
+	contains := "%" + pattern + "%"
 	rows, err := s.pool.Query(ctx, `
 SELECT u.id, u.display_name, u.city, u.status
 FROM users u
@@ -38,16 +41,19 @@ WHERE u.status = 'active'
   AND NOT EXISTS (
     SELECT 1 FROM user_roles r WHERE r.user_id = u.id AND r.role = $5
   )
+  AND (NOT $7::boolean OR EXISTS (
+    SELECT 1 FROM user_roles r WHERE r.user_id = u.id AND r.role = $8
+  ))
   AND (
     u.display_name ILIKE $1
     OR u.display_name ILIKE $2
     OR lower(COALESCE(u.email, '')) = $3
-    OR regexp_replace(COALESCE(u.phone, ''), '[^0-9+]', '', 'g') = $4
+    OR ($4::text <> '' AND regexp_replace(COALESCE(u.phone, ''), '[^0-9+]', '', 'g') = $4)
   )
 ORDER BY
   CASE WHEN u.display_name ILIKE $1 THEN 0 ELSE 1 END,
   u.display_name ASC
-LIMIT $6`, prefix, contains, email, phone, domain.RoleSystemAdmin, limit)
+LIMIT $6`, prefix, contains, email, phone, domain.RoleSystemAdmin, limit, clientsOnly, domain.RoleClient)
 	if err != nil {
 		return nil, err
 	}

@@ -86,6 +86,7 @@ export type OrderDelivery = {
 
 export type SupplierOrder = {
   id: string
+  location_id?: string
   status: string
   total_minor: number
   subtotal_minor?: number
@@ -145,6 +146,34 @@ export function useBuyerOrg() {
   const buyerOrg = (orgs.data?.items ?? []).find((i) => i.organization.type !== 'supplier')
     ?? orgs.data?.items[0]
   return { orgs, buyerOrg, buyerOrgId: buyerOrg?.organization.id }
+}
+
+// Personal stock belongs to a master, even when they have no salon membership.
+// Never fall back to a supplier's warehouse or open an empty personal stock on a failed org lookup.
+export function resolveInventoryBuyer(items: OrgItem[], personalId?: string, requestedId?: string | null) {
+  const buyerOrg = items.find((item) => (!requestedId || item.organization.id === requestedId)
+    && item.organization.type !== 'supplier'
+    && item.roles.some((role) => ['owner', 'admin', 'master'].includes(role)))
+  const buyerOrgId = buyerOrg?.organization.id ?? (!requestedId || requestedId === personalId ? personalId : undefined)
+  return { buyerOrg, buyerOrgId }
+}
+
+export function useInventoryBuyer(requestedId?: string | null) {
+  const { user } = useAuth()
+  const orgs = useMyOrgs()
+  const personalId = orgs.isSuccess && user?.roles?.includes('master') ? user.id : undefined
+  return { orgs, ...resolveInventoryBuyer(orgs.data?.items ?? [], personalId, requestedId) }
+}
+
+export function inventoryPath(path: string, orgId?: string) {
+  if (!orgId) return path
+  return `${path}${path.includes('?') ? '&' : '?'}organization_id=${encodeURIComponent(orgId)}`
+}
+
+export function receiptPath(orgId?: string, locationId?: string, orderId?: string) {
+  const base = locationId ? '/warehouse/receipts' : '/inventory/receipts'
+  const path = inventoryPath(orderId ? `${base}/${orderId}` : base, orgId)
+  return locationId ? `${path}${orgId ? '&' : '?'}location_id=${encodeURIComponent(locationId)}` : path
 }
 
 export function useSupplierOrg() {

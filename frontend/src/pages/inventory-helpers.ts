@@ -149,6 +149,8 @@ export function lineNeedsCheck(remaining: number, accepted: number, damaged: num
 }
 
 export function canCommitReceipt(lines: Array<{ remaining: number; accepted: number; damaged: number; rejected: number; checked: boolean }>) {
+  if (lines.some(l => [l.accepted, l.damaged, l.rejected].some(qty => !Number.isFinite(qty) || qty < 0)
+    || l.accepted + l.damaged + l.rejected > l.remaining + 1e-9)) return false
   const actionable = lines.filter((l) => lineNeedsCheck(l.remaining, l.accepted, l.damaged, l.rejected))
   if (actionable.length === 0) return false
   return actionable.every((l) => l.checked)

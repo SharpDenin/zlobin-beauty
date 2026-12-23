@@ -15,6 +15,8 @@ async function apiHealthy(): Promise<boolean> {
 }
 
 async function loginUI(page: Page, email: string, pass = password) {
+  const prompt = page.getByTestId('email-verify-prompt-dismiss')
+  await page.addLocatorHandler(prompt, () => prompt.click())
   await page.goto('/login')
   await page.getByLabel('Email').fill(email)
   await page.getByLabel('Пароль').fill(pass)
@@ -23,7 +25,9 @@ async function loginUI(page: Page, email: string, pass = password) {
 }
 
 async function requireApi() {
-  if (!(await apiHealthy())) test.skip(true, `API unhealthy at ${api}`)
+  const ready = await apiHealthy()
+  if (process.env.SALON_X_QA === '1') expect(ready, 'QA Gateway').toBe(true)
+  if (!ready) test.skip(true, `API unhealthy at ${api}`)
 }
 
 test.describe('final role smokes', () => {
@@ -33,7 +37,11 @@ test.describe('final role smokes', () => {
     await loginUI(page, 'client1@demo.local')
     await expect(page.getByRole('navigation', { name: 'Основная навигация' })).toHaveCount(0)
     await page.goto('/shop')
-    await expect(page.getByRole('navigation', { name: 'Основная навигация' })).toBeVisible()
+    await page.getByRole('button', { name: 'Открыть боковое меню' }).click()
+    const menu = page.getByRole('dialog', { name: 'Боковое меню' })
+    await expect(menu.getByRole('link', { name: 'На главную' })).toHaveAttribute('href', '/')
+    await menu.getByRole('button', { name: 'Свернуть боковое меню' }).click()
+    await expect(menu).toBeHidden()
     await expect(page.getByRole('heading', { name: 'Магазин' })).toBeVisible({ timeout: 15_000 })
     await page.goto('/knowledge')
     await expect(page.getByRole('heading').first()).toBeVisible({ timeout: 15_000 })
@@ -49,6 +57,10 @@ test.describe('final role smokes', () => {
     await expect(page.getByRole('heading', { name: /Календарь/i })).toBeVisible({ timeout: 15_000 })
     await page.goto('/services')
     await expect(page.getByRole('heading').first()).toBeVisible({ timeout: 15_000 })
+    await page.goto('/reports')
+    await expect(page.getByRole('heading', { name: 'Аналитика салона' })).toBeVisible({ timeout: 15_000 })
+    await expect(page.getByText('Повторные клиенты', { exact: true })).toBeVisible({ timeout: 15_000 })
+    await expect(page.getByText('Отмены / no-show')).toHaveCount(0)
     await page.goto('/knowledge')
     await expect(page.getByRole('heading').first()).toBeVisible({ timeout: 15_000 })
   })
@@ -59,6 +71,9 @@ test.describe('final role smokes', () => {
     await loginUI(page, 'supplier1@demo.local')
     await page.goto('/supplier/products')
     await expect(page.getByRole('heading').first()).toBeVisible({ timeout: 15_000 })
+    await page.goto('/knowledge/new')
+    await expect(page.getByRole('heading', { name: 'Новый материал' })).toBeVisible({ timeout: 15_000 })
+    await expect(page.locator('.rich-doc-surface [contenteditable="true"]')).toBeEditable()
     await page.goto('/knowledge')
     await expect(page.getByRole('heading').first()).toBeVisible({ timeout: 15_000 })
     await page.goto('/supplier/orders')
@@ -75,13 +90,14 @@ test.describe('final role smokes', () => {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email: adminEmail, password: adminPassword }),
     })
+    if (process.env.SALON_X_QA === '1') expect(login.status, 'QA administrator login').toBe(200)
     if (!login.ok) test.skip(true, 'bootstrap-admin login unavailable')
     await loginUI(page, adminEmail, adminPassword)
     await expect(page).toHaveURL(/\/admin/, { timeout: 20_000 })
     for (const [path, heading] of [
       ['/admin/users', 'Пользователи'],
       ['/admin/products', 'Товары'],
-      ['/admin/knowledge', 'База знаний'],
+      ['/admin/knowledge', 'Справочник'],
       ['/admin/disputes', 'Споры'],
       ['/admin/audit', 'Журнал аудита'],
     ] as const) {

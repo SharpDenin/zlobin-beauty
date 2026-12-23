@@ -192,7 +192,7 @@ Do not invent `z-index: 9999`. Shared `Modal` / `Drawer` / `Overlay` use this sc
 | Fullscreen lens | `body::after` — `--glass-lens-fill` + `--glass-lens-blur` (the primary blur layer) |
 | App canvas fallback | `--gradient-canvas` when wallpaper is unavailable |
 | Page | Transparent over lens; content in `.page` |
-| Chrome | Topbar / bottomnav / sidenav — `--glass-chrome-fill`, **no** local blur |
+| Chrome | Topbar / sidenav — `--glass-chrome-fill`, **no** local blur |
 | Work surface | Calendar grid / dense work areas — `--glass-work-fill`, no cell blur |
 | Panel / card | `--glass-fill` / `--glass-fill-subtle`, fill only |
 | Control | Inputs / chips / secondary buttons — `--glass-control-fill` |
@@ -280,11 +280,11 @@ Behavior:
 
 ### Navigation
 
-Desktop: left sidebar `#141821` + workspace canvas. Active: primary muted fill. Inactive: secondary text.
+Desktop: collapsible left sidebar plus workspace canvas. The compact panel icon in the header shows/hides it; the workspace uses the space released by the sidebar. Active: primary muted fill. Inactive: secondary text.
 
-Mobile: bottom navigation + more-drawer. **Not** a squeezed desktop layout. Prefer vertical stacks, image cards, sticky primary actions, 44px controls.
+Mobile: the same panel icon opens a left-side drawer over the workspace so narrow grids don't reflow. The separate header «Меню» keeps its account and navigation controls. Prefer vertical stacks, image cards, sticky primary actions, 44px controls.
 
-Logo: `frontend/public/logo.png` via `BrandLogo`. Never recolor, stretch, distort, or add effects.
+Logo: the color X in `frontend/public/logo.png` via `BrandLogo`. Favicons and PWA icons use the same artwork; the maskable and iOS icons have an opaque ink backing. Never recolor, stretch, distort, or add effects to the mark.
 
 ### Dashboard and charts
 
@@ -313,7 +313,9 @@ These are product UI, not debug dumps.
 
 **Tablet:** compress gaps, keep grid, collapse secondary columns.
 
-**Mobile:** vertical layout. Cards over tables. Full-screen editors instead of tiny centered modals. Bottom nav. Touch targets ≥44px. Calendar, messenger, shop, knowledge, services, and dashboard **must not** be a narrowed desktop page — later phases implement alternate layouts using this rule.
+**Mobile:** vertical layout. Cards over tables. Full-screen editors instead of tiny centered modals. Left navigation drawer. Touch targets ≥44px. Calendar, messenger, shop, knowledge, services, and dashboard **must not** be a narrowed desktop page — later phases implement alternate layouts using this rule.
+
+**Calendar:** a single toolbar row keeps date navigation, Today, settings and the new-event action within reach. Views, branch and master filters, grid range, navigation gestures and the schedule editor entry live in the top drawer. The drawer overlays the grid without resizing it. Select a master in the drawer or by name in the grid to see their calendar in place; their profile is a separate link. Owners who also work as masters can switch to their personal calendar, which is independent of the selected salon branch. The calendar occupies the remaining viewport and owns its scrolling.
 
 ## Forbidden
 

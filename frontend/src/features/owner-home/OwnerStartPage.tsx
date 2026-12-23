@@ -7,12 +7,14 @@ import { useCabinet } from '@/shared/lib/cabinet'
 import { formatMoney } from '@/shared/lib/money'
 import { initials } from '@/shared/lib/initials'
 import { branchLabel } from '@/shared/lib/branch-label'
+import { useWorkAppointments } from '@/shared/lib/work-appointments'
 import { uploadMedia } from '@/shared/lib/mediaUpload'
 import { cropAspectForPurpose, shouldOpenImageCrop } from '@/shared/lib/imageCrop'
 import { ImageCropEditor } from '@/shared/ui/ImageCropEditor'
 import { MediaImage } from '@/shared/ui/MediaImage'
 import { Overlay } from '@/shared/ui/Overlay'
 import { AvatarMenu } from '@/features/owner-home/AvatarMenu'
+import { ManagementTiles } from './ManagementTiles'
 import { AppIcon, type AppIconName } from '@/shared/ui/AppIcon'
 import { ErrorBanner } from '@/shared/ui/ErrorBanner'
 import { toast } from '@/shared/ui/Toast'
@@ -26,6 +28,8 @@ import {
   homeAudience,
   homeShowsSchedule,
   homeTiles,
+  managementChoices,
+  type OwnerTile,
   isDemoAccount,
   pendingConfirmLabel,
   scheduleHeadingYmd,
@@ -76,6 +80,8 @@ const TILE_ICONS: Record<string, AppIconName> = {
   settings: 'settings',
   clients: 'clients',
   services: 'services',
+  calendar: 'calendar',
+  chat: 'chat',
 }
 
 function ClientMasters({ city }: { city?: string | null }) {
@@ -99,7 +105,7 @@ function ClientMasters({ city }: { city?: string | null }) {
           <li key={m.id}>
             <Link className="owner-start-note" to={`/masters/${m.id}`}>
               <strong>{m.display_name}</strong>
-              <span>{m.city} · ★ {(m.rating_avg ?? 0).toFixed(1)}</span>
+              <span>{m.city}{m.rating_avg > 0 ? ` · ${m.rating_avg.toFixed(1)}` : ''}</span>
             </Link>
           </li>
         ))}
@@ -124,7 +130,10 @@ export function OwnerStartPage() {
   const [cropFile, setCropFile] = useState<File | null>(null)
   const [photoLightbox, setPhotoLightbox] = useState(false)
   const audience = homeAudience(cabinet.kind)
+  const isClient = audience === 'client'
+  const isSalonAdmin = cabinet.kind === 'salon_admin'
   const showSchedule = homeShowsSchedule(cabinet.kind)
+  const calendarWeek = '/calendar?view=week'
   const mobile = useMobileLayout()
 
   const orgID = cabinet.selectedOrg?.organization.id
@@ -171,7 +180,7 @@ export function OwnerStartPage() {
   })
 
   const items = (appointments.data?.items ?? []).filter((a) => {
-    if (cabinet.kind !== 'chain_owner' || !cabinet.selectedBranch?.id) return true
+    if (audience !== 'salon' || !cabinet.selectedBranch?.id) return true
     return !a.branch_id || a.branch_id === cabinet.selectedBranch.id
   })
 
@@ -181,9 +190,16 @@ export function OwnerStartPage() {
     .filter((a) => appointmentOnYmd(a.starts_at, selectedYmd, apptTz(a)) && !a.status.startsWith('cancelled'))
     .sort((a, b) => new Date(a.starts_at).getTime() - new Date(b.starts_at).getTime())
     .slice(0, 4)
-  const pending = items.filter((a) => a.status === 'pending_confirmation')
+  const salon = audience === 'salon' && orgID && cabinet.selectedBranch?.id
+    ? { organizationId: orgID, branchId: cabinet.selectedBranch.id } : undefined
+  const queue = useWorkAppointments({
+    panel: 'pending', userId: user?.id, token: accessToken, salon,
+    enabled: audience === 'master' || Boolean(salon),
+  })
+  const pending = queue.data ?? items.filter((a) => a.status === 'pending_confirmation')
   const nextAppt = [...items]
-    .filter((a) => !a.status.startsWith('cancelled') && new Date(a.starts_at).getTime() >= Date.now() - 60 * 60 * 1000)
+    .filter((a) => ['pending_confirmation', 'confirmed', 'in_progress'].includes(a.status)
+      && new Date(a.ends_at || a.starts_at).getTime() >= Date.now())
     .sort((a, b) => new Date(a.starts_at).getTime() - new Date(b.starts_at).getTime())[0]
 
   const bookedMinutes = todayItems.reduce((sum, a) => {
@@ -192,16 +208,31 @@ export function OwnerStartPage() {
   }, 0)
   const loadFromAppts = Math.min(100, Math.round((bookedMinutes / (9 * 60)) * 100))
   const revenue = todayItems
-    .filter((a) => a.status === 'completed' || a.status === 'in_progress' || a.status === 'confirmed')
+    .filter((a) => a.status === 'completed')
     .reduce((sum, a) => sum + (a.price_minor || 0), 0)
 
   const tiles = homeTiles(cabinet.kind, (f) => cabinet.can(f))
+  const tileKey = `zb.management.v1:${user?.id}:${cabinet.kind}:${orgID ?? ''}`
+
+  function renderTiles(items: OwnerTile[]) {
+    return (
+      <div className="owner-start-tiles">
+        {items.map((tile) => (
+          <Link key={tile.to} className="owner-start-tile" to={tile.to}>
+            <span className="owner-start-chevron" aria-hidden="true">›</span>
+            <AppIcon name={TILE_ICONS[tile.icon] ?? 'home'} size={26} />
+            <span>{tile.label}</span>
+          </Link>
+        ))}
+      </div>
+    )
+  }
   const master = masterQ.data?.master
   const displayName = master?.display_name?.trim() || user?.display_name || 'Профиль'
   const photo = master?.photo_media_id
   const canEditPhoto = Boolean(master?.id || master?.display_name)
   const demo = isDemoAccount(user?.email)
-  const branches = cabinet.selectedOrg?.branches ?? []
+  const branches = cabinet.selectedOrg?.branches.filter((b) => b.active !== false) ?? []
   const busyDays = useMemo(() => {
     const set = new Set<string>()
     const branchCity = cabinet.selectedBranch?.city
@@ -222,7 +253,7 @@ export function OwnerStartPage() {
         : audience === 'admin'
           ? 'Платформа'
           : audience === 'client'
-            ? (user?.display_name || 'Главная')
+            ? (user?.display_name ? `Здравствуйте, ${user.display_name}` : 'Здравствуйте!')
             : displayName
 
   async function saveProfilePhoto(file: File) {
@@ -364,7 +395,7 @@ export function OwnerStartPage() {
         <section className="owner-start-hero">
           <h1>{title}</h1>
           <p className="owner-start-date">{formatOwnerDate()}</p>
-          {cabinet.kind === 'chain_owner' && branches.length > 1 && (
+          {audience === 'salon' && branches.length > 1 && (
             <label className="owner-start-location">
               <span>Филиал</span>
               <select
@@ -382,15 +413,20 @@ export function OwnerStartPage() {
           )}
         </section>
 
-        {showSchedule && mobile && (
-          <section className="saloni-summary saloni-only-mobile owner-start-next" aria-label="Ближайшая запись">
+        {showSchedule && (mobile || isClient) && (
+          <section className={`saloni-summary owner-start-next${isClient ? '' : ' saloni-only-mobile'}`} aria-label="Ближайшая запись">
             <h2>Ближайшая запись</h2>
             {nextAppt ? (
               <Link to={`/appointments/${nextAppt.id}`}>
                 {formatLocalInTimezone(nextAppt.starts_at, apptTz(nextAppt), { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })} · {nextAppt.service_name}
+                {isClient && nextAppt.master_display_name ? ` · ${nextAppt.master_display_name}` : ''}
               </Link>
             ) : <p>Нет предстоящих записей</p>}
-            {cabinet.can('calendar') && <Link className="btn btn-primary" to="/calendar">Открыть расписание</Link>}
+            {!isClient && cabinet.can('calendar') && (
+              <Link className="btn btn-primary" to={isSalonAdmin ? '/calendar?panel=booking' : calendarWeek}>
+                {isSalonAdmin ? 'Создать запись' : 'Открыть расписание'}
+              </Link>
+            )}
           </section>
         )}
 
@@ -445,11 +481,11 @@ export function OwnerStartPage() {
           </section>
         )}
 
-        {showSchedule && (
+        {showSchedule && !isClient && (
           <section className="owner-start-day" aria-label={scheduleHeadingYmd(selectedYmd, homeTz, todayYmd)}>
             <div className="owner-start-day-head">
               <h2>{scheduleHeadingYmd(selectedYmd, homeTz, todayYmd)}</h2>
-              <Link to="/appointments">Все записи ›</Link>
+              <Link to={audience === 'salon' ? `${calendarWeek}&scope=salon` : calendarWeek}>Все записи ›</Link>
             </div>
 
             <div className="owner-start-strip" role="listbox" aria-label="Дни недели">
@@ -488,8 +524,8 @@ export function OwnerStartPage() {
             <ul className="owner-start-appts">
               {dayItems.map((a) => {
                 const time = formatLocalInTimezone(a.starts_at, apptTz(a))
-                const person = shortPersonName(audience === 'client' ? a.master_display_name : a.client_display_name) || (audience === 'client' ? 'Мастер' : 'Клиент')
-                const other = audience === 'client' ? '' : shortPersonName(a.master_display_name)
+                const person = shortPersonName(a.client_display_name) || 'Клиент'
+                const other = shortPersonName(a.master_display_name)
                 return (
                   <li key={a.id}>
                     <Link className="owner-start-appt" to={`/appointments/${a.id}`}>
@@ -508,22 +544,22 @@ export function OwnerStartPage() {
               })}
             </ul>
 
-            {pending.length > 0 && (
-              <Link className="owner-start-pending" to="/appointments">
+            {(pending.length > 0 || queue.isError) && (
+              <Link className="owner-start-pending" to="/calendar?panel=pending">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden="true">
                   <circle cx="12" cy="12" r="9" />
                   <path d="M12 7v5l3 2" strokeLinecap="round" />
                 </svg>
-                {pendingConfirmLabel(pending.length)}
+                {queue.isError ? 'Проверить заявки на подтверждение' : pendingConfirmLabel(pending.length)}
               </Link>
             )}
 
-            {!mobile && <Link className="owner-start-cta" to="/calendar">
+            {!mobile && <Link className="owner-start-cta" to={isSalonAdmin ? '/calendar?panel=booking' : calendarWeek}>
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <rect x="3" y="5" width="18" height="16" rx="2" />
                 <path d="M3 10h18M8 3v4M16 3v4" />
               </svg>
-              <span>Открыть расписание</span>
+              <span>{isSalonAdmin ? 'Создать запись' : 'Открыть расписание'}</span>
               <span className="owner-start-chevron" aria-hidden="true">›</span>
             </Link>}
           </section>
@@ -533,16 +569,14 @@ export function OwnerStartPage() {
 
         {tiles.length > 0 && (
           <section className="owner-start-manage" aria-label="Управление">
-            <h2>{audience === 'salon' ? 'Управление' : 'Быстрые действия'}</h2>
-            <div className="owner-start-tiles">
-              {tiles.map((tile) => (
-                <Link key={tile.to} className="owner-start-tile" to={tile.to}>
-                  <span className="owner-start-chevron" aria-hidden="true">›</span>
-                  <AppIcon name={TILE_ICONS[tile.icon] ?? 'home'} size={26} />
-                  <span>{tile.label}</span>
-                </Link>
-              ))}
-            </div>
+            {audience === 'salon' && user?.id ? (
+              <ManagementTiles key={tileKey} storageKey={tileKey} defaults={tiles}
+                choices={managementChoices(feature => cabinet.can(feature))}>
+                {renderTiles}
+              </ManagementTiles>
+            ) : (
+              <><h2>Быстрые действия</h2>{renderTiles(tiles)}</>
+            )}
           </section>
         )}
       </div>

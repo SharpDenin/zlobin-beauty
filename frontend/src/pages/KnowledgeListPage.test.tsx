@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes, useSearchParams } from 'react-router-dom'
 import { apiRequest } from '@/shared/api/client'
@@ -26,7 +26,7 @@ const mockedRequest = vi.mocked(apiRequest)
 
 function UrlProbe() {
   const [params] = useSearchParams()
-  return <div data-testid="url-q">{params.get('q') ?? ''}</div>
+  return <div data-testid="url-q" data-query={params.toString()}>{params.get('q') ?? ''}</div>
 }
 
 function renderHub(path = '/knowledge') {
@@ -78,6 +78,67 @@ afterEach(() => {
 })
 
 describe('KnowledgeListPage search', () => {
+  it('merges a brand, tone and sort chosen before the router rerenders', async () => {
+    const brand = 'EPICA Professional'
+    mockedRequest.mockImplementation(async (path: string) => {
+      if (path.startsWith('/v1/knowledge/facets')) {
+        return { categories: [], brands: [{ value: brand, label: brand, count: 1 }], suppliers: [] }
+      }
+      if (path.includes('palette=1')) {
+        const shade = {
+          id: 's1', title: 'Крем-краска 8.1', brand, category: 'Крем краска',
+          product_sheet: { shadeCode: '8.1', shadeName: 'Пепельный', series: 'COLORSHADE' },
+        }
+        return { items: [shade], total: 1, offset: 0 }
+      }
+      return { items: [], total: 0, offset: 0 }
+    })
+    renderHub()
+    const tone = await screen.findByLabelText('Фильтр по цвету')
+    const sort = screen.getByLabelText('Сортировка')
+    const brands = screen.getByLabelText('Бренд')
+    act(() => {
+      fireEvent.change(brands, { target: { value: brand } })
+      fireEvent.change(tone, { target: { value: 'Пепельный' } })
+      fireEvent.change(sort, { target: { value: 'asc' } })
+    })
+    await waitFor(() => {
+      const saved = new URLSearchParams(screen.getByTestId('url-q').dataset.query)
+      expect(saved.getAll('brand')).toEqual([brand])
+      expect(saved.get('tone')).toBe('Пепельный')
+      expect(saved.get('tone_sort')).toBe('asc')
+    })
+  })
+
+  it('keeps the palette in the URL during search, excludes it from API requests and clears it on reset', async () => {
+    renderHub('/knowledge?tone=Пепельный&tone_sort=asc')
+    const query = () => new URLSearchParams(screen.getByTestId('url-q').dataset.query)
+    fireEvent.change(await screen.findByTestId('kb-search'), { target: { value: '8.1' } })
+    await waitFor(() => expect(query().get('q')).toBe('8.1'), { timeout: 2000 })
+    expect(query().get('tone')).toBe('Пепельный')
+    expect(query().get('tone_sort')).toBe('asc')
+    await screen.findByText('Hit 8.1')
+    for (const [path] of mockedRequest.mock.calls) {
+      expect(path).not.toMatch(/[?&]tone(_sort)?=/)
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Сбросить всё' }))
+    await waitFor(() => expect(query().toString()).toBe(''))
+  })
+
+  it('does not inject an unrelated brand when choosing a category during search', async () => {
+    renderHub()
+    fireEvent.change(await screen.findByTestId('kb-search'), { target: { value: 'Otium' } })
+    const catalog = await screen.findByTestId('kb-catalog-tree')
+    fireEvent.click(catalog.querySelector('button')!)
+    await waitFor(() => {
+      expect(mockedRequest.mock.calls.some(([path]) => {
+        const url = new URL(path, 'http://x')
+        return url.pathname === '/v1/knowledge' && !url.searchParams.has('brand') &&
+          url.searchParams.get('category') === 'Уход за волосами' && url.searchParams.get('q') === 'Otium'
+      })).toBe(true)
+    })
+  })
+
   it('debounces title search into the URL and shows a result count', async () => {
     renderHub('/knowledge')
     const input = await screen.findByTestId('kb-search')

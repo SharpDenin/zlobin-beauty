@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import { apiRequest } from '@/shared/api/client'
+import type { CabinetFeature } from '@/shared/lib/cabinet'
 import { MasterCabinetPage } from '@/pages/MasterCabinetPage'
 
 vi.mock('@/shared/api/client', async (importOriginal) => {
@@ -69,6 +70,7 @@ vi.mock('@/shared/lib/useFormDraft', () => ({
 
 vi.mock('@/shared/lib/cabinet', () => ({
   useCabinet: () => ({
+    can: (feature: CabinetFeature) => ['staff', 'reports', 'salon_settings'].includes(feature),
     selectedOrg: {
       organization: { id: 'org1', name: 'Салон', type: 'salon', published: true, description: '' },
       branches: [{ id: 'b1', name: 'Центр', city: 'Красноярск', address_line: 'Ленина 1', phone: '+7900', published: false }],
@@ -165,6 +167,13 @@ afterEach(() => {
 })
 
 describe('MasterCabinetPage PROF-01..05', () => {
+  it('links owners to salon management from their workplace', async () => {
+    renderPage()
+    expect(await screen.findByRole('link', { name: /Филиалы и публикация/ })).toHaveAttribute('href', '/settings/salons')
+    expect(screen.getByRole('link', { name: 'Открыть салон' })).toHaveAttribute('href', '/salon')
+    expect(screen.getByRole('link', { name: 'Отчёты салона' })).toHaveAttribute('href', '/reports')
+  })
+
   it('shows all missing readiness items with field anchors', async () => {
     renderPage()
     await waitFor(() => expect(screen.getByTestId('master-readiness-missing')).toBeInTheDocument())

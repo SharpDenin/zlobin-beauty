@@ -312,12 +312,13 @@ func (s *Store) UpdateBranch(ctx context.Context, branch domain.Branch) error {
 	if err != nil {
 		return err
 	}
+	// A profile loaded before closure must not reopen or republish the branch.
 	tag, err := s.pool.Exec(ctx, `
 UPDATE branches SET name=$2, city=$3, address_line=$4, phone=$5, timezone=$6, published=$7,
 pickup_enabled=$8, latitude=$9, longitude=$10, working_hours_note=$11, photo_media_id=$12,
 offers_coworking=$13, chair_count=$14, cabinet_count=$15, facilities=$16, facilities_other=$17, consumables=$18,
-active=$19, updated_at=$20
-WHERE id=$1`,
+updated_at=$20
+WHERE id=$1 AND active=$19`,
 		branch.ID, branch.Name, branch.City, branch.AddressLine, branch.Phone, branch.Timezone, branch.Published,
 		branch.PickupEnabled, branch.Latitude, branch.Longitude, branch.WorkingHoursNote, branch.PhotoMediaID,
 		branch.OffersCoworking, branch.ChairCount, branch.CabinetCount, fac, branch.FacilitiesOther, cons,

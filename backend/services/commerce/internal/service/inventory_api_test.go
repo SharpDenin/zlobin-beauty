@@ -743,10 +743,10 @@ func TestPhase6Receiving(t *testing.T) {
 		return 0
 	}
 
-	deliver := func(qty float64, comment string) string {
+	deliverTo := func(locationID string, qty float64, comment string) string {
 		t.Helper()
 		res, raw := do(http.MethodPost, "/v1/commerce/supplier-orders", master2, map[string]any{
-			"buyer_org_id": m2Org, "supplier_org_id": supOrg, "location_id": inv.Location.ID,
+			"buyer_org_id": m2Org, "supplier_org_id": supOrg, "location_id": locationID,
 			"destination_branch_id": m2Branch, "payment_method": "cash",
 			"comment": comment,
 			"items":   []map[string]any{{"product_id": productID, "qty": qty}},
@@ -785,6 +785,10 @@ func TestPhase6Receiving(t *testing.T) {
 			}
 		}
 		return order.ID
+	}
+	deliver := func(qty float64, comment string) string {
+		t.Helper()
+		return deliverTo(inv.Location.ID, qty, comment)
 	}
 
 	countByKey := func(prefix string) int {
@@ -831,10 +835,10 @@ func TestPhase6Receiving(t *testing.T) {
 		t.Fatalf("partial 6 %d %s", res.StatusCode, raw)
 	}
 	var partialOut struct {
-		Status           string  `json:"status"`
-		AcceptanceState  string  `json:"acceptance_state"`
-		RemainingQty     float64 `json:"remaining_qty"`
-		Items            []struct {
+		Status          string  `json:"status"`
+		AcceptanceState string  `json:"acceptance_state"`
+		RemainingQty    float64 `json:"remaining_qty"`
+		Items           []struct {
 			QtyAccepted  float64 `json:"qty_accepted"`
 			RemainingQty float64 `json:"remaining_qty"`
 		} `json:"items"`
@@ -939,6 +943,12 @@ func TestPhase6Receiving(t *testing.T) {
 	if got := stockOf(); got < beforeConc+5.9 || got > beforeConc+6.1 {
 		t.Fatalf("replay mutated stock %v", got)
 	}
+	res, raw = doKey(http.MethodPost, "/v1/commerce/supplier-orders/"+concID+"/accept", master2, idem, map[string]any{
+		"items": []map[string]any{{"product_id": productID, "qty_accepted": 1}},
+	})
+	if res.StatusCode != http.StatusConflict || stockOf() != beforeConc+6 {
+		t.Fatalf("changed receipt with reused key: %d %s", res.StatusCode, raw)
+	}
 
 	res, raw = do(http.MethodGet, "/v1/me/inventory/receipts?organization_id="+m2Org, master2, nil)
 	if res.StatusCode != 200 {
@@ -964,4 +974,55 @@ func TestPhase6Receiving(t *testing.T) {
 	if !foundPartial {
 		t.Fatalf("history missing completed partial order %s", raw)
 	}
+
+	t.Run("shared warehouse is separate from personal receipts", func(t *testing.T) {
+		res, raw := do(http.MethodGet, "/v1/commerce/locations?organization_id="+m2Org, master2, nil)
+		if res.StatusCode != 200 || json.Unmarshal(raw, &locs) != nil {
+			t.Fatalf("list locations %d %s", res.StatusCode, raw)
+		}
+		var shared string
+		for _, loc := range locs.Items {
+			if loc.Kind == "salon" {
+				shared = loc.ID
+				break
+			}
+		}
+		if shared == "" {
+			res, raw = do(http.MethodPost, "/v1/commerce/locations", master2, map[string]any{
+				"organization_id": m2Org, "name": "QA shared", "kind": "salon",
+			})
+			var loc struct{ ID string }
+			if res.StatusCode != http.StatusCreated || json.Unmarshal(raw, &loc) != nil || loc.ID == "" {
+				t.Fatalf("create shared warehouse %d %s", res.StatusCode, raw)
+			}
+			shared = loc.ID
+		}
+		before := stockOf()
+		id := deliverTo(shared, 3, fmt.Sprintf("[test-shared] %d", time.Now().UnixNano()))
+		path := "/v1/me/inventory/receipts"
+		query := "?organization_id=" + m2Org + "&location_id=" + shared
+		check := func(token, url string, status int, visible bool) {
+			t.Helper()
+			res, raw := do(http.MethodGet, url, token, nil)
+			if res.StatusCode != status || bytes.Contains(raw, []byte(id)) != visible {
+				t.Fatalf("receipt scope %s: %d, expected %d and visible=%v", url, res.StatusCode, status, visible)
+			}
+		}
+		check(master2, path+query, 200, true)
+		check(master2, path+"?organization_id="+m2Org, 200, false)
+		check(master2, path+"/"+id+query, 200, true)
+		check(master2, path+"/"+id+"?organization_id="+m2Org, 403, false)
+		check(master1, path+query, 403, false)
+		check(master1, path+"/"+id+"?organization_id="+m1Org+"&location_id="+shared, 403, false)
+		check(master2, path+"?organization_id="+m2Org+"&location_id=", 400, false)
+		res, raw = do(http.MethodPost, "/v1/commerce/supplier-orders/"+id+"/accept", master2, map[string]any{
+			"idempotency_key": "shared-" + id,
+			"items":           []map[string]any{{"product_id": productID, "qty_accepted": 3}},
+		})
+		if res.StatusCode != 200 || stockOf() != before {
+			t.Fatalf("shared receipt affected private stock or failed: %d %s", res.StatusCode, raw)
+		}
+		check(master2, path+query, 200, false)
+		check(master2, path+query+"&history=1", 200, true)
+	})
 }

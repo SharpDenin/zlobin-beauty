@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test'
+import { chooseCalendarView, openCalendarControls } from './helpers/calendar'
 
 const api = process.env.VITE_API_BASE_URL ?? 'http://localhost:8090'
 const password = process.env.SEED_PASSWORD ?? 'Password123!'
@@ -35,22 +36,21 @@ test.describe('production calendar', () => {
     await loginUI(page, 'master1@demo.local')
     await page.goto('/calendar')
     await expect(page.getByRole('heading', { name: /календарь|расписание/i }).first()).toBeVisible({ timeout: 20_000 })
-    await expect(page.getByRole('button', { name: 'День', exact: true })).toBeVisible()
-    await expect(page.getByRole('button', { name: 'Неделя', exact: true })).toBeVisible()
-    await expect(page.getByRole('button', { name: 'Месяц', exact: true })).toBeVisible()
-    await expect(page.getByRole('button', { name: 'Список', exact: true })).toBeVisible()
-    await expect(page.getByRole('button', { name: '3 дня', exact: true })).toHaveCount(0)
+    await expect(page.getByTestId('calendar-view-tabs')).toHaveCount(0)
+    const controls = await openCalendarControls(page)
+    await expect(controls.getByTestId('calendar-view-tabs').getByRole('button')).toHaveText(['День', 'Неделя', 'Месяц', 'Список'])
+    await controls.getByRole('button', { name: 'Закрыть' }).click()
     await expect(page.locator('.bottomnav')).toHaveCount(0)
     await assertNoPageOverflow(page)
 
     if (info.project.name === 'phone-390') {
-      await page.getByRole('button', { name: 'День', exact: true }).click()
+      await chooseCalendarView(page, 'День')
       const mobileDay = page.getByTestId('calendar-mobile')
       const mastersDay = page.getByTestId('calendar-masters-day')
       await expect(mobileDay.or(mastersDay)).toBeVisible({ timeout: 15_000 })
       if (await mobileDay.count()) {
         await expect(mobileDay).toHaveAttribute('data-day-list', 'true')
-        await expect(page.locator('.cal-day-strip')).toBeVisible()
+        await expect(page.locator('.cal-day-strip')).toHaveCount(0)
       } else {
         await expect(page.getByRole('button', { name: /Назад|К предыдущ/i }).first()).toBeVisible()
         await expect(page.getByRole('button', { name: /Вперёд|К следующ/i }).first()).toBeVisible()
@@ -76,7 +76,7 @@ test.describe('production calendar', () => {
       }
     } else {
       await expect(page.locator('.calendar-wrap .fc')).toBeVisible({ timeout: 15_000 })
-      await page.getByRole('button', { name: 'Неделя' }).click()
+      await chooseCalendarView(page, 'Неделя')
       await expect(page.locator('.fc-timegrid')).toBeVisible()
       const appt = page.locator('.fc-event.is-appt').first()
       if (await appt.count()) {
@@ -93,7 +93,7 @@ test.describe('production calendar', () => {
       await page.keyboard.press('Escape')
       await page.waitForTimeout(150)
     }
-    await page.getByRole('button', { name: '+ Событие' }).click()
+    await (await openCalendarControls(page)).getByTestId('calendar-add-block').click()
     await expect(page.getByRole('heading', { name: 'Новое событие' })).toBeVisible()
     await page.locator('#cal-block-end').fill('2000-01-01T00:00')
     await page.getByRole('button', { name: 'Добавить в календарь' }).click()
@@ -101,8 +101,7 @@ test.describe('production calendar', () => {
     await page.getByRole('button', { name: 'Закрыть' }).click()
 
     if (info.project.name === 'phone-390') {
-      const todayCount = await page.locator('.cal-day-chip.is-today').count()
-      expect(todayCount).toBeLessThanOrEqual(1)
+      await expect(page.getByRole('button', { name: 'Сегодня', exact: true })).toHaveCount(1)
       const span = page.getByTestId('calendar-event-span').first()
       if (await span.count()) {
         const spanSlots = Number(await span.getAttribute('data-span'))
@@ -114,20 +113,11 @@ test.describe('production calendar', () => {
 
     // Category filters removed — settings hold grid range / nav; chrome stays clean.
     await expect(page.locator('.calendar-shell > .calendar-category-row')).toHaveCount(0)
-    await page.getByTestId('calendar-open-settings').click()
+    await openCalendarControls(page)
     await expect(page.getByTestId('calendar-settings')).toBeVisible()
     await expect(page.getByRole('group', { name: 'Фильтры категорий' })).toHaveCount(0)
     await expect(page.getByTestId('calendar-nav-mode')).toBeVisible()
-    const settingsScroll = await page.getByTestId('calendar-settings').evaluate((el) => {
-      const panel = el.closest('[data-overlay-scroll]') as HTMLElement | null
-      if (!panel) return { ok: false, reason: 'no-scroll-panel' }
-      const style = getComputedStyle(panel)
-      return {
-        ok: style.overflow === 'auto' || style.overflowY === 'auto' || style.overflowY === 'scroll',
-        reason: 'ok',
-      }
-    })
-    expect(settingsScroll.ok, JSON.stringify(settingsScroll)).toBe(true)
+    await expect(page.getByTestId('calendar-settings')).toHaveCSS('overflow-y', 'auto')
 
     await page.getByTestId('settings-open-schedule').click()
     await expect(page).toHaveURL(/panel=schedule/)
@@ -147,35 +137,26 @@ test.describe('production calendar', () => {
     await expect(page.getByTestId('schedule-editor')).toBeVisible()
   })
 
-  test('mobile FC keeps a single date-nav source; desktop keeps FC toolbar', async ({ page }, info) => {
+  test('calendar keeps a single date control on mobile and desktop', async ({ page }, info) => {
     test.skip(info.project.name !== 'phone-390' && info.project.name !== 'desktop-1280', 'key viewports')
     if (!(await apiHealthy())) test.skip(true, `API unhealthy at ${api}`)
     await loginUI(page, 'master1@demo.local')
     await page.goto('/calendar')
     await expect(page.getByRole('heading', { name: /календарь|расписание/i }).first()).toBeVisible({ timeout: 20_000 })
 
-    if (info.project.name === 'phone-390') {
-      await page.getByRole('button', { name: 'Неделя', exact: true }).click()
-      await expect(page.locator('.calendar-wrap .fc')).toBeVisible({ timeout: 15_000 })
-      await expect(page.locator('.cal-chrome-day-nav')).toBeVisible()
-      // Chrome owns Назад/Вперёд; FC toolbar buttons must not duplicate them.
-      await expect(page.locator('.fc-prev-button, .fc-next-button, .fc-today-button')).toHaveCount(0)
-      const titleBefore = await page.locator('.fc-toolbar-title').textContent()
-      // Mobile FC chrome advances by period (week) so one step must change the title.
-      await page.locator('.cal-chrome-day-nav').getByRole('button', { name: /Вперёд/i }).click()
-      await expect.poll(async () => page.locator('.fc-toolbar-title').textContent()).not.toBe(titleBefore)
-      await page.locator('.cal-chrome-day-nav').getByRole('button', { name: /Назад/i }).click()
-      await expect.poll(async () => page.locator('.fc-toolbar-title').textContent()).toBe(titleBefore)
-      await page.locator('.cal-chrome-day-nav').getByRole('button', { name: /Сегодня/i }).click()
-      await expect(page.locator('.fc-toolbar-title')).toBeVisible()
-    } else {
-      await page.getByRole('button', { name: 'Неделя', exact: true }).click()
-      await expect(page.locator('.calendar-wrap .fc')).toBeVisible({ timeout: 15_000 })
-      await expect(page.locator('.cal-chrome-day-nav')).toHaveCount(0)
-      await expect(page.locator('.fc-prev-button')).toBeVisible()
-      await expect(page.locator('.fc-next-button')).toBeVisible()
-      await expect(page.locator('.fc-today-button')).toBeVisible()
-    }
+    await chooseCalendarView(page, 'Неделя')
+    await expect(page.locator('.calendar-wrap .fc')).toBeVisible({ timeout: 15_000 })
+    const nav = page.getByRole('group', { name: 'Навигация по дате' })
+    await expect(nav).toBeVisible()
+    await expect(page.locator('.fc-toolbar')).toHaveCount(0)
+    const label = page.getByTestId('calendar-period')
+    const before = (await label.textContent())!
+    await nav.getByRole('button', { name: 'Вперёд' }).click()
+    await expect(label).not.toHaveText(before)
+    await nav.getByRole('button', { name: 'Назад' }).click()
+    await expect(label).toHaveText(before)
+    await nav.getByRole('button', { name: 'Сегодня' }).click()
+    await expect(label).toBeVisible()
     await assertNoPageOverflow(page)
   })
 
@@ -184,14 +165,14 @@ test.describe('production calendar', () => {
     if (!(await apiHealthy())) test.skip(true, `API unhealthy at ${api}`)
     await loginUI(page, 'master1@demo.local')
     await page.goto('/calendar')
-    await page.getByRole('button', { name: 'День', exact: true }).click()
+    await chooseCalendarView(page, 'День')
     const dayBoard = page.getByTestId('calendar-mobile').or(page.getByTestId('calendar-masters-day'))
     await expect(dayBoard).toBeVisible({ timeout: 15_000 })
 
     // Chrome nav must not cover masters column heads (layout regression from compact nav).
     const chromeOverlap = await page.evaluate(() => {
-      const nav = document.querySelector('.cal-chrome-day-nav') as HTMLElement | null
-      const head = document.querySelector('.cal-masters-col-head, .cal-mobile-head') as HTMLElement | null
+      const nav = document.querySelector('.cal-date-nav') as HTMLElement | null
+      const head = document.querySelector('.cal-masters-col-head, .cal-mobile-chrome') as HTMLElement | null
       if (!nav || !head) return { ok: true, reason: 'no-pair' }
       const a = nav.getBoundingClientRect()
       const b = head.getBoundingClientRect()
@@ -335,7 +316,7 @@ test.describe('production calendar', () => {
     if (!(await apiHealthy())) test.skip(true, `API unhealthy at ${api}`)
     await loginUI(page, 'master1@demo.local')
     await page.goto('/calendar')
-    await page.getByRole('button', { name: 'Неделя', exact: true }).click()
+    await chooseCalendarView(page, 'Неделя')
     await expect(page.locator('.calendar-wrap .fc-timegrid')).toBeVisible({ timeout: 15_000 })
     await expect(page.locator('.fc-col-header-cell').first()).toBeVisible()
     const sync = await page.evaluate(() => {
@@ -377,7 +358,7 @@ test.describe('production calendar', () => {
     if (!(await apiHealthy())) test.skip(true, `API unhealthy at ${api}`)
     await loginUI(page, 'master1@demo.local')
     await page.goto('/calendar')
-    await page.getByRole('button', { name: 'Неделя', exact: true }).click()
+    await chooseCalendarView(page, 'Неделя')
     await expect(page.locator('.calendar-wrap .fc-timegrid')).toBeVisible({ timeout: 15_000 })
     const event = page.locator('.fc-timegrid-event.fc-event-draggable, .fc-event.fc-event-draggable').first()
     if ((await event.count()) === 0) test.skip(true, 'no draggable FC event in seed')
@@ -502,7 +483,7 @@ test.describe('production calendar', () => {
     if (!(await apiHealthy())) test.skip(true, `API unhealthy at ${api}`)
     await loginUI(page, 'master1@demo.local')
     await page.goto('/calendar')
-    await page.getByRole('button', { name: 'День', exact: true }).click()
+    await chooseCalendarView(page, 'День')
     await expect(page.getByTestId('calendar-mobile').or(page.getByTestId('calendar-masters-day'))).toBeVisible({
       timeout: 15_000,
     })
@@ -512,7 +493,7 @@ test.describe('production calendar', () => {
     )
     if ((await live.count()) === 0) {
       // Create a real personal block so geometry is measured on live DOM, not a CSS fixture.
-      await page.getByRole('button', { name: '+ Событие' }).click()
+      await (await openCalendarControls(page)).getByTestId('calendar-add-block').click()
       await expect(page.getByRole('heading', { name: 'Новое событие' })).toBeVisible()
       const start = page.locator('#cal-block-start')
       const end = page.locator('#cal-block-end')
@@ -664,7 +645,7 @@ test.describe('production calendar', () => {
     if (!(await apiHealthy())) test.skip(true, `API unhealthy at ${api}`)
     await loginUI(page, 'master1@demo.local')
     await page.goto('/calendar')
-    await page.getByRole('button', { name: 'День', exact: true }).click()
+    await chooseCalendarView(page, 'День')
     const board = page.getByTestId('calendar-mobile').or(page.getByTestId('calendar-masters-day'))
     await expect(board).toBeVisible({ timeout: 15_000 })
 

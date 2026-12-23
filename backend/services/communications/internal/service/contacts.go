@@ -239,11 +239,11 @@ func (s *Service) DeleteContact(ctx context.Context, actor, id uuid.UUID) error 
 	return nil
 }
 
-func (s *Service) SearchContactsDirectory(ctx context.Context, actor uuid.UUID, q string) ([]domain.ContactSearchHit, error) {
+func (s *Service) SearchContactsDirectory(ctx context.Context, actor uuid.UUID, q string, clientsOnly bool) ([]domain.ContactSearchHit, error) {
 	if err := ValidateContactSearchQuery(q); err != nil {
 		return nil, err
 	}
-	hits, err := s.identitySearch(ctx, q, 10)
+	hits, err := s.identitySearch(ctx, q, 10, clientsOnly)
 	if err != nil {
 		return nil, err
 	}
@@ -376,7 +376,7 @@ func (s *Service) resolveIdentityUser(ctx context.Context, userID *uuid.UUID, em
 	return &identityPublicUser{ID: id, DisplayName: body.DisplayName, Roles: roles, City: body.City}, nil
 }
 
-func (s *Service) identitySearch(ctx context.Context, q string, limit int) ([]identityPublicUser, error) {
+func (s *Service) identitySearch(ctx context.Context, q string, limit int, clientsOnly bool) ([]identityPublicUser, error) {
 	if s.identityURL == "" || s.internalToken == "" {
 		return nil, apperr.Internal(fmt.Errorf("identity is not configured"))
 	}
@@ -387,6 +387,9 @@ func (s *Service) identitySearch(ctx context.Context, q string, limit int) ([]id
 	query := u.Query()
 	query.Set("q", q)
 	query.Set("limit", fmt.Sprintf("%d", limit))
+	if clientsOnly {
+		query.Set("clients_only", "true")
+	}
 	u.RawQuery = query.Encode()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {

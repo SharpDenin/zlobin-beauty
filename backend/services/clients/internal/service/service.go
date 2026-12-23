@@ -19,14 +19,15 @@ import (
 )
 
 type Service struct {
-	store              *store.Store
-	internalToken      string
-	organizationsURL   string
-	identityURL        string
-	communicationsURL  string
-	marketplaceURL     string
-	httpClient         *http.Client
-	now                func() time.Time
+	store             *store.Store
+	internalToken     string
+	organizationsURL  string
+	bookingURL        string
+	identityURL       string
+	communicationsURL string
+	marketplaceURL    string
+	httpClient        *http.Client
+	now               func() time.Time
 }
 
 func New(st *store.Store, internalToken string) *Service {
@@ -40,6 +41,11 @@ func (s *Service) WithMarketplace(url string) *Service {
 
 func (s *Service) WithOrganizations(url string) *Service {
 	s.organizationsURL = strings.TrimRight(url, "/")
+	return s
+}
+
+func (s *Service) WithBooking(url string) *Service {
+	s.bookingURL = strings.TrimRight(url, "/")
 	return s
 }
 
@@ -196,11 +202,34 @@ func (s *Service) ListMine(ctx context.Context, actor uuid.UUID, orgID *uuid.UUI
 		seen[c.ID] = struct{}{}
 		cards = append(cards, c)
 	}
+	items, err := s.summarizeCards(ctx, cards, nil, segment)
+	if err != nil {
+		return nil, err
+	}
+	visibility := make(map[uuid.UUID]bool)
+	for i := range items {
+		card := &items[i].Card
+		if card.UserID == actor {
+			continue
+		}
+		visible, checked := visibility[card.OrganizationID]
+		if !checked {
+			visible = s.canSeeOrgContacts(ctx, actor, card.OrganizationID)
+			visibility[card.OrganizationID] = visible
+		}
+		if !visible {
+			hideCardContacts(card)
+		}
+	}
+	return items, nil
+}
+
+func (s *Service) summarizeCards(ctx context.Context, cards []domain.ClientCard, appointmentIDs []uuid.UUID, segment string) ([]domain.ClientCardListItem, error) {
 	ids := make([]uuid.UUID, 0, len(cards))
 	for _, c := range cards {
 		ids = append(ids, c.ID)
 	}
-	stats, err := s.store.VisitStatsForCards(ctx, ids)
+	stats, err := s.store.VisitStatsForCards(ctx, ids, appointmentIDs)
 	if err != nil {
 		return nil, apperr.Internal(err)
 	}
@@ -402,13 +431,67 @@ func (s *Service) AddNote(ctx context.Context, cardID, actor, visitID uuid.UUID,
 	}))
 }
 
+// Older recipes use free-text entries or a label and an amount. Newer visits
+// store a structured dose. Both forms must be safe to render and match to stock.
+func validFormulaComponents(raw json.RawMessage) bool {
+	var parts []any
+	if err := json.Unmarshal(raw, &parts); err != nil || parts == nil {
+		return false
+	}
+	for _, part := range parts {
+		switch v := part.(type) {
+		case string:
+			if strings.TrimSpace(v) == "" {
+				return false
+			}
+		case map[string]any:
+			named := false
+			for _, key := range []string{"name", "label", "code", "product_id", "brand", "unit", "proportion"} {
+				value, exists := v[key]
+				if !exists {
+					continue
+				}
+				text, ok := value.(string)
+				if !ok {
+					return false
+				}
+				if key == "product_id" && text != "" {
+					if id, err := uuid.Parse(text); err != nil || id == uuid.Nil {
+						return false
+					}
+				}
+				if (key == "label" || key == "name" || key == "code" || key == "product_id") && strings.TrimSpace(text) != "" {
+					named = true
+				}
+			}
+			if !named {
+				return false
+			}
+			for _, key := range []string{"qty", "grams", "amount"} {
+				switch v[key].(type) {
+				case nil, string, float64:
+				default:
+					return false
+				}
+			}
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 func (s *Service) AddFormula(ctx context.Context, cardID, actor uuid.UUID, name, brand string, components json.RawMessage, oxidizer, ratio, comment string, visitID *uuid.UUID, omitFormula bool) (*domain.ColorFormula, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return nil, apperr.Validation("name is required")
 	}
-	if _, err := s.GetCard(ctx, cardID, actor); err != nil {
+	card, err := s.GetCard(ctx, cardID, actor)
+	if err != nil {
 		return nil, err
+	}
+	if actor == uuid.Nil || card.UserID == actor {
+		return nil, apperr.Forbidden("clients cannot add formulas to their own card")
 	}
 	if omitFormula {
 		snap, err := s.entitlementSnapshot(ctx, actor)
@@ -424,11 +507,14 @@ func (s *Service) AddFormula(ctx context.Context, cardID, actor uuid.UUID, name,
 		if visit == nil || visit.ClientCardID != cardID {
 			return nil, apperr.Validation("visit_id does not belong to this card")
 		}
+		if visit.MasterUserID != actor {
+			return nil, apperr.Forbidden("only the assigned master can record this visit's formula")
+		}
 	}
 	if len(components) == 0 {
 		components = json.RawMessage("[]")
-	} else if !json.Valid(components) {
-		return nil, apperr.Validation("components must be valid json")
+	} else if !validFormulaComponents(components) {
+		return nil, apperr.Validation("invalid formula components")
 	}
 	f := domain.ColorFormula{
 		ID: ids.New(), ClientCardID: cardID, VisitID: visitID, Name: name, Brand: strings.TrimSpace(brand),
@@ -439,6 +525,25 @@ func (s *Service) AddFormula(ctx context.Context, cardID, actor uuid.UUID, name,
 		return nil, apperr.Internal(err)
 	}
 	return &f, nil
+}
+
+// A preference belongs to the client. A newer composition starts unchecked.
+func (s *Service) SetFormulaRepeat(ctx context.Context, cardID, actor, formulaID uuid.UUID, requested bool) error {
+	card, err := s.GetCard(ctx, cardID, actor)
+	if err != nil {
+		return err
+	}
+	if actor == uuid.Nil || card.UserID != actor {
+		return apperr.Forbidden("only the client can request a repeat")
+	}
+	ok, err := s.store.SetFormulaRepeat(ctx, cardID, actor, formulaID, requested)
+	if err != nil {
+		return apperr.Internal(err)
+	}
+	if !ok {
+		return apperr.Validation("Обновите карточку и выберите последний состав")
+	}
+	return nil
 }
 
 func (s *Service) ListFormulas(ctx context.Context, cardID, actor uuid.UUID) ([]domain.ColorFormula, error) {
@@ -456,7 +561,8 @@ func (s *Service) ListFormulas(ctx context.Context, cardID, actor uuid.UUID) ([]
 	snap, _ := s.entitlementSnapshot(ctx, actor)
 	privileged := s.membershipHas(ctx, card.OrganizationID, actor, "owner", "admin")
 	out := make([]domain.ColorFormula, 0, len(items))
-	for _, f := range items {
+	for i, f := range items {
+		f.RepeatRequested = i == 0 && f.RepeatRequested
 		isOwner := f.CreatedBy == actor || privileged
 		isClient := card.UserID == actor
 		vis := entitlement.VisitTechnicalView(isOwner, isClient, false, f.OmitFormula, snap.IsPremium())
@@ -507,29 +613,19 @@ func wrap(err error) error {
 	return nil
 }
 
-func hasRole(roles []string, want string) bool {
-	for _, r := range roles {
-		if r == want {
-			return true
-		}
+func (s *Service) ApplyContactPolicy(ctx context.Context, actor uuid.UUID, card *domain.ClientCard) {
+	if card == nil || card.UserID == actor || s.canSeeOrgContacts(ctx, actor, card.OrganizationID) {
+		return
 	}
-	return false
+	hideCardContacts(card)
 }
 
-func (s *Service) ApplyContactPolicy(ctx context.Context, actor uuid.UUID, roles []string, card *domain.ClientCard) {
-	if card == nil || card.UserID == actor {
-		return
-	}
-	// Owner/admin contact visibility is membership-backed only (legacy identity salon_owner is not enough).
-	if hasRole(roles, "salon_admin") || hasRole(roles, "admin") {
-		return
-	}
-	if s.membershipHas(ctx, card.OrganizationID, actor, "owner", "admin") {
-		return
-	}
-	if s.mastersSeeContacts(ctx, card.OrganizationID) {
-		return
-	}
+func (s *Service) canSeeOrgContacts(ctx context.Context, actor, orgID uuid.UUID) bool {
+	// Identity role claims do not grant contact access in a different salon.
+	return s.membershipHas(ctx, orgID, actor, "owner", "admin") || s.mastersSeeContacts(ctx, orgID)
+}
+
+func hideCardContacts(card *domain.ClientCard) {
 	card.Phone = nil
 	card.Email = nil
 	card.ContactsHidden = true
@@ -570,27 +666,27 @@ func (s *Service) membershipHas(ctx context.Context, orgID, userID uuid.UUID, ro
 
 func (s *Service) mastersSeeContacts(ctx context.Context, orgID uuid.UUID) bool {
 	if s.organizationsURL == "" || s.internalToken == "" {
-		return true
+		return false
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.organizationsURL+"/v1/internal/organizations/"+orgID.String()+"/contact-policy", nil)
 	if err != nil {
-		return true
+		return false
 	}
 	req.Header.Set("X-Internal-Token", s.internalToken)
 	resp, err := s.httpClient.Do(req)
 	if err != nil {
-		return true
+		return false
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
-	if resp.StatusCode >= 300 {
-		return true
+	if resp.StatusCode != http.StatusOK {
+		return false
 	}
 	var out struct {
 		MastersSeeClientContacts bool `json:"masters_see_client_contacts"`
 	}
 	if json.Unmarshal(body, &out) != nil {
-		return true
+		return false
 	}
 	return out.MastersSeeClientContacts
 }

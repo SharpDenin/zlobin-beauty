@@ -52,9 +52,8 @@ export function CalendarAvailability({
         token={token}
         serviceId={serviceId}
         organizationId={organizationId}
-        appointmentId={appointmentId}
         productIds={query.data?.items.map((it) => it.product_id)}
-        title="База знаний по услуге"
+        title="Справочник по услуге"
         emptyKind="service"
       />
     </section>

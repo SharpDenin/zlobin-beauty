@@ -438,12 +438,8 @@ func (a *API) getReferralProgress(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) getUserCounters(w http.ResponseWriter, r *http.Request) {
-	counters, err := a.svc.UserCounters(r.Context())
-	if err != nil {
-		httpx.WriteError(w, r, a.log, err)
-		return
-	}
-	httpx.JSON(w, http.StatusOK, counters)
+	// Keep the legacy route closed until a verified recipient is configured.
+	httpx.WriteError(w, r, a.log, apperr.Forbidden("platform counters are private"))
 }
 
 func (a *API) internalRegisterReferral(w http.ResponseWriter, r *http.Request) {

@@ -89,10 +89,21 @@ func scanRep(row pgx.Row) (*domain.SupplierRepresentative, error) {
 	return &r, nil
 }
 
+// A profile survives revocation so the supplier can reassign the same person.
+// Effective access also requires a current membership in this exact supplier.
+const activeRepresentative = `r.active AND EXISTS (
+  SELECT 1 FROM memberships m
+  WHERE m.organization_id=r.organization_id AND m.user_id=r.user_id
+    AND m.role='rep' AND m.status='active'
+)`
+
+const representativeSelect = `
+SELECT r.id, r.organization_id, r.user_id, r.city, r.territory, ` + activeRepresentative + `,
+       r.display_name, r.email, r.created_at, r.updated_at
+FROM supplier_representatives r `
+
 func (s *Store) GetRepresentative(ctx context.Context, id uuid.UUID) (*domain.SupplierRepresentative, error) {
-	r, err := scanRep(s.pool.QueryRow(ctx, `
-SELECT id, organization_id, user_id, city, territory, active, display_name, email, created_at, updated_at
-FROM supplier_representatives WHERE id=$1`, id))
+	r, err := scanRep(s.pool.QueryRow(ctx, representativeSelect+`WHERE r.id=$1`, id))
 	if err != nil || r == nil {
 		return r, err
 	}
@@ -101,9 +112,7 @@ FROM supplier_representatives WHERE id=$1`, id))
 }
 
 func (s *Store) GetRepresentativeByUser(ctx context.Context, orgID, userID uuid.UUID) (*domain.SupplierRepresentative, error) {
-	r, err := scanRep(s.pool.QueryRow(ctx, `
-SELECT id, organization_id, user_id, city, territory, active, display_name, email, created_at, updated_at
-FROM supplier_representatives WHERE organization_id=$1 AND user_id=$2`, orgID, userID))
+	r, err := scanRep(s.pool.QueryRow(ctx, representativeSelect+`WHERE r.organization_id=$1 AND r.user_id=$2`, orgID, userID))
 	if err != nil || r == nil {
 		return r, err
 	}
@@ -112,9 +121,7 @@ FROM supplier_representatives WHERE organization_id=$1 AND user_id=$2`, orgID, u
 }
 
 func (s *Store) GetRepresentativeByUserAny(ctx context.Context, userID uuid.UUID) (*domain.SupplierRepresentative, error) {
-	r, err := scanRep(s.pool.QueryRow(ctx, `
-SELECT id, organization_id, user_id, city, territory, active, display_name, email, created_at, updated_at
-FROM supplier_representatives WHERE user_id=$1 AND active=TRUE ORDER BY created_at LIMIT 1`, userID))
+	r, err := scanRep(s.pool.QueryRow(ctx, representativeSelect+`WHERE r.user_id=$1 AND `+activeRepresentative+` ORDER BY r.created_at LIMIT 1`, userID))
 	if err != nil || r == nil {
 		return r, err
 	}
@@ -123,9 +130,7 @@ FROM supplier_representatives WHERE user_id=$1 AND active=TRUE ORDER BY created_
 }
 
 func (s *Store) ListRepresentatives(ctx context.Context, orgID uuid.UUID) ([]domain.SupplierRepresentative, error) {
-	rows, err := s.pool.Query(ctx, `
-SELECT id, organization_id, user_id, city, territory, active, display_name, email, created_at, updated_at
-FROM supplier_representatives WHERE organization_id=$1 ORDER BY city, created_at`, orgID)
+	rows, err := s.pool.Query(ctx, representativeSelect+`WHERE r.organization_id=$1 ORDER BY r.city, r.created_at`, orgID)
 	if err != nil {
 		return nil, err
 	}
@@ -136,13 +141,18 @@ FROM supplier_representatives WHERE organization_id=$1 ORDER BY city, created_at
 		if err := rows.Scan(&r.ID, &r.OrganizationID, &r.UserID, &r.City, &r.Territory, &r.Active, &r.DisplayName, &r.Email, &r.CreatedAt, &r.UpdatedAt); err != nil {
 			return nil, err
 		}
-		r.SalonBranchIDs, err = s.repSalonIDs(ctx, r.ID)
+		out = append(out, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for i := range out {
+		out[i].SalonBranchIDs, err = s.repSalonIDs(ctx, out[i].ID)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, r)
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 func (s *Store) repSalonIDs(ctx context.Context, repID uuid.UUID) ([]uuid.UUID, error) {
@@ -173,10 +183,10 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
 	return err
 }
 
-func (s *Store) UpdateTask(ctx context.Context, t domain.RepresentativeTask) error {
+func (s *Store) UpdateTaskStatus(ctx context.Context, t domain.RepresentativeTask, previous string) error {
 	tag, err := s.pool.Exec(ctx, `
-UPDATE representative_tasks SET title=$2, description=$3, branch_id=$4, kind=$5, expected_result=$6, due_at=$7, priority=$8, status=$9, result_comment=$10, updated_at=$11
-WHERE id=$1`, t.ID, t.Title, t.Description, t.BranchID, t.Kind, t.ExpectedResult, t.DueAt, t.Priority, t.Status, t.ResultComment, t.UpdatedAt)
+UPDATE representative_tasks SET status=$2, result_comment=$3, updated_at=$4
+WHERE id=$1 AND status=$5 AND representative_id=$6`, t.ID, t.Status, t.ResultComment, t.UpdatedAt, previous, t.RepresentativeID)
 	if err != nil {
 		return err
 	}
@@ -282,13 +292,18 @@ ORDER BY planned_date DESC`, orgID, repID)
 		if err := rows.Scan(&rt.ID, &rt.OrganizationID, &rt.RepresentativeID, &rt.PlannedDate, &rt.Status, &rt.TotalKm, &rt.TotalMinutes, &rt.Provider, &rt.CreatedAt, &rt.UpdatedAt); err != nil {
 			return nil, err
 		}
-		rt.Stops, err = s.listStops(ctx, rt.ID)
+		out = append(out, rt)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for i := range out {
+		out[i].Stops, err = s.listStops(ctx, out[i].ID)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, rt)
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 func (s *Store) listStops(ctx context.Context, routeID uuid.UUID) ([]domain.FieldRouteStop, error) {
@@ -313,8 +328,8 @@ FROM field_route_stops WHERE route_id=$1 ORDER BY sort_order`, routeID)
 	return out, rows.Err()
 }
 
-func (s *Store) UpdateStopStatus(ctx context.Context, stopID uuid.UUID, status string) error {
-	tag, err := s.pool.Exec(ctx, `UPDATE field_route_stops SET status=$2 WHERE id=$1`, stopID, status)
+func (s *Store) UpdateStopStatus(ctx context.Context, stopID uuid.UUID, status, previous string) error {
+	tag, err := s.pool.Exec(ctx, `UPDATE field_route_stops SET status=$2 WHERE id=$1 AND status=$3`, stopID, status, previous)
 	if err != nil {
 		return err
 	}
@@ -369,4 +384,3 @@ GROUP BY representative_id`, orgID, dayStart, dayEnd, now)
 	}
 	return out, rows.Err()
 }
-

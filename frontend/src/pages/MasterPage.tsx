@@ -461,7 +461,7 @@ export function MasterPage() {
             </section>
           ))}
         </div>
-        <footer className="saloni-actions"><Link className="saloni-control saloni-control--primary" to="/appointments">Мои записи</Link></footer>
+        <footer className="saloni-actions"><Link className="saloni-control saloni-control--primary" to="/my-appointments">Мои записи</Link></footer>
       </main>
     )
   }
@@ -564,7 +564,7 @@ export function MasterPage() {
             </p>
           )}
           <div className="row">
-            <Link className="btn btn-primary" to="/appointments">Мои записи</Link>
+            <Link className="btn btn-primary" to="/my-appointments">Мои записи</Link>
             <Link className="btn btn-secondary" to="/">На главную</Link>
           </div>
         </div>

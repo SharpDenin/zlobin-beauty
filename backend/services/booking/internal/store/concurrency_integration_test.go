@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -11,7 +10,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/zlobin/zlobin-beauty/backend/services/booking/internal/domain"
 	"github.com/zlobin/zlobin-beauty/backend/shared/apperr"
 	"github.com/zlobin/zlobin-beauty/backend/shared/db"
@@ -65,30 +63,6 @@ func sampleAppointment(master, client uuid.UUID, start time.Time) domain.Appoint
 	}
 }
 
-func isDeadlock(err error) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == "40P01"
-}
-
-func createWithDeadlockRetry(ctx context.Context, st *Store, a domain.Appointment) error {
-	var err error
-	for attempt := 0; attempt < 8; attempt++ {
-		// Fresh ID each attempt so a prior deadlocked insert that somehow
-		// committed is not confused with PK collisions.
-		a.ID = ids.New()
-		err = st.CreateAppointment(ctx, a)
-		if err == nil {
-			return nil
-		}
-		if isDeadlock(err) {
-			time.Sleep(time.Duration(10*(attempt+1)) * time.Millisecond)
-			continue
-		}
-		return err
-	}
-	return err
-}
-
 func TestConcurrentCreateSameSlotExclusion(t *testing.T) {
 	st := bookingTestStore(t)
 	ctx := context.Background()
@@ -105,7 +79,7 @@ func TestConcurrentCreateSameSlotExclusion(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			a := sampleAppointment(master, ids.New(), start)
-			errs <- createWithDeadlockRetry(ctx, st, a)
+			errs <- st.CreateAppointment(ctx, a)
 		}()
 	}
 	wg.Wait()
@@ -126,6 +100,10 @@ func TestConcurrentCreateSameSlotExclusion(t *testing.T) {
 	}
 	if ok != 1 || conflict != 1 {
 		t.Fatalf("want 1 success + 1 appointment_time_conflict, got ok=%d conflict=%d", ok, conflict)
+	}
+	bookings, err := st.ListAppointmentsInRange(ctx, master, start, start.Add(time.Hour))
+	if err != nil || len(bookings) != 1 {
+		t.Fatalf("expected one persisted booking, got %d: %v", len(bookings), err)
 	}
 }
 

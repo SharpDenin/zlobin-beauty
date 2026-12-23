@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -11,6 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/zlobin/zlobin-beauty/backend/services/identity/internal/domain"
 	"github.com/zlobin/zlobin-beauty/backend/services/identity/internal/store"
 	"github.com/zlobin/zlobin-beauty/backend/shared/apperr"
@@ -28,10 +32,30 @@ func identityTestService(t *testing.T) (*Service, *mailer.Mock) {
 	if dsn == "" {
 		t.Skip("IDENTITY_DATABASE_URL / DATABASE_URL not set; skip auth action integration")
 	}
-	ctx := context.Background()
-	pool, err := db.Connect(ctx, dsn)
+	// Reset and verification attempts are counted by IP across accounts.
+	// Keep the real limits, with fresh tables for each independent scenario.
+	ctx := t.Context()
+	admin, err := db.Connect(ctx, dsn)
 	if err != nil {
 		t.Fatalf("connect: %v", err)
+	}
+	t.Cleanup(admin.Close)
+	schema := pgx.Identifier{"auth_actions_" + strings.ReplaceAll(uuid.NewString(), "-", "")}.Sanitize()
+	if _, err := admin.Exec(ctx, "CREATE SCHEMA "+schema); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		cleanup, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if _, err := admin.Exec(cleanup, "DROP SCHEMA "+schema+" CASCADE"); err != nil {
+			t.Error(err)
+		}
+	})
+	cfg := admin.Config()
+	cfg.ConnConfig.RuntimeParams["search_path"] = schema
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
 
@@ -202,12 +226,7 @@ func TestEmailVerifyFlow(t *testing.T) {
 	for _, p := range prefs {
 		if p.Key == "ui.email_verify_prompt" {
 			foundPrompt = true
-			if !strings.Contains(string(p.Value), `"status":"pending"`) {
-				t.Fatalf("prompt pref: %s", p.Value)
-			}
-			if !strings.Contains(string(p.Value), `"sent":true`) {
-				t.Fatalf("prompt must record sent=true: %s", p.Value)
-			}
+			checkEmailPrompt(t, p.Value, true)
 		}
 	}
 	if !foundPrompt {
@@ -233,6 +252,17 @@ func TestEmailVerifyFlow(t *testing.T) {
 	}
 }
 
+func checkEmailPrompt(t *testing.T, value []byte, sent bool) {
+	t.Helper()
+	var prompt struct {
+		Status string `json:"status"`
+		Sent   *bool  `json:"sent"`
+	}
+	if err := json.Unmarshal(value, &prompt); err != nil || prompt.Status != "pending" || prompt.Sent == nil || *prompt.Sent != sent {
+		t.Fatalf("expected pending verification prompt with sent=%v, got %s (%v)", sent, value, err)
+	}
+}
+
 func TestRegisterEmailVerifyMailerMissing(t *testing.T) {
 	svc, _ := identityTestService(t)
 	svc.mailer = mailer.NewMock(false)
@@ -250,10 +280,12 @@ func TestRegisterEmailVerifyMailerMissing(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, p := range prefs {
-		if p.Key == "ui.email_verify_prompt" && strings.Contains(string(p.Value), `"sent":true`) {
-			t.Fatalf("sent must be false: %s", p.Value)
+		if p.Key == "ui.email_verify_prompt" {
+			checkEmailPrompt(t, p.Value, false)
+			return
 		}
 	}
+	t.Fatal("missing verification prompt")
 }
 
 func TestEmailVerifyExpiredAndMailerMissing(t *testing.T) {

@@ -15,7 +15,7 @@ export function KnowledgeRecommendations({
   organizationId,
   appointmentId,
   productIds,
-  title = 'База знаний',
+  title = 'Справочник',
   emptyKind = 'generic',
 }: {
   token: string | null
@@ -48,6 +48,9 @@ export function KnowledgeRecommendations({
         <p className="muted" data-testid="knowledge-empty">
           {emptyRecommendationMessage(query.data.empty_reason, emptyKind)}
         </p>
+      )}
+      {emptyKind === 'service' && (
+        <Link className="btn btn-ghost btn-compact" to="/knowledge">Открыть справочник</Link>
       )}
       {query.data && query.data.items.length > 0 && (
         <div className="list">

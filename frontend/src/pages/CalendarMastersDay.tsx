@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react'
 import type { EventInput } from '@fullcalendar/core'
 import { initials } from '@/shared/lib/initials'
+import { calendarSlotDate } from '@/pages/calendar-booking'
 import {
   appointmentToneClass,
   buildHalfHourSlots,
@@ -30,6 +31,7 @@ import {
 export type MasterCol = { userId: string; name: string; photoUrl?: string | null }
 
 type Props = {
+  zoom?: number
   masters: MasterCol[]
   events: EventInput[]
   timezone: string
@@ -39,19 +41,12 @@ type Props = {
   onEventClick: (id: string) => void
   onEventLongPress?: (id: string) => void
   onCreateSlot?: (start: Date, masterUserId: string) => void
+  canCreateSlot?: (masterUserId: string) => boolean
   onEventResize?: (id: string, startMin: number, endMin: number) => void | Promise<void>
   canResizeEvent?: (event: EventInput) => boolean
   /** Owner-only: open existing master card. Optional so master calendar stays untouched. */
   onMasterClick?: (masterUserId: string) => void
   compact?: boolean
-}
-
-function wallDateAt(anchor: Date, ymd: string, startMin: number) {
-  const [y, mo, d] = ymd.split('-').map(Number)
-  const local = new Date(anchor)
-  local.setFullYear(y, mo - 1, d)
-  local.setHours(Math.floor(startMin / 60), startMin % 60, 0, 0)
-  return local
 }
 
 function eventMasterUserId(e: EventInput): string | null {
@@ -96,6 +91,7 @@ function defaultCanResize(e: EventInput) {
 }
 
 export function CalendarMastersDay({
+  zoom = 1,
   masters,
   events,
   timezone,
@@ -105,12 +101,13 @@ export function CalendarMastersDay({
   onEventClick,
   onEventLongPress,
   onCreateSlot,
+  canCreateSlot,
   onEventResize,
   canResizeEvent,
   onMasterClick,
   compact,
 }: Props) {
-  const slotPx = compact ? 48 : 44
+  const slotPx = Math.round((compact ? 48 : 44) * zoom)
   const longPressTimer = useRef<number | null>(null)
   const longPressFired = useRef(false)
   const resizeJustFinished = useRef(false)
@@ -178,9 +175,10 @@ export function CalendarMastersDay({
   }
 
   function armLongPress(onFire: () => void) {
-    clearLongPress()
+    if (longPressTimer.current != null) window.clearTimeout(longPressTimer.current)
     longPressFired.current = false
     longPressTimer.current = window.setTimeout(() => {
+      if (rootRef.current?.closest('[data-zooming]')) return
       longPressFired.current = true
       navigator.vibrate?.(10)
       onFire()
@@ -318,12 +316,10 @@ export function CalendarMastersDay({
     )
   }
 
-  const singleCol = masters.length === 1
-
   return (
     <div
       ref={rootRef}
-      className={`cal-masters-day${resizeDraft ? ' is-cal-resizing' : ''}${singleCol ? ' is-single-col' : ''}`}
+      className={`cal-masters-day${resizeDraft ? ' is-cal-resizing' : ''}`}
       data-testid="calendar-masters-day"
       style={{ ['--cal-masters-slot-h' as string]: `${slotPx}px`, ['--cal-masters-board-h' as string]: `${boardHeight}px` } as CSSProperties}
     >
@@ -344,7 +340,7 @@ export function CalendarMastersDay({
                     className="cal-masters-master-btn cal-touch"
                     data-testid={`calendar-master-open-${m.userId}`}
                     onClick={() => onMasterClick(m.userId)}
-                    aria-label={compact ? `Открыть день мастера ${m.name}` : `Открыть карточку мастера ${m.name}`}
+                    aria-label={`Открыть календарь мастера ${m.name}`}
                   >
                     {m.photoUrl ? (
                       <img className="cal-masters-avatar" src={m.photoUrl} alt="" loading="lazy" decoding="async" />
@@ -392,11 +388,11 @@ export function CalendarMastersDay({
                         type="button"
                         className="cal-masters-slot-hit"
                         style={{ height: slotPx }}
-                        disabled={!onCreateSlot || occupied}
+                        disabled={!onCreateSlot || canCreateSlot?.(m.userId) === false || occupied}
                         aria-label={`Свободный слот ${minutesToHHMM(slotMin)}, ${m.name}`}
                         onClick={() => {
-                          if (!onCreateSlot) return
-                          onCreateSlot(wallDateAt(selectedDate, ymd, slotMin), m.userId)
+                          const start = calendarSlotDate(ymd, slotMin, timezone)
+                          if (start) onCreateSlot?.(start, m.userId)
                         }}
                       />
                     })}

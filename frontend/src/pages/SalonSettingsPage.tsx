@@ -1,9 +1,11 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useState } from 'react'
+import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
+import { useEffect, useRef, useState } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
 import { apiRequest } from '@/shared/api/client'
 import { formatUserError } from '@/shared/lib/app-error'
 import { useAuth } from '@/features/auth/AuthProvider'
-import { useBuyerOrg } from '@/shared/lib/commerce'
+import { useCabinet } from '@/shared/lib/cabinet'
+import { useMyOrgs } from '@/shared/lib/commerce'
 import { Hint } from '@/shared/ui/Hint'
 import { ErrorBanner } from '@/shared/ui/ErrorBanner'
 import { toast } from '@/shared/ui/Toast'
@@ -46,36 +48,135 @@ type ConsumablesForm = {
 }
 
 type BranchCoworking = {
-  id: string
-  offers_coworking?: boolean
-  chair_count?: number
-  cabinet_count?: number
-  facilities?: Record<string, boolean>
-  facilities_other?: string
-  consumables?: Partial<ConsumablesForm>
+  branch: {
+    id: string
+    photo_media_id?: string | null
+    facilities?: Record<string, boolean>
+    facilities_other?: string
+    consumables?: Partial<ConsumablesForm>
+  }
+  organization_id: string
+  active: boolean
+  offers_coworking: boolean
+  ready: boolean
+  chair_count: number
+  cabinet_count: number
 }
 
 type BranchPhoto = { id: string; media_id: string }
+type CoworkingState = 'loading' | 'unavailable' | 'closed' | 'disabled' | 'incomplete' | 'ready'
+
+const PROFILE_STATUS: Record<CoworkingState, string> = {
+  loading: 'Проверяем профиль филиала…',
+  unavailable: 'Не удалось проверить профиль филиала',
+  closed: 'Филиал закрыт. Предложения скрыты.',
+  disabled: 'Коворкинг выключен. Предложения скрыты.',
+  incomplete: 'Профиль не заполнен. Предложения скрыты.',
+  ready: 'Профиль готов. Места и кабинеты публикуются по отдельности.',
+}
+
+function RetryState({ message, retry, busy }: { message: string; retry: () => void; busy: boolean }) {
+  return (
+    <div className="stack-sm">
+      <ErrorBanner error={message} />
+      <button className="btn btn-secondary" type="button" onClick={retry} disabled={busy}>Повторить</button>
+    </div>
+  )
+}
 
 export function SalonSettingsPage() {
   const { accessToken } = useAuth()
+  const { selectedOrg, selectedBranch, setSelectedOrgId } = useCabinet()
+  const [params] = useSearchParams()
+  const section = params.get('section')
+  const workplaces = useRef<HTMLDivElement>(null)
+  const orgs = useMyOrgs()
+  const owned = (orgs.data?.items ?? []).filter((item) =>
+    item.organization.type !== 'supplier' && item.roles.some((role) => role.toLowerCase() === 'owner'),
+  )
+  const org = owned.find((item) => item.organization.id === selectedOrg?.organization.id)
+  const branch = org?.branches.find((item) => item.id === selectedBranch?.id)
+  useEffect(() => {
+    if (section === 'workplaces' && branch?.id) workplaces.current?.scrollIntoView?.({ block: 'start' })
+  }, [section, branch?.id])
+
+  return (
+    <main className="page stack">
+      <header className="row between wrap gap">
+        <h1>Настройки салона</h1>
+        <div className="row wrap gap">
+          <Link className="btn btn-secondary" to="/salon">К салону</Link>
+          <Link className="btn btn-secondary" to="/settings/salons">Филиалы и публикация</Link>
+        </div>
+      </header>
+      {orgs.isPending ? (
+        <div className="state-box" role="status">Загружаем салоны…</div>
+      ) : orgs.isError ? (
+        <RetryState message="Не удалось загрузить ваши салоны" retry={() => void orgs.refetch()} busy={orgs.isFetching} />
+      ) : !org ? (
+        <section className="card stack">
+          <h2>{owned.length ? 'Выберите свой салон' : 'Нужен салон'}</h2>
+          <p className="muted">Настройки может изменить только владелец салона.</p>
+          {owned.length > 0 && (
+            <label className="field">
+              <span>Салон</span>
+              <select value="" onChange={(e) => setSelectedOrgId(e.target.value)}>
+                <option value="" disabled>Выбрать салон</option>
+                {owned.map((item) => (
+                  <option value={item.organization.id} key={item.organization.id}>{item.organization.name}</option>
+                ))}
+              </select>
+            </label>
+          )}
+        </section>
+      ) : (
+        <>
+          <p className="muted">{org.organization.name}{branch && ` · ${branch.name}`}</p>
+          <ContactPolicy
+            key={org.organization.id}
+            orgId={org.organization.id}
+            initialSeeContacts={org.organization.masters_see_client_contacts ?? true}
+            token={accessToken}
+          />
+          {branch ? (
+            <div className="stack" ref={workplaces}>
+              <BranchCoworkingSettings
+                key={`${org.organization.id}:${branch.id}`}
+                orgId={org.organization.id}
+                branchId={branch.id}
+                branchActive={branch.active !== false}
+                token={accessToken}
+              />
+            </div>
+          ) : (
+            <section className="card stack" data-testid="chair-admin-missing-branch">
+              <h2>Коворкинг филиала</h2>
+              <p className="muted">
+                {org.branches.length ? 'Выберите действующий филиал этого салона.' : 'Сначала создайте филиал в разделе «Филиалы и публикация».'}
+              </p>
+            </section>
+          )}
+        </>
+      )}
+    </main>
+  )
+}
+
+function ContactPolicy({ orgId, initialSeeContacts, token }: { orgId: string; initialSeeContacts: boolean; token: string | null }) {
   const qc = useQueryClient()
-  const { buyerOrgId, buyerOrg, orgs } = useBuyerOrg()
-  const [seeContacts, setSeeContacts] = useState(true)
+  const [seeContacts, setSeeContacts] = useState(initialSeeContacts)
   const [error, setError] = useState<string | null>(null)
   const [ok, setOk] = useState<string | null>(null)
-  const branchId = buyerOrg?.branches[0]?.id
 
   useEffect(() => {
-    const v = buyerOrg?.organization.masters_see_client_contacts
-    if (typeof v === 'boolean') setSeeContacts(v)
-  }, [buyerOrg?.organization.masters_see_client_contacts])
+    setSeeContacts(initialSeeContacts)
+  }, [initialSeeContacts])
 
   const policy = useMutation({
     mutationFn: () =>
-      apiRequest(`/v1/organizations/${buyerOrgId}/contact-policy`, {
+      apiRequest(`/v1/organizations/${orgId}/contact-policy`, {
         method: 'PATCH',
-        token: accessToken,
+        token,
         body: { masters_see_client_contacts: seeContacts },
       }),
     onSuccess: async () => {
@@ -84,86 +185,109 @@ export function SalonSettingsPage() {
       setError(null)
       await qc.invalidateQueries({ queryKey: ['orgs-mine'] })
     },
-    onError: (e) => setError(formatUserError(e, 'Не удалось сохранить')),
+    onError: (e) => {
+      setOk(null)
+      setError(formatUserError(e, 'Не удалось сохранить'))
+    },
   })
 
-  if (orgs.isLoading) return <main className="page"><div className="state-box">Загрузка…</div></main>
-  if (!buyerOrgId) return <main className="page"><div className="empty-state"><h2>Нужен салон</h2></div></main>
-
   return (
-    <main className="page stack">
-      <h1>Настройки салона</h1>
-      <p className="muted">{buyerOrg?.organization.name}</p>
+    <section className="card stack">
+      <h2>
+        Показывать контактные данные клиентов мастерам{' '}
+        <Hint id="owner-privacy" title="Контакты клиентов">Если выключено, мастера салона не увидят телефон и email клиентов, записавшихся через Salon-X.</Hint>
+      </h2>
       {error && <ErrorBanner error={error} />}
       {ok && <div className="state-box success">{ok}</div>}
-      <section className="card stack">
-        <h2>
-          Показывать контактные данные клиентов мастерам{' '}
-          <Hint id="owner-privacy" title="Контакты клиентов">Если выключено, мастера салона не увидят телефон и email клиентов, записавшихся через Salon-X.</Hint>
-        </h2>
-        <p className="muted">Если выключено, мастера салона не увидят телефон и email клиентов, записавшихся через Salon-X.</p>
-        <label className="field-check">
-          <input
-            type="checkbox"
-            data-testid="contact-privacy-toggle"
-            checked={seeContacts}
-            onChange={(e) => setSeeContacts(e.target.checked)}
-          />
-          <span>Мастера видят телефон и email клиента</span>
-        </label>
-        <button className="btn btn-primary" type="button" disabled={policy.isPending} onClick={() => policy.mutate()}>
-          Сохранить политику
-        </button>
-      </section>
-      <CoworkingBranchProfile branchId={branchId} token={accessToken} />
-      <ChairManagement orgId={buyerOrgId} branchId={branchId} token={accessToken} />
-    </main>
+      <p className="muted">Если выключено, мастера салона не увидят телефон и email клиентов, записавшихся через Salon-X.</p>
+      <label className="field-check">
+        <input
+          type="checkbox"
+          data-testid="contact-privacy-toggle"
+          checked={seeContacts}
+          onChange={(e) => setSeeContacts(e.target.checked)}
+        />
+        <span>Мастера видят телефон и email клиента</span>
+      </label>
+      <button className="btn btn-primary" type="button" disabled={policy.isPending} onClick={() => policy.mutate()}>
+        Сохранить политику
+      </button>
+    </section>
   )
 }
 
-function CoworkingBranchProfile({ branchId, token }: { branchId?: string; token?: string | null }) {
-  const qc = useQueryClient()
-  const [error, setError] = useState<string | null>(null)
-  const [offers, setOffers] = useState(false)
-  const [chairCount, setChairCount] = useState(0)
-  const [cabinetCount, setCabinetCount] = useState(0)
-  const [facilities, setFacilities] = useState<Record<string, boolean>>({})
-  const [facilitiesOther, setFacilitiesOther] = useState('')
-  const [consumables, setConsumables] = useState<ConsumablesForm>({
-    materials: false, towels: false, collars: false, gloves: false, capes: false, dye: false, custom: [],
-  })
-  const [customItem, setCustomItem] = useState('')
-  const [photoDraft, setPhotoDraft] = useState<string | null>(null)
+type BranchSettingsProps = { orgId: string; branchId: string; token: string | null }
 
-  const branch = useQuery({
-    queryKey: ['branch-coworking', branchId],
-    queryFn: () => apiRequest<BranchCoworking>(`/v1/branches/${branchId}`, { token }),
-    enabled: Boolean(token && branchId),
+function BranchCoworkingSettings({ orgId, branchId, token, branchActive }: BranchSettingsProps & { branchActive: boolean }) {
+  const profile = useQuery({
+    queryKey: ['branch-coworking', branchId, orgId],
+    queryFn: async ({ signal }) => {
+      const data = await apiRequest<BranchCoworking>(`/v1/branches/${branchId}/coworking`, { token, signal })
+      if (data.branch.id !== branchId || data.organization_id !== orgId) throw new Error('Unexpected branch')
+      return data
+    },
+    enabled: Boolean(token && branchActive),
+    staleTime: 0,
   })
   const photos = useQuery({
     queryKey: ['branch-photos', branchId],
-    queryFn: () => apiRequest<{ items: BranchPhoto[] }>(`/v1/branches/${branchId}/photos`, { token }),
-    enabled: Boolean(token && branchId),
+    queryFn: ({ signal }) => apiRequest<{ items: BranchPhoto[] }>(`/v1/branches/${branchId}/photos`, { token, signal }),
+    enabled: Boolean(token && branchActive && profile.data?.active),
   })
+  const status: CoworkingState = !branchActive ? 'closed'
+    : profile.isError ? 'unavailable'
+    : !profile.data || (profile.isFetching && !profile.isFetchedAfterMount) ? 'loading'
+    : !profile.data.active ? 'closed'
+    : !profile.data.offers_coworking ? 'disabled'
+    : !profile.data.ready ? 'incomplete'
+    : 'ready'
 
-  useEffect(() => {
-    const b = branch.data
-    if (!b) return
-    setOffers(Boolean(b.offers_coworking))
-    setChairCount(b.chair_count ?? 0)
-    setCabinetCount(b.cabinet_count ?? 0)
-    setFacilities(b.facilities ?? {})
-    setFacilitiesOther(b.facilities_other ?? '')
-    setConsumables({
-      materials: Boolean(b.consumables?.materials),
-      towels: Boolean(b.consumables?.towels),
-      collars: Boolean(b.consumables?.collars),
-      gloves: Boolean(b.consumables?.gloves),
-      capes: Boolean(b.consumables?.capes),
-      dye: Boolean(b.consumables?.dye),
-      custom: b.consumables?.custom ?? [],
-    })
-  }, [branch.data])
+  return (
+    <>
+      <section className="card stack" data-testid="coworking-branch">
+        <h2>Коворкинг филиала</h2>
+        {status === 'unavailable' ? (
+          <RetryState message={PROFILE_STATUS.unavailable} retry={() => void profile.refetch()} busy={profile.isFetching} />
+        ) : (
+          <p className="muted" role="status">{PROFILE_STATUS[status]}</p>
+        )}
+        {status !== 'loading' && branchActive && !profile.isError && profile.data?.active && (
+          <CoworkingBranchProfile profile={profile.data} photos={photos} branchId={branchId} token={token} />
+        )}
+      </section>
+      <ChairManagement orgId={orgId} branchId={branchId} token={token} profileStatus={status} />
+    </>
+  )
+}
+
+function CoworkingBranchProfile({
+  profile, photos, branchId, token,
+}: {
+  profile: BranchCoworking
+  photos: UseQueryResult<{ items: BranchPhoto[] }>
+  branchId: string
+  token: string | null
+}) {
+  const qc = useQueryClient()
+  const [error, setError] = useState<string | null>(null)
+  const [offers, setOffers] = useState(profile.offers_coworking)
+  const [chairCount, setChairCount] = useState(profile.chair_count)
+  const [cabinetCount, setCabinetCount] = useState(profile.cabinet_count)
+  const [facilities, setFacilities] = useState(profile.branch.facilities ?? {})
+  const [facilitiesOther, setFacilitiesOther] = useState(profile.branch.facilities_other ?? '')
+  const [consumables, setConsumables] = useState<ConsumablesForm>({
+    materials: Boolean(profile.branch.consumables?.materials),
+    towels: Boolean(profile.branch.consumables?.towels),
+    collars: Boolean(profile.branch.consumables?.collars),
+    gloves: Boolean(profile.branch.consumables?.gloves),
+    capes: Boolean(profile.branch.consumables?.capes),
+    dye: Boolean(profile.branch.consumables?.dye),
+    custom: profile.branch.consumables?.custom ?? [],
+  })
+  const [customItem, setCustomItem] = useState('')
+  const [photoDraft, setPhotoDraft] = useState<string | null>(null)
+  const gallery = photos.data?.items ?? []
+  const cover = profile.branch.photo_media_id
 
   const save = useMutation({
     mutationFn: () =>
@@ -181,49 +305,48 @@ function CoworkingBranchProfile({ branchId, token }: { branchId?: string; token?
       }),
     onSuccess: async () => {
       setError(null)
-      toast.success('Коворкинг сохранён')
-      await qc.invalidateQueries({ queryKey: ['branch-coworking', branchId] })
-      await qc.invalidateQueries({ queryKey: ['orgs-mine'] })
+      toast.success('Профиль коворкинга сохранён')
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ['branch-coworking', branchId] }),
+        qc.invalidateQueries({ queryKey: ['chair-marketplace'] }),
+      ])
     },
-    onError: (e) => setError(formatUserError(e, 'Не удалось сохранить коворкинг')),
+    onError: (e) => {
+      setError(formatUserError(e, 'Не удалось сохранить коворкинг'))
+      void qc.invalidateQueries({ queryKey: ['branch-coworking', branchId] })
+    },
   })
 
-  async function attachPhoto(mediaId: string | null) {
-    if (!mediaId || !branchId) {
-      setPhotoDraft(null)
-      return
-    }
-    try {
-      await apiRequest(`/v1/branches/${branchId}/photos`, {
+  const attachPhoto = useMutation({
+    mutationFn: (mediaId: string) =>
+      apiRequest(`/v1/branches/${branchId}/photos`, {
+        method: 'POST',
         token,
-        body: { media_id: mediaId, sort_order: photos.data?.items.length ?? 0 },
-      })
+        body: { media_id: mediaId, sort_order: gallery.length },
+      }),
+    onSuccess: async () => {
+      setError(null)
       setPhotoDraft(null)
       toast.success('Фото добавлено')
-      await qc.invalidateQueries({ queryKey: ['branch-photos', branchId] })
-    } catch (e) {
-      setError(formatUserError(e, 'Не удалось загрузить фото'))
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ['branch-photos', branchId] }),
+        qc.invalidateQueries({ queryKey: ['branch-coworking', branchId] }),
+        qc.invalidateQueries({ queryKey: ['chair-marketplace'] }),
+      ])
+    },
+    onError: (e) => {
+      setError(formatUserError(e, 'Не удалось добавить фото филиала'))
       setPhotoDraft(null)
-    }
-  }
-
-  if (!branchId) {
-    return (
-      <section className="card stack">
-        <h2>Коворкинг филиала</h2>
-        <p className="muted">Сначала создайте филиал в «Настройки → Мои салоны».</p>
-      </section>
-    )
-  }
+    },
+  })
 
   return (
-    <section className="card stack" data-testid="coworking-branch">
-      <h2>Коворкинг филиала</h2>
-      <p className="muted">Обязательно для сдачи места: фото, состав помещения, число кресел/кабинетов и расходники.</p>
+    <>
+      <p className="muted">Для публикации укажите количество мест, состав помещения и добавьте фото филиала. Расходники можно указать при наличии.</p>
       {error && <ErrorBanner error={error} />}
       <label className="field-check">
         <input type="checkbox" checked={offers} onChange={(e) => setOffers(e.target.checked)} />
-        <span>Сдаю место в коворкинг</span>
+        <span>Включить коворкинг для филиала</span>
       </label>
       {offers ? (
         <>
@@ -317,49 +440,68 @@ function CoworkingBranchProfile({ branchId, token }: { branchId?: string; token?
           </fieldset>
           <div className="stack-sm">
             <p className="label-text">Фото филиала</p>
+            {photos.isError && (
+              <RetryState message="Не удалось загрузить фото филиала" retry={() => void photos.refetch()} busy={photos.isFetching} />
+            )}
             <div className="row gap wrap">
-              {(photos.data?.items ?? []).map((p) => (
+              {cover && !gallery.some((p) => p.media_id === cover) && (
+                <MediaImage mediaId={cover} token={token} alt="Филиал" className="portfolio-thumb" />
+              )}
+              {gallery.map((p) => (
                 <MediaImage key={p.id} mediaId={p.media_id} token={token} alt="Филиал" className="portfolio-thumb" />
               ))}
             </div>
             <MediaDropzone
               purpose="salon"
               value={photoDraft}
+              disabled={attachPhoto.isPending || photos.isPending || photos.isError}
               onChange={(id) => {
                 setPhotoDraft(id)
-                void attachPhoto(id)
+                if (id) attachPhoto.mutate(id)
               }}
               label="Добавить фото филиала"
             />
           </div>
         </>
       ) : null}
-      <button className="btn btn-primary" type="button" disabled={save.isPending} onClick={() => save.mutate()}>
-        Сохранить коворкинг
+      <button className="btn btn-primary" type="button" disabled={save.isPending || attachPhoto.isPending} onClick={() => save.mutate()}>
+        Сохранить профиль
       </button>
-    </section>
+    </>
   )
 }
 
-function ChairManagement({ orgId, branchId, token }: { orgId?: string; branchId?: string; token?: string | null }) {
+function ChairManagement({ orgId, branchId, token, profileStatus }: BranchSettingsProps & { profileStatus: CoworkingState }) {
   const qc = useQueryClient()
   const [name, setName] = useState('Место 1')
   const [note, setNote] = useState('')
-  const [listed, setListed] = useState(true)
+  const [listed, setListed] = useState(false)
   const [spaceKind, setSpaceKind] = useState<SpaceKind>('chair')
   const [photoId, setPhotoId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   const chairs = useQuery({
     queryKey: ['org-chairs', orgId],
-    queryFn: () => apiRequest<{ items: SalonChair[] }>(`/v1/chairs?organization_id=${orgId}`, { token }),
-    enabled: Boolean(token && orgId),
+    queryFn: ({ signal }) => apiRequest<{ items: SalonChair[] }>(`/v1/chairs?organization_id=${orgId}`, { token, signal }),
+    enabled: Boolean(token),
   })
   const leases = useQuery({
     queryKey: ['org-leases', orgId],
-    queryFn: () => apiRequest<{ items: ChairLease[] }>(`/v1/chair-leases?organization_id=${orgId}`, { token }),
-    enabled: Boolean(token && orgId),
+    queryFn: ({ signal }) => apiRequest<{ items: ChairLease[] }>(`/v1/chair-leases?organization_id=${orgId}`, { token, signal }),
+    enabled: Boolean(token),
   })
+  const branchChairs = chairs.data?.items?.filter((item) => item.branch_id === branchId) ?? []
+  const branchLeases = leases.data?.items?.filter((item) => item.chair?.branch_id === branchId) ?? []
+  const canPublish = profileStatus === 'ready'
+  const branchIsActive = canPublish || profileStatus === 'disabled' || profileStatus === 'incomplete'
+
+  function refreshChairs() {
+    return Promise.all([
+      qc.invalidateQueries({ queryKey: ['org-chairs', orgId] }),
+      qc.invalidateQueries({ queryKey: ['chair-marketplace'] }),
+    ])
+  }
+
   const create = useMutation({
     mutationFn: () => apiRequest('/v1/chairs', {
       method: 'POST',
@@ -375,13 +517,17 @@ function ChairManagement({ orgId, branchId, token }: { orgId?: string; branchId?
         photo_media_ids: photoId ? [photoId] : [],
       },
     }),
-    onSuccess: () => {
+    onSuccess: async () => {
       setError(null)
-      toast.success('Место создано')
+      toast.success(listed ? 'Предложение опубликовано' : 'Рабочее место создано без публикации')
       setPhotoId(null)
-      void qc.invalidateQueries({ queryKey: ['org-chairs'] })
+      setListed(false)
+      await refreshChairs()
     },
-    onError: (e) => setError(formatUserError(e, 'Не удалось создать место')),
+    onError: (e) => {
+      setError(formatUserError(e, 'Не удалось создать место'))
+      void qc.invalidateQueries({ queryKey: ['branch-coworking', branchId] })
+    },
   })
   const approve = useMutation({
     mutationFn: (id: string) => apiRequest(`/v1/chair-leases/${id}/approve`, { method: 'POST', token }),
@@ -410,104 +556,131 @@ function ChairManagement({ orgId, branchId, token }: { orgId?: string; branchId?
     },
     onError: (e) => setError(formatUserError(e, 'Не удалось отменить аренду')),
   })
-  const toggleListed = useMutation({
-    mutationFn: ({ id, listed_for_rent }: { id: string; listed_for_rent: boolean }) =>
+  const update = useMutation({
+    mutationFn: ({ id, ...body }: { id: string; listed_for_rent?: boolean; photo_media_ids?: string[] }) =>
       apiRequest(`/v1/chairs/${id}`, {
         method: 'PATCH',
         token,
-        body: { listed_for_rent },
+        body,
       }),
-    onSuccess: () => {
+    onSuccess: async (_, change) => {
       setError(null)
-      toast.success('Публикация обновлена')
-      void qc.invalidateQueries({ queryKey: ['org-chairs'] })
+      toast.success(change.photo_media_ids ? 'Фото добавлено' : 'Публикация обновлена')
+      await refreshChairs()
     },
-    onError: (e) => setError(formatUserError(e, 'Не удалось изменить публикацию')),
+    onError: (e) => {
+      setError(formatUserError(e, 'Не удалось обновить рабочее место'))
+      void qc.invalidateQueries({ queryKey: ['branch-coworking', branchId] })
+    },
   })
-
-  if (!orgId) return null
-  if (!branchId) {
-    return (
-      <section className="card stack" data-testid="chair-admin-missing-branch">
-        <h2>Места и кабинеты</h2>
-        <p className="muted">Сначала создайте филиал в «Настройки → Мои салоны», затем управляйте местами здесь.</p>
-      </section>
-    )
-  }
+  const leasePending = approve.isPending || reject.isPending || cancelLease.isPending
 
   return (
     <>
       <section className="card stack" data-testid="chair-admin">
         <h2>Места и кабинеты</h2>
-        <p className="muted">Место = кресло. После аренды мастер закрепляется за выбранным местом.</p>
+        <p className="muted">Внешние мастера видят только опубликованные предложения активного филиала с готовым профилем коворкинга.</p>
         {error && <ErrorBanner error={error} />}
-        <div className="field">
-          <label htmlFor="chair-name">Название</label>
-          <input id="chair-name" value={name} onChange={(e) => setName(e.target.value)} />
-        </div>
-        <fieldset className="stack-sm">
-          <legend className="label-text">Тип</legend>
-          <div className="segmented" role="radiogroup" aria-label="Тип места">
-            <label className={spaceKind === 'chair' ? 'is-active' : ''}>
-              <input type="radio" checked={spaceKind === 'chair'} onChange={() => setSpaceKind('chair')} />
-              Место
-            </label>
-            <label className={spaceKind === 'cabinet' ? 'is-active' : ''}>
-              <input type="radio" checked={spaceKind === 'cabinet'} onChange={() => setSpaceKind('cabinet')} />
-              Кабинет
-            </label>
-          </div>
-        </fieldset>
-        <div className="field">
-          <label htmlFor="chair-note">Условия аренды</label>
-          <input id="chair-note" value={note} onChange={(e) => setNote(e.target.value)} />
-        </div>
-        <MediaDropzone
-          purpose="salon"
-          value={photoId}
-          onChange={(id) => setPhotoId(id)}
-          label="Фото рабочего места"
-        />
-        <label className="field-check">
-          <input type="checkbox" checked={listed} onChange={(e) => setListed(e.target.checked)} />
-          <span>Открыть для аренды</span>
-        </label>
-        <button className="btn btn-primary" type="button" data-testid="create-chair" disabled={create.isPending} onClick={() => create.mutate()}>
-          Создать
-        </button>
-        {(chairs.data?.items ?? []).map((c) => (
-          <article key={c.id} className="card stack" data-testid="org-chair">
-            <strong>{c.name}</strong>
-            <p className="muted">
-              {SPACE_KIND_LABELS[c.space_kind || 'chair']} · {c.listed_for_rent ? 'В витрине' : 'Не публикуется'}
-            </p>
-            {c.photo_media_ids?.[0] ? (
-              <MediaImage mediaId={c.photo_media_ids[0]} token={token} alt={c.name} className="portfolio-thumb" />
-            ) : null}
+        {branchIsActive && (
+          <>
+            <div className="field">
+              <label htmlFor="chair-name">Название *</label>
+              <input id="chair-name" value={name} onChange={(e) => setName(e.target.value)} />
+            </div>
+            <fieldset className="stack-sm">
+              <legend className="label-text">Тип</legend>
+              <div className="segmented">
+                <label className={spaceKind === 'chair' ? 'is-active' : ''}>
+                  <input type="radio" name="space-kind" checked={spaceKind === 'chair'} onChange={() => setSpaceKind('chair')} />
+                  Место
+                </label>
+                <label className={spaceKind === 'cabinet' ? 'is-active' : ''}>
+                  <input type="radio" name="space-kind" checked={spaceKind === 'cabinet'} onChange={() => setSpaceKind('cabinet')} />
+                  Кабинет
+                </label>
+              </div>
+            </fieldset>
+            <div className="field">
+              <label htmlFor="chair-note">Условия аренды</label>
+              <input id="chair-note" value={note} onChange={(e) => setNote(e.target.value)} />
+            </div>
+            <MediaDropzone purpose="salon" value={photoId} onChange={setPhotoId} label="Фото рабочего места" disabled={create.isPending} />
             <label className="field-check">
-              <input
-                type="checkbox"
-                data-testid="chair-listed-toggle"
-                checked={Boolean(c.listed_for_rent)}
-                disabled={toggleListed.isPending}
-                onChange={(e) => toggleListed.mutate({ id: c.id, listed_for_rent: e.target.checked })}
-              />
-              <span>Публиковать в витрине</span>
+              <input type="checkbox" checked={listed} disabled={create.isPending || (!canPublish && !listed)} onChange={(e) => setListed(e.target.checked)} />
+              <span>Опубликовать в витрине при создании</span>
             </label>
-          </article>
-        ))}
+            {listed && !photoId && <p className="muted">Добавьте фото рабочего места для публикации.</p>}
+            <button
+              className="btn btn-primary" type="button" data-testid="create-chair"
+              disabled={create.isPending || !name.trim() || (listed && (!canPublish || !photoId))}
+              onClick={() => create.mutate()}
+            >
+              {listed ? 'Создать и опубликовать' : 'Создать без публикации'}
+            </button>
+          </>
+        )}
+        {chairs.isPending && <div className="state-box" role="status">Загружаем рабочие места…</div>}
+        {chairs.isError && (
+          <RetryState message="Не удалось загрузить рабочие места" retry={() => void chairs.refetch()} busy={chairs.isFetching} />
+        )}
+        {chairs.isSuccess && branchChairs.length === 0 && <p className="muted">В этом филиале пока нет рабочих мест.</p>}
+        {chairs.isSuccess && branchChairs.map((c) => {
+          const active = c.status === 'active'
+          const visible = active && c.listed_for_rent && canPublish
+          const photo = c.photo_media_ids?.[0]
+          const listingStatus = !active ? 'Неактивно'
+            : !c.listed_for_rent ? 'Не опубликовано'
+            : visible ? 'В витрине'
+            : profileStatus === 'loading' || profileStatus === 'unavailable' ? 'Видимость не проверена'
+            : 'Скрыто из витрины'
+          return (
+            <article key={c.id} className="card stack" data-testid="org-chair">
+              <div className="row gap wrap">
+                <strong>{c.name}</strong>
+                <span className={`badge ${visible ? 'badge-success' : 'badge-cancelled'}`}>{listingStatus}</span>
+              </div>
+              <p className="muted">{SPACE_KIND_LABELS[c.space_kind || 'chair']}</p>
+              {photo ? (
+                <MediaImage mediaId={photo} token={token} alt={c.name} className="portfolio-thumb" />
+              ) : active && branchIsActive && (!c.listed_for_rent || canPublish) ? (
+                <MediaDropzone
+                  purpose="salon"
+                  value={null}
+                  disabled={update.isPending}
+                  onChange={(id) => { if (id) update.mutate({ id: c.id, photo_media_ids: [id] }) }}
+                  label="Добавить фото рабочего места"
+                />
+              ) : null}
+              <label className="field-check">
+                <input
+                  type="checkbox"
+                  data-testid="chair-listed-toggle"
+                  checked={c.listed_for_rent}
+                  disabled={update.isPending || (!c.listed_for_rent && (!active || !canPublish || !photo))}
+                  onChange={(e) => update.mutate({ id: c.id, listed_for_rent: e.target.checked })}
+                />
+                <span>Публиковать в витрине</span>
+              </label>
+            </article>
+          )
+        })}
       </section>
       <section className="card stack">
         <h2>Запросы аренды</h2>
-        {(leases.data?.items ?? []).map((l) => (
+        {leases.isPending && <div className="state-box" role="status">Загружаем запросы…</div>}
+        {leases.isError && (
+          <RetryState message="Не удалось загрузить запросы аренды" retry={() => void leases.refetch()} busy={leases.isFetching} />
+        )}
+        {leases.isSuccess && branchLeases.length === 0 && <p className="muted">Запросов для этого филиала пока нет.</p>}
+        {leases.isSuccess && branchLeases.map((l) => (
           <article key={l.id} className="card stack" data-testid="lease-request">
             <strong>{l.chair?.name || 'Место'}</strong>
             <p>{LEASE_LABELS[l.status] || l.status}</p>
             {l.renter_user_id && <p className="muted">Арендатор: {l.renter_user_id}</p>}
             {l.status === 'requested' && (
               <div className="row">
-                <button className="btn btn-primary" type="button" data-testid="approve-lease" onClick={() => approve.mutate(l.id)}>Подтвердить</button>
-                <button className="btn" type="button" onClick={() => reject.mutate(l.id)}>Отклонить</button>
+                <button className="btn btn-primary" type="button" data-testid="approve-lease" disabled={leasePending} onClick={() => approve.mutate(l.id)}>Подтвердить</button>
+                <button className="btn" type="button" disabled={leasePending} onClick={() => reject.mutate(l.id)}>Отклонить</button>
               </div>
             )}
             {(l.status === 'requested' || l.status === 'active') && (
@@ -515,7 +688,7 @@ function ChairManagement({ orgId, branchId, token }: { orgId?: string; branchId?
                 className="btn"
                 type="button"
                 data-testid="owner-cancel-lease"
-                disabled={cancelLease.isPending}
+                disabled={leasePending}
                 onClick={() => cancelLease.mutate(l.id)}
               >
                 Отменить

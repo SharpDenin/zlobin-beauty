@@ -8,6 +8,9 @@ import { resolveServiceTimezone } from '@/shared/lib/service-timezone'
 import { supplierOrderLabel } from '@/shared/lib/status'
 import { datetimeLocalToIso, formatLocalInTimezone, ymdInTimezone } from '@/shared/lib/time'
 import { BrandLogo } from '@/shared/ui/BrandLogo'
+import { inventoryPath, newIdempotencyKey } from '@/shared/lib/commerce'
+import { unitLabel } from '@/shared/lib/labels'
+import type { DirectOrderItem, OrderLine, SupplierBatch } from './direct-order'
 
 export function matchesStockSearch(query: string, ...fields: Array<string | null | undefined>) {
   const normalize = (value: string) => value.toLocaleLowerCase('ru').replace(/(\d),(\d)/g, '$1.$2').replaceAll('ё', 'е')
@@ -20,10 +23,13 @@ export function orderNextStep(status: string) {
     case 'new':
     case 'submitted': return 'Дождитесь подтверждения поставщика.'
     case 'confirmed':
+    case 'processing':
+    case 'ready_for_dispatch':
     case 'picking': return 'Поставщик готовит заказ.'
     case 'in_transit':
     case 'in_delivery': return 'Ожидайте доставку.'
     case 'delivered':
+    case 'completed':
     case 'accepted_partial': return 'Проверьте позиции и отметьте приёмку.'
     case 'accepted_full': return 'Заказ принят полностью.'
     case 'cancelled': return 'Заказ отменён.'
@@ -33,7 +39,8 @@ export function orderNextStep(status: string) {
 
 const rubles = new Intl.NumberFormat('ru-RU', { style: 'currency', currency: 'RUB', minimumFractionDigits: 0 })
 
-export function MobileStockOrder({ token, orgId, buyerName, branches, locationId, locationName, suppliers, initialSearch, onBack }: {
+export function MobileStockOrder({ token, orgId, buyerName, branches, locationId, locationName, suppliers, initialSearch, onBack,
+  batch, unmatched, step, next }: {
   token: string | null
   orgId: string
   buyerName: string
@@ -43,11 +50,15 @@ export function MobileStockOrder({ token, orgId, buyerName, branches, locationId
   suppliers: SupplierCard[]
   initialSearch: string
   onBack: () => void
+  batch?: SupplierBatch
+  unmatched?: DirectOrderItem[]
+  step?: string
+  next?: { name: string; proceed: () => void }
 }) {
   const qc = useQueryClient()
-  const [supplier, setSupplier] = useState('')
+  const [supplier, setSupplier] = useState(batch?.supplier.id ?? '')
   const [q, setQ] = useState(initialSearch)
-  const [lines, setLines] = useState<Array<{ product: CommerceProduct; qty: string }>>([])
+  const [lines, setLines] = useState<OrderLine[]>(batch?.lines ?? [])
   const [comment, setComment] = useState('')
   const [destinationId, setDestinationId] = useState('')
   const [desiredDate, setDesiredDate] = useState('')
@@ -79,25 +90,30 @@ export function MobileStockOrder({ token, orgId, buyerName, branches, locationId
         items: lines.map((row) => ({ product_id: row.product.id, qty: Number(row.qty) })),
       }
       const payload = JSON.stringify(body)
-      if (attempt.current?.payload !== payload) attempt.current = { payload, key: crypto.randomUUID() }
+      if (attempt.current?.payload !== payload) attempt.current = { payload, key: newIdempotencyKey() }
       return apiRequest<SupplierOrder>('/v1/commerce/supplier-orders', { token, body, idempotencyKey: attempt.current.key })
     },
-    onSuccess: () => { void qc.invalidateQueries({ queryKey: ['commerce-supplier-orders'] }) },
+    onSuccess: () => {
+      for (const key of ['commerce-supplier-orders', 'me-inventory', 'me-inventory-receipts', 'commerce-stock', 'repeat-options']) {
+        void qc.invalidateQueries({ queryKey: [key] })
+      }
+    },
   })
   useEffect(() => { window.scrollTo(0, 0) }, [send.isSuccess])
   const offers = (catalog.data?.items ?? []).filter((p) => p.published && p.for_sale && p.organization_id === supplier
     && matchesStockSearch(q, p.name, p.brand, p.sku, p.volume_label))
   const total = lines.reduce((sum, line) => sum + Math.round((Number(line.qty) || 0) * line.product.price_minor), 0)
-  const canSend = Boolean(supplier && locationId && lines.length && lines.every((line) => Number(line.qty) > 0)
+  const canSend = Boolean(supplier && locationId && lines.length && lines.every((line) =>
+    line.product.organization_id === supplier && Number.isFinite(Number(line.qty)) && Number(line.qty) > 0)
     && (!destinationId || destination) && (!desiredDate || desiredDate >= earliestDate) && !send.isPending)
   const status = send.data?.status
-  const next = status ? orderNextStep(status) : null
+  const nextStep = status ? orderNextStep(status) : null
 
   return (
     <main className="saloni-mobile-screen" aria-labelledby="saloni-order-title">
       <header className="saloni-mobile-bar">
         <button type="button" className="saloni-control" onClick={onBack} disabled={send.isPending}>← К складу</button>
-        <BrandLogo size="sm" />
+        <Link to="/" className="home-logo" aria-label="На главную"><BrandLogo size="sm" /></Link>
       </header>
       {send.data ? (
         <div className="saloni-mobile-body">
@@ -107,9 +123,10 @@ export function MobileStockOrder({ token, orgId, buyerName, branches, locationId
             {destination && <p>Получение: {[destination.name, destination.address_line].filter(Boolean).join(' · ')}</p>}
             {send.data.desired_at && <p>Желаемая дата: {formatLocalInTimezone(send.data.desired_at, timezone, { dateStyle: 'long' })}</p>}
             {send.data.payment_method && <p>Оплата: {paymentMethodLabel(send.data.payment_method)}</p>}
-            {next && <p>{next}</p>}
+            {nextStep && <p>{nextStep}</p>}
           </section>
-          <Link className="saloni-control saloni-control--primary" to={`/cosmetics/orders?highlight=${encodeURIComponent(send.data.id)}`}>Открыть заказ</Link>
+          {next && <button className="saloni-control saloni-control--primary" type="button" onClick={next.proceed}>Следующий поставщик · {next.name}</button>}
+          <Link className="saloni-control" replace={!next} to={inventoryPath(`/cosmetics/orders?highlight=${encodeURIComponent(send.data.id)}`, orgId)}>Открыть заказ</Link>
         </div>
       ) : (
         <>
@@ -119,13 +136,23 @@ export function MobileStockOrder({ token, orgId, buyerName, branches, locationId
           }}>
             <h1 id="saloni-order-title">Новый заказ</h1>
             <p className="saloni-meta">Заказчик: {buyerName} · Склад: {locationName}</p>
+            {step && <p role="status">{step}</p>}
+            {!!unmatched?.length && <section className="saloni-summary">
+              <h2>Подберите вручную</h2>
+              <p>Эти позиции не добавлены. Проверьте оттенок и единицы измерения.</p>
+              {unmatched.map((item, index) => <button key={index} className="saloni-control" type="button"
+                onClick={() => setQ(item.name)} disabled={send.isPending}>
+                Найти {item.name} · {item.qty} {item.unit ? unitLabel(item.unit) : ''}
+              </button>)}
+            </section>}
             <fieldset className="saloni-stack saloni-order-fields" disabled={send.isPending}>
               <label htmlFor="saloni-order-supplier">Поставщик *</label>
-              <select id="saloni-order-supplier" className="saloni-input" required value={supplier}
+              <select id="saloni-order-supplier" className="saloni-input" required value={supplier} disabled={Boolean(batch)}
                 onChange={(event) => { setSupplier(event.target.value); setLines([]); send.reset() }}>
                 <option value="">Выберите поставщика</option>
                 {suppliers.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
               </select>
+              {!suppliers.length && <p role="status">Нет доступных поставщиков.</p>}
               <label htmlFor="saloni-order-search">Поиск товаров</label>
               <input id="saloni-order-search" className="saloni-input" type="search" value={q}
                 placeholder="Артикул, оттенок или название" onChange={(event) => setQ(event.target.value)} />
@@ -151,9 +178,9 @@ export function MobileStockOrder({ token, orgId, buyerName, branches, locationId
                   {lines.map(({ product, qty }) => (
                     <div className="saloni-summary" key={product.id}>
                       <div>
-                        <span className="saloni-stack"><strong>{product.name}</strong><span>{rubles.format(product.price_minor / 100)} за ед.</span></span>
+                        <span className="saloni-stack"><strong>{product.name}</strong><span>{rubles.format(product.price_minor / 100)} за {unitLabel(product.unit)}</span></span>
                         <label className="saloni-stack">Количество
-                          <input className="saloni-input saloni-order-qty" type="number" step="0.001" min="0.001" required
+                          <input className="saloni-input saloni-order-qty" type="number" inputMode="decimal" step="0.001" min="0.001" required
                             aria-label={`Количество: ${product.name}`} value={qty}
                             onChange={(event) => setLines((current) => current.map((line) => line.product.id === product.id ? { ...line, qty: event.target.value } : line))} />
                         </label>
@@ -166,12 +193,13 @@ export function MobileStockOrder({ token, orgId, buyerName, branches, locationId
               <label htmlFor="saloni-order-destination">Филиал получения</label>
               <select id="saloni-order-destination" className="saloni-input" value={destinationId}
                 onChange={(event) => setDestinationId(event.target.value)} disabled={pickup.isLoading}>
-                <option value="">Не указывать</option>
+                <option value="">Напрямую у поставщика</option>
                 {pickup.data?.map((branch) => (
                   <option key={branch.id} value={branch.id}>{[branch.name, branch.city, branch.address_line].filter(Boolean).join(' · ')}</option>
                 ))}
               </select>
               {destination?.address_line && <p className="saloni-meta">{destination.address_line}</p>}
+              {!destinationId && <p className="saloni-meta">Получение согласуйте с поставщиком. После передачи товара подтвердите приёмку на складе.</p>}
               {pickup.isLoading && <p className="saloni-meta" role="status">Загружаем филиалы получения…</p>}
               {pickup.isError && <p className="saloni-alert" role="alert">Не удалось загрузить филиалы получения.</p>}
               {pickup.isSuccess && !pickup.data.length && <p className="saloni-meta">Нет доступных филиалов получения. Можно оформить заказ на выбранный склад.</p>}

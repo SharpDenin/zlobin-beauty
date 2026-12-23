@@ -307,7 +307,7 @@ test.describe('QA-01 acceptance', () => {
       await page.goto('/supplier/products')
       await expect(page.locator('body')).toContainText(/товар|продукт|каталог|склад/i)
       await page.goto('/knowledge')
-      await expect(page.getByRole('heading', { name: /База знаний|Знания|Knowledge/i }).first()).toBeVisible({
+      await expect(page.getByRole('heading', { name: /Справочник|База знаний|Знания|Knowledge/i }).first()).toBeVisible({
         timeout: 20_000,
       })
       await page.screenshot({ path: path.join(outDir, 'supplier-knowledge.png'), fullPage: true })

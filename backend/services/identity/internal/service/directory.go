@@ -17,7 +17,7 @@ type DirectoryPublicUser struct {
 	Roles       []string
 }
 
-func (s *Service) SearchDirectory(ctx context.Context, q string, limit int) ([]DirectoryPublicUser, error) {
+func (s *Service) SearchDirectory(ctx context.Context, q string, limit int, clientsOnly bool) ([]DirectoryPublicUser, error) {
 	q = strings.TrimSpace(q)
 	if q == "" {
 		return []DirectoryPublicUser{}, nil
@@ -25,7 +25,7 @@ func (s *Service) SearchDirectory(ctx context.Context, q string, limit int) ([]D
 	if limit <= 0 || limit > 10 {
 		limit = 10
 	}
-	items, err := s.store.SearchDirectory(ctx, q, limit)
+	items, err := s.store.SearchDirectory(ctx, q, limit, clientsOnly)
 	if err != nil {
 		return nil, apperr.Internal(err)
 	}

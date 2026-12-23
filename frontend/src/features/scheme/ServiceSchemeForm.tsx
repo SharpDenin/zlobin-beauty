@@ -17,6 +17,12 @@ export type SchemeTemplate = {
   fields: SchemeField[]
 }
 
+export type SchemeDose = { name: string; brand: string; qty: string; unit: string; proportion: string }
+
+export function emptySchemeDose(): SchemeDose {
+  return { name: '', brand: '', qty: '', unit: 'г', proportion: '' }
+}
+
 type Props = {
   appointmentId: string
   accessToken: string | null
@@ -27,12 +33,8 @@ type Props = {
   onTechniqueChange: (value: string) => void
   notes: string
   onNotesChange: (value: string) => void
-  productName: string
-  onProductNameChange: (value: string) => void
-  productQty: string
-  onProductQtyChange: (value: string) => void
-  proportion: string
-  onProportionChange: (value: string) => void
+  doses: SchemeDose[]
+  onDosesChange: (value: SchemeDose[]) => void
 }
 
 export function ServiceSchemeForm({
@@ -45,12 +47,8 @@ export function ServiceSchemeForm({
   onTechniqueChange,
   notes,
   onNotesChange,
-  productName,
-  onProductNameChange,
-  productQty,
-  onProductQtyChange,
-  proportion,
-  onProportionChange,
+  doses,
+  onDosesChange,
 }: Props) {
   const templateQuery = useQuery({
     queryKey: ['scheme-template', appointmentId],
@@ -67,12 +65,16 @@ export function ServiceSchemeForm({
 
   useEffect(() => {
     setValidation({})
-  }, [fieldValues, technique, productName])
+  }, [fieldValues, technique, doses])
 
   const showProductRow = useMemo(
     () => fields.some((f) => f.key === 'dye' || f.key === 'product') || templateQuery.data?.exists === false,
     [fields, templateQuery.data?.exists],
   )
+  const productKey = fields.some((f) => f.key === 'product') ? 'scheme-material' : 'scheme-product'
+  function updateDose(index: number, patch: Partial<SchemeDose>) {
+    onDosesChange(doses.map((dose, i) => i === index ? { ...dose, ...patch } : dose))
+  }
 
   if (templateQuery.isLoading) {
     return <div className="state-box">Загрузка шаблона схемы…</div>
@@ -133,38 +135,49 @@ export function ServiceSchemeForm({
       })}
       {showProductRow && (
         <>
-          <div className="field">
-            <label htmlFor="scheme-product">Продукт / материал</label>
-            <input
-              id="scheme-product"
-              value={productName}
-              disabled={disabled}
-              onChange={(e) => onProductNameChange(e.target.value)}
-              placeholder="Majirel 7.1"
-            />
-          </div>
-          <div className="row scheme-form-row">
-            <div className="field" style={{ flex: 1 }}>
-              <label htmlFor="scheme-qty">Количество</label>
-              <input
-                id="scheme-qty"
-                value={productQty}
-                disabled={disabled}
-                onChange={(e) => onProductQtyChange(e.target.value)}
-                placeholder="30"
-              />
-            </div>
-            <div className="field" style={{ flex: 1 }}>
-              <label htmlFor="scheme-proportion">Пропорция</label>
-              <input
-                id="scheme-proportion"
-                value={proportion}
-                disabled={disabled}
-                onChange={(e) => onProportionChange(e.target.value)}
-                placeholder="1:1.5"
-              />
-            </div>
-          </div>
+          {doses.map((dose, index) => {
+            const suffix = index ? `-${index + 1}` : ''
+            return (
+              <div key={index} className="stack-sm" role="group" aria-label={`Дозировка ${index + 1}`}>
+                {doses.length > 1 && <div className="row between">
+                  <strong>Дозировка {index + 1}</strong>
+                  <button type="button" className="btn btn-ghost" disabled={disabled}
+                    onClick={() => onDosesChange(doses.filter((_, i) => i !== index))}>Убрать</button>
+                </div>}
+                <div className="field">
+                  <label htmlFor={productKey + suffix}>Продукт / материал</label>
+                  <input id={productKey + suffix} disabled={disabled} value={dose.name} placeholder="Название, артикул или оттенок"
+                    onChange={e => updateDose(index, { name: e.target.value })} />
+                </div>
+                <div className="field">
+                  <label htmlFor={'scheme-brand' + suffix}>Бренд</label>
+                  <input id={'scheme-brand' + suffix} disabled={disabled} value={dose.brand} placeholder="Например, EPICA Professional"
+                    onChange={e => updateDose(index, { brand: e.target.value })} />
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8 }}>
+                  <div className="field">
+                    <label htmlFor={'scheme-qty' + suffix}>Количество</label>
+                    <input id={'scheme-qty' + suffix} disabled={disabled} value={dose.qty} placeholder="30" inputMode="decimal"
+                      onChange={e => updateDose(index, { qty: e.target.value })} />
+                  </div>
+                  <div className="field">
+                    <label htmlFor={'scheme-unit' + suffix}>Единица</label>
+                    <select id={'scheme-unit' + suffix} disabled={disabled} value={dose.unit}
+                      onChange={e => updateDose(index, { unit: e.target.value })}>
+                      <option>г</option><option>мл</option><option>шт</option>
+                    </select>
+                  </div>
+                  <div className="field">
+                    <label htmlFor={'scheme-proportion' + suffix}>Пропорция</label>
+                    <input id={'scheme-proportion' + suffix} disabled={disabled} value={dose.proportion} placeholder="1:1.5"
+                      onChange={e => updateDose(index, { proportion: e.target.value })} />
+                  </div>
+                </div>
+              </div>
+            )
+          })}
+          <button type="button" className="btn btn-secondary" disabled={disabled}
+            onClick={() => onDosesChange([...doses, emptySchemeDose()])}>Добавить дозировку</button>
         </>
       )}
       <div className="field">

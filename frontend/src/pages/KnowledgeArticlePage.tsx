@@ -1,12 +1,14 @@
-import { Link, useParams, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { apiRequest } from '@/shared/api/client'
-import { hasMasterAccess, hasSupplierAccess, useAuth } from '@/features/auth/AuthProvider'
+import { ApiError, apiRequest } from '@/shared/api/client'
+import { hasMasterAccess, hasSalonAdmin, hasSupplierAccess, useAuth } from '@/features/auth/AuthProvider'
+import { shadeFor, sheetForArticle, shadeUsage } from '@/features/knowledge/palette'
+import '@/features/knowledge/palette.css'
 import { formatMoney } from '@/shared/lib/money'
 import { productStateLabel, statusBadgeClass } from '@/shared/lib/status'
 import { MediaImage } from '@/shared/ui/MediaImage'
 import { RichDocRenderer } from '@/shared/ui/RichDocRenderer'
-import { articleAudienceBadges, clientVisibleProducts, knowledgeSectionToneClass, productAudienceLabel } from '@/pages/knowledge-helpers'
+import { articleAudienceBadges, clientVisibleProducts, knowledgeSectionToneClass, loadLinkedProducts, productAudienceLabel } from '@/pages/knowledge-helpers'
 import '@/features/knowledge/knowledge-tones.css'
 import { KnowledgeCard, KnowledgeCardSkeleton } from '@/features/knowledge/KnowledgeCard'
 import type { KnowledgeArticle, KnowledgeListResponse } from '@/features/knowledge/types'
@@ -14,6 +16,8 @@ import { ErrorBanner } from '@/shared/ui/ErrorBanner'
 
 type RelatedProduct = {
   id: string
+  sku?: string
+  organization_id?: string
   name: string
   brand: string
   price_minor: number
@@ -40,8 +44,9 @@ export function KnowledgeArticlePage() {
   const [params] = useSearchParams()
   const { accessToken, user } = useAuth()
   const qc = useQueryClient()
-  const professional = hasMasterAccess(user)
+  const { state } = useLocation()
   const supplier = hasSupplierAccess(user)
+  const professional = hasMasterAccess(user) || hasSalonAdmin(user) || supplier || Boolean(user?.roles.includes('supplier_rep'))
 
   const query = useQuery({
     queryKey: ['knowledge', id],
@@ -50,30 +55,31 @@ export function KnowledgeArticlePage() {
     staleTime: 60_000,
   })
 
-  const productIds = query.data?.product_ids?.length
-    ? query.data.product_ids
-    : query.data?.product_id
-      ? [query.data.product_id]
-      : []
+  const productIds = [...new Set([query.data?.product_id, ...(query.data?.product_ids ?? [])].filter((pid): pid is string => Boolean(pid)))]
+  const brand = query.data?.brand?.trim() ?? ''
+  const sku = query.data && sheetForArticle(query.data).sku?.trim()
+  const hasProduct = Boolean(productIds.length || (brand && sku))
 
   const related = useQuery({
-    queryKey: ['knowledge-related-products', id, productIds.join(',')],
-    queryFn: async () => {
-      const items: RelatedProduct[] = []
-      for (const pid of productIds.slice(0, 8)) {
-        try {
-          const p = await apiRequest<RelatedProduct>(
-            professional ? `/v1/commerce/products/${pid}` : `/v1/commerce/shop/products/${pid}`,
-            { token: accessToken },
-          )
-          items.push(p)
-        } catch {
-          /* skip unpublished / invisible */
-        }
+    queryKey: ['knowledge-related-products', id, productIds.join(','), brand, sku, professional],
+    queryFn: async ({ signal }) => {
+      if (!productIds.length && sku && brand) {
+        const qs = new URLSearchParams({ q: sku, brand, limit: '100' })
+        const res = await apiRequest<{ items: RelatedProduct[] }>(`/v1/commerce/shop/products?${qs}`, { token: accessToken, signal })
+        // Never open the first fuzzy result. Multiple exact offers stay separate.
+        return res.items.filter((p) => p.sku?.trim().toLowerCase() === sku.toLowerCase() &&
+          p.brand?.trim().toLowerCase() === brand.toLowerCase())
       }
-      return items
+      return loadLinkedProducts<RelatedProduct>(productIds, async (pid) => {
+        try {
+          return await apiRequest<RelatedProduct>(`/v1/commerce/shop/products/${pid}`, { token: accessToken, signal })
+        } catch (error) {
+          if (error instanceof ApiError && (error.status === 404 || error.status === 403)) return null
+          throw error
+        }
+      }, signal)
     },
-    enabled: Boolean(accessToken && productIds.length),
+    enabled: Boolean(accessToken && hasProduct),
   })
 
   const relatedArticles = useQuery({
@@ -107,6 +113,8 @@ export function KnowledgeArticlePage() {
     onSettled: () => {
       void qc.invalidateQueries({ queryKey: ['knowledge', id] })
       void qc.invalidateQueries({ queryKey: ['knowledge'] })
+      void qc.invalidateQueries({ queryKey: ['knowledge-palette'] })
+      void qc.invalidateQueries({ queryKey: ['knowledge-fav-sec'] })
     },
   })
 
@@ -138,8 +146,10 @@ export function KnowledgeArticlePage() {
   const reading = a.reading_time_minutes && a.reading_time_minutes > 0
     ? `${a.reading_time_minutes} мин чтения`
     : null
-  const productHref = (pid: string) => professional ? `/cosmetics/products/${pid}` : `/shop/${pid}`
-  const backHref = knowledgeBackHref(a)
+  const productHref = (pid: string) => `/shop/${pid}`
+  const backHref = typeof state?.knowledgeSearch === 'string' ? '/knowledge' + state.knowledgeSearch : knowledgeBackHref(a)
+  const shade = shadeFor(a)
+  const usage = shade ? shadeUsage(a) : []
   const categoryLabel = a.category?.includes(' / ') ? a.category.split(' / ').at(-1) : a.category
   const publishedOn = a.published_at || a.created_at
   const supplierHref = a.author_org_id ? `/knowledge?supplier=${a.author_org_id}` : '/knowledge'
@@ -154,12 +164,29 @@ export function KnowledgeArticlePage() {
         )}
       </div>
       {isPreview && <div className="state-box">Предпросмотр</div>}
-      <div className={`article-cover ${a.category?.includes(' / ') ? 'article-cover--product' : ''}`}>
+      {!shade && <div className={`article-cover ${a.category?.includes(' / ') ? 'article-cover--product' : ''}`}>
         <MediaImage mediaId={a.cover_media_id} token={accessToken} alt={a.title} variant="cover" fallback={(a.category || a.title).slice(0, 2)} />
-      </div>
+      </div>}
       <article className="kb-article-column stack">
         <div className={`stack-sm kb-article-header ${a.category ? knowledgeSectionToneClass(a.category) : ''}`}>
-          <h1>{a.title}</h1>
+          {shade ? (
+            <section className="kb-shade-head">
+              <div><MediaImage mediaId={a.cover_media_id} token={accessToken} alt={a.title} fallback={shade.code} /></div>
+              <div>
+                <span className="muted">{[a.brand, shade.series].filter(Boolean).join(' · ')}</span>
+                <h1>{shade.code}</h1>
+                <strong>{shade.direction}</strong>
+              </div>
+            </section>
+          ) : <h1>{a.title}</h1>}
+          {shade && <p>{a.title}</p>}
+          {relatedProducts.length === 1 && (
+            <Link className="btn btn-primary kb-shop-link" to={productHref(relatedProducts[0].id)}>
+              В магазин · {formatMoney(relatedProducts[0].price_minor)}
+            </Link>
+          )}
+          {related.isError && <ErrorBanner error={related.error} fallbackTitle="Не удалось проверить товар в магазине" />}
+          {hasProduct && related.isSuccess && relatedProducts.length === 0 && <p className="muted">Сейчас товара нет в магазине.</p>}
           <div className="row wrap">
             {articleAudienceBadges(a).map((b) => (
               <span key={b.id} className={`badge ${b.id === 'home' ? 'badge-success' : 'badge-default'}`}>{b.label}</span>
@@ -178,7 +205,7 @@ export function KnowledgeArticlePage() {
             {new Date(publishedOn).toLocaleDateString('ru-RU')}
             {reading ? ` · ${reading}` : ''}
           </p>
-          {relatedProducts.length > 0 && (
+          {relatedProducts.length > 1 && (
             <div className="chip-row">
               {relatedProducts.slice(0, 6).map((p) => (
                 <Link key={p.id} className="chip" to={productHref(p.id)}>{[p.brand, p.name].filter(Boolean).join(' · ')}</Link>
@@ -189,7 +216,18 @@ export function KnowledgeArticlePage() {
             {a.favorite ? 'Убрать из избранного' : 'В избранное'}
           </button>
         </div>
-        <RichDocRenderer content={a.content ?? ''} contentFormat={a.content_format} token={accessToken} />
+        {usage.length > 0 && (
+          <section className="card stack-sm">
+            <h2>Применение</h2>
+            {usage.map((text, i) => <p key={i}>{text}</p>)}
+          </section>
+        )}
+        {shade ? (
+          <details className="card">
+            <summary>Полная инструкция</summary>
+            <RichDocRenderer content={a.content ?? ''} contentFormat={a.content_format} token={accessToken} />
+          </details>
+        ) : <RichDocRenderer content={a.content ?? ''} contentFormat={a.content_format} token={accessToken} />}
       </article>
 
       {relatedProducts.length > 0 && (
@@ -205,7 +243,7 @@ export function KnowledgeArticlePage() {
                 <strong>{p.name}</strong>
                 <span>{formatMoney(p.price_minor)}</span>
                 <span className="muted">{productAudienceLabel(p.audience)}</span>
-                <span className="btn btn-secondary btn-compact">Открыть товар</span>
+                <span className="btn btn-secondary btn-compact">Открыть в магазине</span>
               </Link>
             ))}
           </div>

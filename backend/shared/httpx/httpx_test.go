@@ -1,7 +1,9 @@
 package httpx
 
 import (
+	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -68,6 +70,41 @@ func TestWriteErrorIncludesCodeAndOptionalDetails(t *testing.T) {
 	}
 	if strings.Contains(strings.ToLower(body), "postgres") {
 		t.Fatal("must not leak database text")
+	}
+}
+
+func TestWriteErrorClientDisconnect(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		disconnect bool
+		cause      error
+		status     int
+	}{
+		{"client left", true, context.Canceled, 499},
+		{"downstream cancelled", false, context.Canceled, 500},
+		{"timeout", true, context.DeadlineExceeded, 500},
+		{"unrelated database error", true, errors.New("db error"), 500},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			if tt.disconnect {
+				cancel()
+			}
+			req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/v1/appointments/mine", nil)
+			rec := httptest.NewRecorder()
+			var lines strings.Builder
+			logger := slog.New(slog.NewTextHandler(&lines, nil))
+			AccessLog(logger)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				WriteError(w, r, logger, apperr.Internal(tt.cause))
+			})).ServeHTTP(rec, req)
+			if rec.Code != tt.status || strings.Contains(lines.String(), "level=ERROR") != (tt.status == 500) {
+				t.Fatalf("status=%d logs=%s", rec.Code, lines.String())
+			}
+			if tt.status == 499 && (rec.Body.Len() != 0 || !strings.Contains(lines.String(), "status=499")) {
+				t.Fatalf("body=%s logs=%s", rec.Body.String(), lines.String())
+			}
+		})
 	}
 }
 

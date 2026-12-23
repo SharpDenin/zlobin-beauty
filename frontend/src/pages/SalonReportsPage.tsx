@@ -246,7 +246,7 @@ export function SalonReportsPage() {
             <article className="card"><p className="muted">Записи</p><strong>{report.data.current.completed_count}</strong><p className="muted">{formatDelta(report.data.deltas.completed_count_percent)}</p></article>
             <article className="card"><p className="muted">Средний чек</p><strong>{formatAvgCheck(report.data.current.avg_check_minor)}</strong><p className="muted">{formatDelta(report.data.deltas.avg_check_percent)}</p></article>
             <article className="card"><p className="muted">Загрузка</p><strong>{formatPercent(report.data.current.master_load_percent)}</strong></article>
-            <article className="card"><p className="muted">Отмены / no-show</p><strong>{formatPercent(report.data.current.repeat_visit_percent)}</strong><p className="muted">повторные визиты как индикатор удержания</p></article>
+            <article className="card"><p className="muted">Повторные клиенты</p><strong>{formatPercent(report.data.current.repeat_visit_percent)}</strong><p className="muted">Доля клиентов с двумя и более визитами за период</p></article>
             <article className="card"><p className="muted">Удовлетворённость</p><strong>{formatRating(report.data.current.satisfaction_avg)}</strong><p className="muted">отзывов: {report.data.current.satisfaction_count}</p></article>
           </div>
 

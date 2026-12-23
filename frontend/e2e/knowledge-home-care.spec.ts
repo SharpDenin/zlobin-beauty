@@ -54,7 +54,7 @@ test.describe('knowledge home-care visibility', () => {
     await page.getByRole('button', { name: 'Войти' }).click()
     await expect(page).not.toHaveURL(/\/login/, { timeout: 20_000 })
     await page.goto('/knowledge')
-    await expect(page.getByRole('heading', { name: 'База знаний' })).toBeVisible({ timeout: 15_000 })
+    await expect(page.getByRole('heading', { name: 'Справочник' })).toBeVisible({ timeout: 15_000 })
     await expect(page.getByText(/домашн/i).first()).toBeVisible()
     await expect(page.getByTestId('kb-article').first()).toBeVisible()
     await expect(page.getByText('Инструкция: Majirel', { exact: false })).toHaveCount(0)

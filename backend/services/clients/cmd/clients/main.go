@@ -44,8 +44,13 @@ func main() {
 		os.Exit(1)
 	}
 	st := store.New(pool)
+	bookingURL := os.Getenv("BOOKING_URL")
+	if bookingURL == "" {
+		bookingURL = "http://booking:8080"
+	}
 	api := httpapi.New(service.New(st, os.Getenv("INTERNAL_TOKEN")).
 		WithOrganizations(os.Getenv("ORGANIZATIONS_URL")).
+		WithBooking(bookingURL).
 		WithIdentity(os.Getenv("IDENTITY_URL")).
 		WithCommunications(os.Getenv("COMMUNICATIONS_URL")).
 		WithMarketplace(os.Getenv("MARKETPLACE_URL")), log).

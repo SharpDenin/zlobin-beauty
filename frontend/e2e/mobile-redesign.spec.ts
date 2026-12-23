@@ -1,4 +1,5 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page } from './helpers/mobile-app'
+import { openCalendarControls } from './helpers/calendar'
 
 const client = { id: 'preview-client', email: 'preview@example.test', display_name: 'Анна Смирнова', city: 'Красноярск', roles: ['client'], status: 'active', email_verified: true }
 const master = { id: 'preview-profile', user_id: 'preview-master', display_name: 'Мария Кузнецова', city: 'Красноярск', branch_id: 'preview-branch', specializations: ['Окрашивание'], bio: '' }
@@ -114,7 +115,7 @@ test('calendar and order baseline', async ({ page }, info) => {
 })
 
 test('mobile booking returns to the selected time and sends the guest note', async ({ page }, info) => {
-  test.skip(process.env.SALONIX_BASELINE === '1' || !/^(?:phone|android|iphone)-/.test(info.project.name))
+  test.skip(process.env.SALONIX_BASELINE === '1' || !/^(?:phone|android|samsung|iphone)-/.test(info.project.name))
   const writes = await fixture(page)
   await expect(page.getByRole('heading', { name: 'Выбор времени' })).toBeVisible()
   await expect(page.getByText('ул. Павлова, 46', { exact: false })).toBeVisible()
@@ -127,7 +128,7 @@ test('mobile booking returns to the selected time and sends the guest note', asy
   await expect(slot).toHaveAttribute('aria-pressed', 'true')
   await expect(page.getByText(/Выбрано:/)).toBeVisible()
   if (info.project.name === 'android-390') {
-    await page.screenshot({ path: '../docs/mobile-redesign/booking-after.png', animations: 'disabled' })
+    await page.screenshot({ path: info.outputPath('booking-after.png'), animations: 'disabled' })
   }
   for (const control of [slot, submitTime, page.getByRole('button', { name: 'Назад' })]) {
     const box = await control.boundingBox()
@@ -153,7 +154,7 @@ test('mobile booking returns to the selected time and sends the guest note', asy
 })
 
 test('mobile booking shows actual automatic confirmation', async ({ page }, info) => {
-  test.skip(process.env.SALONIX_BASELINE === '1' || !/^(?:phone|android|iphone)-/.test(info.project.name))
+  test.skip(process.env.SALONIX_BASELINE === '1' || !/^(?:phone|android|samsung|iphone)-/.test(info.project.name))
   await fixture(page, 'confirmed')
   await page.getByTestId('mp-slot').first().click()
   await page.getByRole('button', { name: 'Проверить запись' }).click()
@@ -173,7 +174,7 @@ test('desktop booking keeps the existing layout and automatic slot transition', 
 })
 
 test('mobile fixed sessions only allow booking an available occurrence', async ({ page }, info) => {
-  test.skip(process.env.SALONIX_BASELINE === '1' || !/^(?:android|iphone)-/.test(info.project.name))
+  test.skip(process.env.SALONIX_BASELINE === '1' || !/^(?:android|samsung|iphone)-/.test(info.project.name))
   const writes = await fixture(page, 'confirmed', undefined, false, true)
   await expect(page.getByRole('heading', { name: 'Доступные сеансы' })).toBeVisible()
   await expect(page.getByRole('button', { name: /Мест нет/ })).toBeDisabled()
@@ -186,18 +187,21 @@ test('mobile fixed sessions only allow booking an available occurrence', async (
 })
 
 test('calendar free slot opens real booking with existing client and master', async ({ page }, info) => {
-  test.skip(process.env.SALONIX_BASELINE === '1' || !/^(?:android|iphone)-/.test(info.project.name))
-  const writes = await fixture(page, undefined, '/calendar')
+  test.skip(process.env.SALONIX_BASELINE === '1' || !/^(?:android|samsung|iphone)-/.test(info.project.name))
+  const writes = await fixture(page, undefined, '/calendar?view=day', true)
   const calendar = page.getByTestId('calendar-mobile')
   await expect(calendar).toBeVisible()
-  const nav = calendar.getByRole('group', { name: 'Навигация по дате' })
+  const nav = page.getByRole('group', { name: 'Навигация по дате' })
   await expect(nav.getByRole('button', { name: 'Сегодня' })).toBeVisible()
-  await expect(page.getByTestId('calendar-view-tabs').getByRole('button', { name: 'Неделя' })).toBeVisible()
-  for (const control of [nav.getByRole('button', { name: 'Вперёд' }), page.getByRole('button', { name: '+ Событие', exact: true })]) {
-    expect((await control.boundingBox())?.height).toBeGreaterThanOrEqual(48)
+  await expect(page.getByTestId('calendar-view-tabs')).toHaveCount(0)
+  const controls = await openCalendarControls(page)
+  await expect(controls.getByTestId('calendar-view-tabs').getByRole('button', { name: 'Неделя' })).toBeVisible()
+  await controls.getByRole('button', { name: 'Закрыть' }).click()
+  for (const control of [nav.getByRole('button', { name: 'Вперёд' }), page.getByRole('button', { name: '+ Запись', exact: true })]) {
+    expect((await control.boundingBox())?.height).toBeGreaterThanOrEqual(44)
   }
-  if (info.project.name === 'android-390') {
-    await page.screenshot({ path: '../docs/mobile-redesign/calendar-after.png', animations: 'disabled' })
+  if (process.env.SALONIX_SCREENSHOTS === '1') {
+    await page.screenshot({ path: info.outputPath('calendar-booking.png'), animations: 'disabled' })
   }
   await nav.getByRole('button', { name: 'Вперёд' }).click()
   await calendar.getByRole('button', { name: '09:00', exact: true }).tap()
@@ -206,16 +210,33 @@ test('calendar free slot opens real booking with existing client and master', as
   const start = dialog.getByLabel('Дата и время')
   await expect(start).toHaveValue(/T09:00$/)
   const startDay = (await start.inputValue()).split('T')[0]
-  await dialog.getByLabel('Клиент').selectOption(client.id)
-  await dialog.getByLabel('Услуга').selectOption(service.id)
+  await dialog.getByLabel('Клиент').tap()
+  await dialog.getByRole('button', { name: client.display_name }).tap()
+  await dialog.getByLabel('Услуга').fill('стриж')
+  await dialog.getByRole('button', { name: /Стрижка и окрашивание/ }).tap()
   await expect(dialog.getByText(/Окончание:.*11:00.*120 мин/)).toBeVisible()
+  // The slot API only offers 10:00 and later for this service.
+  await expect(dialog.getByText(/Выбранное время недоступно/)).toBeVisible()
+  expect(await dialog.evaluate(root => {
+    const sheet = root.querySelector('[data-overlay-scroll]') ?? root
+    const bounds = sheet.getBoundingClientRect()
+    return sheet.scrollWidth <= sheet.clientWidth + 1 &&
+      [...sheet.querySelectorAll('input, button, select, textarea')].every(control => {
+        const box = control.getBoundingClientRect()
+        return !box.width || (box.left >= bounds.left - 1 && box.right <= bounds.right + 1)
+      })
+  })).toBe(true)
+  await expect(dialog.getByRole('button', { name: 'Сохранить запись' })).toBeDisabled()
+  await dialog.getByRole('button', { name: '10:00', exact: true }).tap()
+  await expect(start).toHaveValue(`${startDay}T10:00`)
+  await expect(dialog.getByText('Время свободно')).toBeVisible()
   await dialog.getByRole('button', { name: 'Сохранить запись' }).click()
   await expect(page.getByRole('dialog', { name: 'Запись создана' }).getByRole('status')).toHaveText('Ожидает подтверждения')
-  expect(writes).toEqual([expect.objectContaining({ master_id: master.id, client_user_id: client.id, service_id: service.id, starts_at: `${startDay}T02:00:00.000Z` })])
+  expect(writes).toEqual([expect.objectContaining({ master_id: master.id, client_user_id: client.id, service_id: service.id, starts_at: `${startDay}T03:00:00.000Z` })])
 })
 
 test('warehouse searches the supplier catalog and sends an order from stock', async ({ page }, info) => {
-  test.skip(process.env.SALONIX_BASELINE === '1' || !/^(?:android|iphone)-/.test(info.project.name))
+  test.skip(process.env.SALONIX_BASELINE === '1' || !/^(?:android|samsung|iphone)-/.test(info.project.name))
   const writes = await fixture(page, undefined, '/warehouse')
   const search = page.getByLabel('Поиск', { exact: true })
   await search.fill('EP-701')
@@ -239,7 +260,7 @@ test('warehouse searches the supplier catalog and sends an order from stock', as
   await expect(page.locator('.saloni-actions')).toHaveCSS('position', 'sticky')
   if (info.project.name === 'android-390') {
     await page.evaluate(() => window.scrollTo(0, 0))
-    await page.screenshot({ path: '../docs/mobile-redesign/order-after.png', animations: 'disabled' })
+    await page.screenshot({ path: info.outputPath('order-after.png'), animations: 'disabled' })
   }
   const submit = page.getByRole('button', { name: 'Создать заказ' })
   expect((await submit.boundingBox())?.height).toBeGreaterThanOrEqual(48)
@@ -258,7 +279,7 @@ test('warehouse searches the supplier catalog and sends an order from stock', as
 })
 
 test('client can reschedule and cancel with consequences before confirmation', async ({ page }, info) => {
-  test.skip(process.env.SALONIX_BASELINE === '1' || !/^(?:android|iphone)-/.test(info.project.name))
+  test.skip(process.env.SALONIX_BASELINE === '1' || !/^(?:android|samsung|iphone)-/.test(info.project.name))
   const writes = await fixture(page, 'confirmed', '/appointments/preview-appointment')
   await expect(page.getByRole('button', { name: 'Начать приём' })).toHaveCount(0)
   await page.getByRole('button', { name: 'Перенести', exact: true }).click()
@@ -285,7 +306,7 @@ test('client can reschedule and cancel with consequences before confirmation', a
 })
 
 test('assigned master completes an in-progress visit under the existing rules', async ({ page }, info) => {
-  test.skip(process.env.SALONIX_BASELINE === '1' || !/^(?:android|iphone)-/.test(info.project.name))
+  test.skip(process.env.SALONIX_BASELINE === '1' || !/^(?:android|samsung|iphone)-/.test(info.project.name))
   const writes = await fixture(page, 'in_progress', '/appointments/preview-appointment', true)
   await expect(page.getByText('После сохранения визит будет отмечен завершённым.')).toBeVisible()
   await page.getByTestId('skip-scheme').check()

@@ -9,14 +9,19 @@ import { formatMoney } from '@/shared/lib/money'
 import { useEffect, useMemo, useState } from 'react'
 import { VisitSchemeSummary } from '@/features/scheme/VisitSchemeSummary'
 import { RepeatOffer } from '@/pages/RepeatOffer'
+import { FormulaStock, RepeatPreference } from './FormulaStock'
+import { isFormulaPart, type ColorRecipe, type FormulaPart } from './formula-stock'
 import { Hint } from '@/shared/ui/Hint'
 import { toast } from '@/shared/ui/Toast'
 import { Modal } from '@/shared/ui/Modal'
 import { ErrorBanner } from '@/shared/ui/ErrorBanner'
 import { EmptyState } from '@/shared/ui/EmptyState'
 import { userError, formatUserError } from '@/shared/lib/app-error'
+import { useCabinet } from '@/shared/lib/cabinet'
 import { useFormDraft } from '@/shared/lib/useFormDraft'
 import { useMessenger } from '@/features/messenger/MessengerProvider'
+import { managesSalonBookings, managedBookingBranch } from '@/pages/calendar-booking'
+import { clientPhoneHref } from '@/pages/client-contact'
 import { MediaDropzone } from '@/shared/ui/MediaDropzone'
 import { MediaImage } from '@/shared/ui/MediaImage'
 import { PageHeader } from '@/app/layout'
@@ -58,17 +63,11 @@ type VisitNote = {
   completed_at: string
 }
 
-type Formula = {
-  id: string
-  name?: string
-  brand?: string
+type Formula = ColorRecipe & {
   oxidizer?: string
   ratio?: string
   comment?: string
-  created_at: string
-  redacted?: boolean
   omit_formula?: boolean
-  components?: Array<{ label?: string; amount?: string; name?: string; code?: string; grams?: number | string; qty?: string; unit?: string; proportion?: string } | string>
 }
 
 type CardConsultation = {
@@ -109,18 +108,8 @@ const formulaSchema = z.object({
   comment: z.string().optional(),
 })
 
-type FormulaComponent = {
-  label?: string
-  name?: string
-  code?: string
-  amount?: string
-  grams?: number | string
-  qty?: string
-  unit?: string
-  proportion?: string
-}
-
-export function formatFormulaComponent(component: FormulaComponent | string): string {
+export function formatFormulaComponent(component: FormulaPart): string {
+  if (!isFormulaPart(component)) return 'Компонент не распознан'
   if (typeof component === 'string') return component.trim()
   const name = [component.label, component.name, component.code].find((part) => part && String(part).trim()) ?? ''
   const grams = component.grams != null && String(component.grams).trim() !== '' ? `${component.grams} г` : ''
@@ -128,11 +117,11 @@ export function formatFormulaComponent(component: FormulaComponent | string): st
     .map((part) => (part == null ? '' : String(part).trim()))
     .filter(Boolean)
     .join(' ')
-  return [String(name).trim(), amount].filter(Boolean).join(' · ')
+  return [component.brand?.trim(), String(name).trim(), amount].filter(Boolean).join(' · ')
 }
 
 function formulaComponents(f: Formula): string[] {
-  if (!f.components || f.components.length === 0) return []
+  if (!Array.isArray(f.components)) return []
   return f.components.map((c) => formatFormulaComponent(c)).filter(Boolean)
 }
 
@@ -194,6 +183,7 @@ export function ClientCardPage() {
   const returnTo = searchParams.get('returnTo')
   const fromAppointmentId = searchParams.get('fromAppointment') || appointmentIdParam || null
   const { accessToken, user } = useAuth()
+  const { selectedOrg, selectedBranch, kind, master } = useCabinet()
   const messenger = useMessenger()
   const canMaster = hasMasterAccess(user)
   const qc = useQueryClient()
@@ -244,8 +234,14 @@ export function ClientCardPage() {
   const cardId = cardQuery.data?.id
   const clientUserId = cardQuery.data?.user_id
   const isCardOwner = Boolean(cardQuery.data && user?.id === cardQuery.data.user_id)
-  const canEditClinical = canMaster && !isCardOwner
-  const canEditPersonal = isCardOwner || canMaster
+  const managesSalon = managesSalonBookings(selectedOrg, kind)
+  const managesCard = managesSalon && selectedOrg?.organization.id === cardQuery.data?.organization_id
+  const canEditClinical = (canMaster || managesCard) && !isCardOwner
+  const canEditPersonal = isCardOwner || canMaster || managesCard
+  const bookingBranch = managedBookingBranch(selectedOrg, selectedBranch, kind)
+  const canBook = !isCardOwner && Boolean(clientUserId) && (managesSalon
+    ? managesCard && Boolean(bookingBranch && bookingBranch.active !== false)
+    : Boolean(master?.id && kind !== 'client'))
 
   const visits = useQuery({
     queryKey: ['client-visits', cardId],
@@ -419,7 +415,7 @@ export function ClientCardPage() {
         body: {
           name: v.name,
           brand: v.brand ?? '',
-          components: v.components_text.split(',').map((s) => s.trim()).filter(Boolean).map((label) => ({ label })),
+          components: v.components_text.split(/[,;\n](?!\d+\s*(?:г|гр|g|мл|ml|шт|pcs)(?=[\s,;.]|$))/i).map((s) => s.trim()).filter(Boolean).map((label) => ({ label })),
           oxidizer: v.oxidizer ?? '',
           ratio: v.ratio ?? '',
           comment: v.comment ?? '',
@@ -477,7 +473,11 @@ export function ClientCardPage() {
   }
 
   const card = cardQuery.data
-  const roleBadge = isCardOwner ? 'Клиент' : 'Мастер'
+  const phone = clientPhoneHref(card.contacts_hidden ? null : card.phone)
+  const latestFormula = formulas.data?.items?.[0]
+  const roleBadge = isCardOwner ? 'Клиент' : managesCard && !canMaster
+    ? (selectedOrg?.roles.includes('owner') ? 'Владелец салона' : 'Администратор салона')
+    : 'Мастер'
 
   return (
     <main className="page stack client-card-page" data-testid="client-card-page">
@@ -500,6 +500,14 @@ export function ClientCardPage() {
       {error && <ErrorBanner error={error} />}
       {ok && <div className="state-box success">{ok}</div>}
 
+      {formulas.isError && <ErrorBanner error={formulas.error} fallbackTitle="Не удалось загрузить составы окрашивания" />}
+      {latestFormula && isCardOwner && (
+        <RepeatPreference key={latestFormula.id} cardId={card.id} token={accessToken} recipe={latestFormula} />
+      )}
+      {latestFormula?.repeat_requested && !isCardOwner && canMaster && (
+        <FormulaStock key={latestFormula.id} token={accessToken} recipe={latestFormula} organizationId={card.organization_id} />
+      )}
+
       <section className="card client-card-hero" data-testid="client-card-hero">
         <div className="client-card-hero-row">
           <div className="media-frame media-frame--square client-card-avatar">
@@ -519,7 +527,7 @@ export function ClientCardPage() {
           <div className="stack-sm client-card-hero-meta">
             <strong data-testid="client-card-name">{card.display_name}</strong>
             {Boolean(card.allergies?.trim()) && (
-              <p className="saloni-only-mobile saloni-alert" role="note">Аллергии: {card.allergies}</p>
+              <p className="saloni-alert" role="note">Аллергии: {card.allergies}</p>
             )}
             <p className="muted" data-testid="client-card-age">
               {[age != null ? `${age} ${age === 1 ? 'год' : age < 5 ? 'года' : 'лет'}` : null, card.birth_date ? formatBirth(card.birth_date) : null]
@@ -541,20 +549,28 @@ export function ClientCardPage() {
           </div>
         </div>
         <div className="row-wrap gap-sm">
-          <button
-            className="btn btn-secondary btn-compact"
-            type="button"
-            data-testid="write-client"
-            onClick={async () => {
-              try {
-                await messenger.start({ type: 'client_master', client_user_id: card.user_id })
-              } catch (e) {
-                setError(userError(e, 'Не удалось открыть переписку'))
-              }
-            }}
-          >
-            Написать
-          </button>
+          {phone && !isCardOwner && <a className="btn btn-secondary" href={phone}>Позвонить</a>}
+          {master?.id && card.user_id && !isCardOwner && (
+            <button
+              className="btn btn-secondary"
+              type="button"
+              data-testid="write-client"
+              onClick={async () => {
+                try {
+                  await messenger.start({ type: 'client_master', client_user_id: card.user_id })
+                } catch (e) {
+                  setError(userError(e, 'Не удалось открыть переписку'))
+                }
+              }}
+            >
+              Написать
+            </button>
+          )}
+          {canBook && (
+            <Link className="btn btn-primary" to={`/calendar?client=${encodeURIComponent(card.id)}${managesCard ? '&scope=salon' : ''}`} data-testid="client-book-cta">
+              Записать на приём
+            </Link>
+          )}
           <button
             className="btn btn-secondary btn-compact"
             type="button"
@@ -826,12 +842,7 @@ export function ClientCardPage() {
             </section>
           )}
 
-          {canMaster && clientUserId && (
-            <Link className="btn btn-primary btn-block" to={`/calendar?client=${clientUserId}`} data-testid="client-book-cta">
-              Записать на приём
-            </Link>
-          )}
-          {canMaster && clientUserId && <RepeatOffer clientUserId={clientUserId} token={accessToken} />}
+          {canMaster && !isCardOwner && clientUserId && <RepeatOffer clientUserId={clientUserId} token={accessToken} />}
         </div>
       )}
 
@@ -954,7 +965,7 @@ export function ClientCardPage() {
                 )
               })}
             </div>
-            {canMaster && (
+            {canMaster && !isCardOwner && (
               <form className="card stack" onSubmit={formulaForm.handleSubmit((v) => saveFormula.mutate(v))}>
                 <h3>Новый состав</h3>
                 <div className="field">
@@ -989,7 +1000,7 @@ export function ClientCardPage() {
                       checked={omitFormula}
                       onChange={(e) => setOmitFormula(e.target.checked)}
                     />
-                    <span>Не указывать формулу</span>
+                    <span>Скрыть формулу от клиента и других мастеров</span>
                   </label>
                 )}
                 <button className="btn btn-primary btn-block" type="submit" disabled={saveFormula.isPending}>

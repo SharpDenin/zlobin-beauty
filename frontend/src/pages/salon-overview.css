@@ -1,0 +1,37 @@
+.salon-overview-team,
+.salon-overview-places {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 136px), 1fr));
+  gap: var(--space-2);
+}
+
+.salon-overview-master,
+.salon-overview-place {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+  min-height: var(--control-h);
+  padding: var(--space-2);
+  overflow-wrap: anywhere;
+}
+
+.salon-overview-master {
+  justify-items: start;
+  color: var(--color-text-primary);
+}
+
+.salon-overview-master .media-frame {
+  width: 48px;
+  height: 48px;
+}
+
+.salon-overview-place {
+  text-align: start;
+  cursor: pointer;
+}
+
+.salon-app-qr img {
+  width: min(216px, 100%);
+  height: auto;
+  aspect-ratio: 1;
+}

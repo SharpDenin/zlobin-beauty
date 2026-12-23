@@ -65,33 +65,19 @@ test.describe('Group 5 invites history + counters', () => {
     await expect(page.getByTestId('invite-client-history')).toBeVisible()
   })
 
-  test('account settings user counters', async ({ page }, info) => {
+  test('account settings do not expose platform counters', async ({ page }, info) => {
     test.skip(!VIEWPORTS.includes(info.project.name as typeof VIEWPORTS[number]), 'target viewports')
     if (!(await apiHealthy())) test.skip(true, `API unhealthy at ${api}`)
 
     await loginViaStorage(page, 'client1@demo.local', '/settings/account')
     await expect(page.getByTestId('settings-account-page')).toBeVisible({ timeout: 15_000 })
-    await expect(page.getByTestId('settings-account-counters')).toBeVisible()
-    await expect(page.getByTestId('settings-account-counters-list')).toBeVisible({ timeout: 15_000 })
-    const text = await page.getByTestId('settings-account-counters-list').innerText()
-    expect(text).toMatch(/Клиенты:\s*\d+/)
-    expect(text).toMatch(/Мастера:\s*\d+/)
-    expect(text).toMatch(/Поставщики:\s*\d+/)
-    expect(text).toMatch(/Владельцы:\s*\d+/)
+    await expect(page.getByTestId('settings-account-counters')).toHaveCount(0)
 
     const session = await apiLogin('client1@demo.local')
     const counters = await fetch(`${api}/v1/me/user-counters`, {
       headers: { Authorization: `Bearer ${session.access_token}` },
     })
-    expect(counters.ok).toBeTruthy()
-    const body = await counters.json() as Record<string, number>
-    expect(typeof body.clients).toBe('number')
-    expect(typeof body.masters).toBe('number')
-    expect(typeof body.suppliers).toBe('number')
-    expect(typeof body.owners).toBe('number')
-    // No PII fields
-    expect(body).not.toHaveProperty('items')
-    expect(body).not.toHaveProperty('users')
+    expect(counters.status).toBe(403)
   })
 
   test('salon invite create is one-time', async ({ page }, info) => {

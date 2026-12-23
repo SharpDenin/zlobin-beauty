@@ -33,6 +33,11 @@ export type AppIconName =
   | 'attach'
   | 'send'
   | 'chevronLeft'
+  | 'chevronRight'
+  | 'chevronDown'
+  | 'panelLeft'
+  | 'plus'
+  | 'logout'
 
 const ICONS: Record<AppIconName, ReactNode> = {
   home: (
@@ -72,6 +77,7 @@ const ICONS: Record<AppIconName, ReactNode> = {
       <path d="M4.5 21a7.5 7.5 0 0 1 15 0" />
     </>
   ),
+  logout: <path d="M10 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h5m5-12 4 4-4 4m4-4H9" />,
   more: (
     <>
       <circle cx="6" cy="12" r="1.1" fill="currentColor" stroke="none" />
@@ -149,8 +155,8 @@ const ICONS: Record<AppIconName, ReactNode> = {
   ),
   settings: (
     <>
-      <circle cx="12" cy="12" r="3.5" />
-      <path d="M12 3.5v2.2M12 18.3v2.2M4.9 6.5l1.6 1.6M17.5 17.9l1.6 1.6M3.5 12h2.2M18.3 12h2.2M4.9 17.5l1.6-1.6M17.5 6.1l1.6-1.6" />
+      <path d="M10 4h4l.5 2.2 1.4.8 2.2-.7 2 3.4-1.7 1.6v1.4l1.7 1.6-2 3.4-2.2-.7-1.4.8L14 20h-4l-.5-2.2-1.4-.8-2.2.7-2-3.4 1.7-1.6v-1.4L3.9 9.7l2-3.4 2.2.7 1.4-.8Z" />
+      <circle cx="12" cy="12" r="2.75" />
     </>
   ),
   reports: (
@@ -222,6 +228,15 @@ const ICONS: Record<AppIconName, ReactNode> = {
       <path d="m15 6-6 6 6 6" />
     </>
   ),
+  chevronRight: <path d="m9 6 6 6-6 6" />,
+  chevronDown: <path d="m6 9 6 6 6-6" />,
+  panelLeft: (
+    <>
+      <rect x="3" y="4" width="18" height="16" rx="3" />
+      <path d="M9 4v16" />
+    </>
+  ),
+  plus: <path d="M12 5v14M5 12h14" />,
 }
 
 type AppIconProps = {

@@ -8,6 +8,7 @@ import {
   productAudienceLabel,
   articleAudienceBadges,
   clientVisibleProducts,
+  loadLinkedProducts,
   knowledgeEmptyTitle,
   knowledgeCoverClearValue,
   parseKnowledgeDoc,
@@ -18,6 +19,21 @@ import {
 } from './knowledge-helpers'
 
 describe('knowledge-helpers', () => {
+  it('finds available products after eight hidden links with bounded parallel requests', async () => {
+    const ids = Array.from({ length: 10 }, (_, i) => String(i + 1))
+    let active = 0
+    let peak = 0
+    const items = await loadLinkedProducts(ids, async (id) => {
+      active++
+      peak = Math.max(peak, active)
+      await Promise.resolve()
+      active--
+      return Number(id) <= 8 ? null : { id }
+    }, new AbortController().signal)
+    expect(items).toEqual([{ id: '9' }, { id: '10' }])
+    expect(peak).toBeLessThanOrEqual(4)
+  })
+
   it('builds product and recommendation query paths', () => {
     expect(knowledgeProductPath('abc')).toBe('/knowledge?product_id=abc')
     expect(knowledgeServiceQuery({
@@ -91,6 +107,12 @@ describe('knowledge-helpers', () => {
   })
 
   it('builds a category tree and recognizes real series names', () => {
+    const nestedFirst = buildKnowledgeCategoryTree([
+      { value: 'Уход за волосами / Шампуни', count: 3 },
+      { value: 'Уход за волосами', count: 2 },
+    ])
+    expect(nestedFirst[0].count).toBe(5)
+    expect(nestedFirst[0].children[0].name).toBe('Шампуни')
     const tree = buildKnowledgeCategoryTree([
       { value: 'Окрашивание и осветление / Окрашивание / Крем краска', count: 4 },
       { value: 'Окрашивание и осветление / Окрашивание / Гель краска', count: 2 },

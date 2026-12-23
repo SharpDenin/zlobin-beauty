@@ -34,6 +34,7 @@ func (a *API) Routes(mux *http.ServeMux, jwtSecret string) {
 	mux.HandleFunc("POST /v1/internal/formulas", a.internalFormula)
 	// Literal prefixes avoid ServeMux conflicts between "{id}/visits" and "by-appointment/{id}".
 	mux.Handle("GET /v1/clients/mine", auth(http.HandlerFunc(a.mine)))
+	mux.Handle("GET /v1/clients/directory", auth(http.HandlerFunc(a.directory)))
 	mux.Handle("GET /v1/clients/appointment/{appointmentID}", auth(http.HandlerFunc(a.byAppointment)))
 	mux.Handle("GET /v1/clients/id/{id}", auth(http.HandlerFunc(a.getCard)))
 	mux.Handle("PATCH /v1/clients/id/{id}", auth(http.HandlerFunc(a.patchCard)))
@@ -42,6 +43,7 @@ func (a *API) Routes(mux *http.ServeMux, jwtSecret string) {
 	mux.Handle("POST /v1/clients/id/{id}/notes", auth(http.HandlerFunc(a.addNote)))
 	mux.Handle("POST /v1/clients/id/{id}/formulas", auth(http.HandlerFunc(a.addFormula)))
 	mux.Handle("GET /v1/clients/id/{id}/formulas", auth(http.HandlerFunc(a.formulas)))
+	mux.Handle("PUT /v1/clients/id/{id}/formulas/{formulaID}/repeat", auth(http.HandlerFunc(a.setFormulaRepeat)))
 	mux.Handle("GET /v1/clients/id/{id}/consultations", auth(http.HandlerFunc(a.listCardConsultations)))
 	mux.Handle("POST /v1/clients/id/{id}/consents", auth(http.HandlerFunc(a.consent)))
 	mux.Handle("GET /v1/clients/id/{id}/disputes", auth(http.HandlerFunc(a.listDisputes)))
@@ -64,6 +66,7 @@ func (a *API) Routes(mux *http.ServeMux, jwtSecret string) {
 	mux.Handle("POST /v1/client-cards/id/{id}/notes", auth(http.HandlerFunc(a.addNote)))
 	mux.Handle("POST /v1/client-cards/id/{id}/formulas", auth(http.HandlerFunc(a.addFormula)))
 	mux.Handle("GET /v1/client-cards/id/{id}/formulas", auth(http.HandlerFunc(a.formulas)))
+	mux.Handle("PUT /v1/client-cards/id/{id}/formulas/{formulaID}/repeat", auth(http.HandlerFunc(a.setFormulaRepeat)))
 	mux.Handle("GET /v1/client-cards/id/{id}/consultations", auth(http.HandlerFunc(a.listCardConsultations)))
 	mux.Handle("POST /v1/client-cards/id/{id}/consents", auth(http.HandlerFunc(a.consent)))
 	mux.Handle("GET /v1/client-cards/id/{id}/disputes", auth(http.HandlerFunc(a.listDisputes)))
@@ -165,8 +168,43 @@ func (a *API) mine(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]map[string]any, 0, len(items))
 	for _, c := range items {
-		a.svc.ApplyContactPolicy(r.Context(), claims.UserID, claims.Roles, &c.Card)
 		out = append(out, cardListDTO(c))
+	}
+	httpx.JSON(w, http.StatusOK, map[string]any{"items": out})
+}
+
+func (a *API) directory(w http.ResponseWriter, r *http.Request) {
+	claims, _ := httpx.ClaimsFrom(r.Context())
+	q := r.URL.Query()
+	orgID, err := uuid.Parse(q.Get("organization_id"))
+	if err != nil || orgID == uuid.Nil {
+		httpx.WriteError(w, r, a.log, apperr.Validation("organization_id is required"))
+		return
+	}
+	var branchID *uuid.UUID
+	if q.Has("branch_id") {
+		id, err := uuid.Parse(q.Get("branch_id"))
+		if err != nil || id == uuid.Nil {
+			httpx.WriteError(w, r, a.log, apperr.Validation("invalid branch_id"))
+			return
+		}
+		branchID = &id
+	}
+	items, err := a.svc.ListSalonDirectory(r.Context(), claims.UserID, orgID, branchID)
+	if err != nil {
+		httpx.WriteError(w, r, a.log, err)
+		return
+	}
+	out := make([]map[string]any, 0, len(items))
+	for _, item := range items {
+		c := item.Card
+		// Detailed notes, allergies and other personal fields stay on the card.
+		out = append(out, map[string]any{
+			"id": c.ID, "user_id": c.UserID, "display_name": c.DisplayName,
+			"phone": c.Phone, "email": c.Email, "contacts_hidden": c.ContactsHidden,
+			"photo_media_id": c.PhotoMediaID, "segment": item.Segment,
+			"visit_count": item.VisitCount, "last_visit_at": item.LastVisitAt,
+		})
 	}
 	httpx.JSON(w, http.StatusOK, map[string]any{"items": out})
 }
@@ -183,7 +221,7 @@ func (a *API) byAppointment(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, a.log, err)
 		return
 	}
-	a.svc.ApplyContactPolicy(r.Context(), claims.UserID, claims.Roles, card)
+	a.svc.ApplyContactPolicy(r.Context(), claims.UserID, card)
 	httpx.JSON(w, http.StatusOK, cardDTO(*card))
 }
 
@@ -199,7 +237,7 @@ func (a *API) getCard(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, a.log, err)
 		return
 	}
-	a.svc.ApplyContactPolicy(r.Context(), claims.UserID, claims.Roles, card)
+	a.svc.ApplyContactPolicy(r.Context(), claims.UserID, card)
 	httpx.JSON(w, http.StatusOK, cardDTO(*card))
 }
 
@@ -211,20 +249,20 @@ func (a *API) patchCard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		DisplayName       *string          `json:"display_name"`
-		Phone             *string          `json:"phone"`
-		Email             *string          `json:"email"`
-		Preferences       *string          `json:"preferences"`
-		PhotoMediaID      *string          `json:"photo_media_id"`
-		ClearPhoto        bool             `json:"clear_photo"`
-		BirthDate         *string          `json:"birth_date"`
-		ClearBirthDate    bool             `json:"clear_birth_date"`
-		LoyaltyStatus     *string          `json:"loyalty_status"`
-		SkinType          *string          `json:"skin_type"`
-		SkinFeatures      *string          `json:"skin_features"`
-		SkinPhotoMediaIDs json.RawMessage  `json:"skin_photo_media_ids"`
-		GeneralNotes      *string          `json:"general_notes"`
-		Allergies         *string          `json:"allergies"`
+		DisplayName       *string         `json:"display_name"`
+		Phone             *string         `json:"phone"`
+		Email             *string         `json:"email"`
+		Preferences       *string         `json:"preferences"`
+		PhotoMediaID      *string         `json:"photo_media_id"`
+		ClearPhoto        bool            `json:"clear_photo"`
+		BirthDate         *string         `json:"birth_date"`
+		ClearBirthDate    bool            `json:"clear_birth_date"`
+		LoyaltyStatus     *string         `json:"loyalty_status"`
+		SkinType          *string         `json:"skin_type"`
+		SkinFeatures      *string         `json:"skin_features"`
+		SkinPhotoMediaIDs json.RawMessage `json:"skin_photo_media_ids"`
+		GeneralNotes      *string         `json:"general_notes"`
+		Allergies         *string         `json:"allergies"`
 	}
 	if err := httpx.DecodeJSON(r, &req); err != nil {
 		httpx.WriteError(w, r, a.log, apperr.Validation("invalid json body"))
@@ -257,7 +295,7 @@ func (a *API) patchCard(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, a.log, err)
 		return
 	}
-	a.svc.ApplyContactPolicy(r.Context(), claims.UserID, claims.Roles, card)
+	a.svc.ApplyContactPolicy(r.Context(), claims.UserID, card)
 	httpx.JSON(w, http.StatusOK, cardDTO(*card))
 }
 
@@ -360,14 +398,14 @@ func (a *API) addFormula(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Name       string          `json:"name"`
-		Brand      string          `json:"brand"`
-		Components json.RawMessage `json:"components"`
-		Oxidizer   string          `json:"oxidizer"`
-		Ratio      string          `json:"ratio"`
-		Comment    string          `json:"comment"`
-		VisitID    *string         `json:"visit_id"`
-		OmitFormula bool           `json:"omit_formula"`
+		Name        string          `json:"name"`
+		Brand       string          `json:"brand"`
+		Components  json.RawMessage `json:"components"`
+		Oxidizer    string          `json:"oxidizer"`
+		Ratio       string          `json:"ratio"`
+		Comment     string          `json:"comment"`
+		VisitID     *string         `json:"visit_id"`
+		OmitFormula bool            `json:"omit_formula"`
 	}
 	if err := httpx.DecodeJSON(r, &req); err != nil {
 		httpx.WriteError(w, r, a.log, apperr.Validation("invalid json body"))
@@ -388,6 +426,24 @@ func (a *API) addFormula(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.JSON(w, http.StatusCreated, formulaDTO(*f))
+}
+
+func (a *API) setFormulaRepeat(w http.ResponseWriter, r *http.Request) {
+	claims, _ := httpx.ClaimsFrom(r.Context())
+	cardID, cardErr := uuid.Parse(r.PathValue("id"))
+	formulaID, formulaErr := uuid.Parse(r.PathValue("formulaID"))
+	var body struct {
+		Requested *bool `json:"repeat_requested"`
+	}
+	if cardErr != nil || formulaErr != nil || httpx.DecodeJSON(r, &body) != nil || body.Requested == nil {
+		httpx.WriteError(w, r, a.log, apperr.Validation("invalid formula repeat request"))
+		return
+	}
+	if err := a.svc.SetFormulaRepeat(r.Context(), cardID, claims.UserID, formulaID, *body.Requested); err != nil {
+		httpx.WriteError(w, r, a.log, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, map[string]bool{"repeat_requested": *body.Requested})
 }
 
 func (a *API) formulas(w http.ResponseWriter, r *http.Request) {
@@ -436,7 +492,7 @@ func cardDTO(c domain.ClientCard) map[string]any {
 		"id": c.ID.String(), "organization_id": c.OrganizationID.String(), "user_id": c.UserID.String(),
 		"display_name": c.DisplayName, "phone": c.Phone, "email": c.Email, "preferences": c.Preferences,
 		"contacts_hidden": c.ContactsHidden,
-		"loyalty_status": c.LoyaltyStatus, "skin_type": c.SkinType, "skin_features": c.SkinFeatures,
+		"loyalty_status":  c.LoyaltyStatus, "skin_type": c.SkinType, "skin_features": c.SkinFeatures,
 		"general_notes": c.GeneralNotes, "allergies": c.Allergies,
 		"skin_photo_media_ids": jsonRaw(c.SkinPhotoMediaIDs),
 	}
@@ -473,7 +529,8 @@ func cardListDTO(item domain.ClientCardListItem) map[string]any {
 func formulaDTO(f domain.ColorFormula) map[string]any {
 	dto := map[string]any{
 		"id": f.ID.String(), "created_at": f.CreatedAt, "omit_formula": f.OmitFormula, "redacted": f.Redacted,
-		"created_by": f.CreatedBy.String(),
+		"repeat_requested": f.RepeatRequested,
+		"created_by":       f.CreatedBy.String(),
 	}
 	if f.VisitID != nil {
 		dto["visit_id"] = f.VisitID.String()

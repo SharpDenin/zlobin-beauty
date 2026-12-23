@@ -137,11 +137,13 @@ test.describe('release hardening paths', () => {
     await expect(page.getByTestId('calendar-mobile')).toBeVisible({ timeout: 20_000 })
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 2)
     expect(overflow).toBe(false)
-    const strip = page.locator('.cal-day-chip').nth(3)
-    await expect(strip).toBeVisible()
-    await strip.click()
-    const box = await strip.boundingBox()
-    expect(box && box.height >= 32 && box.width >= 32).toBeTruthy()
+    const dateNav = page.getByRole('group', { name: 'Навигация по дате' })
+    const next = dateNav.getByRole('button', { name: 'Вперёд' })
+    const previousDate = await dateNav.getByLabel('Выбрать дату').inputValue()
+    await next.click()
+    await expect(dateNav.getByLabel('Выбрать дату')).not.toHaveValue(previousDate)
+    const box = await next.boundingBox()
+    expect(box && box.height >= 44 && box.width >= 44).toBeTruthy()
     await page.evaluate(() => {
       const el = document.querySelector('[data-testid="calendar-mobile"]')
       if (!el) return

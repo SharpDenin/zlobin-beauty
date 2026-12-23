@@ -222,7 +222,10 @@ func (s *Service) fetchNormProductIDs(ctx context.Context, accessToken string, o
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode == http.StatusForbidden {
-		return nil, apperr.Forbidden("service materials are not available")
+		// The salon's consumption norms are optional context. Appointment
+		// visibility and access to published articles are checked separately.
+		// Never use a privileged token or read a forbidden response as norms.
+		return nil, nil
 	}
 	if resp.StatusCode >= 300 {
 		return nil, apperr.Internal(fmt.Errorf("commerce norms status %d", resp.StatusCode))

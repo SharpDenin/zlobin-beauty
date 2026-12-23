@@ -1,0 +1,24 @@
+# Local integration tests only. Use with docker-compose.yml and -p salon-x-qa.
+name: salon-x-qa
+services:
+  frontend:
+    build:
+      args:
+        VITE_API_BASE_URL: ""
+    ports: !override ["127.0.0.1:15173:80"]
+  gateway:
+    ports: !override ["127.0.0.1:18090:8080"]
+  postgres:
+    ports: !override ["127.0.0.1:15433:5432"]
+    restart: "no"
+  minio:
+    ports: !reset []
+  identity:
+    environment:
+      APP_ENV: development
+      EMAIL_PROVIDER: disabled
+      SMTP_HOST: localhost
+      SMTP_PASSWORD: ""
+      PUBLIC_APP_URL: http://127.0.0.1:15173
+  caddy:
+    profiles: [never]

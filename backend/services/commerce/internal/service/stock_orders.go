@@ -46,50 +46,6 @@ func reserveMovements(actor, orderID, locationID uuid.UUID, items []domain.Suppl
 	return out
 }
 
-func (s *Service) releaseOrderStock(ctx context.Context, actor uuid.UUID, o *domain.SupplierOrder) error {
-	items, err := s.store.ListOrderItems(ctx, o.ID)
-	if err != nil {
-		return apperr.Internal(err)
-	}
-	loc, err := s.store.GetOrCreateLocationByKind(ctx, o.SupplierOrgID, domain.LocationSupplier, "Склад поставщика")
-	if err != nil {
-		return apperr.Internal(err)
-	}
-	now := s.now().UTC()
-	for _, it := range items {
-		m := domain.StockMovement{
-			ID: ids.New(), LocationID: loc.ID, ProductID: it.ProductID, Kind: domain.MovementRelease,
-			Qty: it.QtyOrdered, Reason: "order release", ActorUserID: actor, RefType: "supplier_order", RefID: &o.ID, CreatedAt: now,
-		}
-		if _, err := s.store.CreateMovement(ctx, m); err != nil {
-			return typedOrInternal(err)
-		}
-	}
-	return nil
-}
-
-func (s *Service) shipOrderStock(ctx context.Context, actor uuid.UUID, o *domain.SupplierOrder) error {
-	items, err := s.store.ListOrderItems(ctx, o.ID)
-	if err != nil {
-		return apperr.Internal(err)
-	}
-	loc, err := s.store.GetOrCreateLocationByKind(ctx, o.SupplierOrgID, domain.LocationSupplier, "Склад поставщика")
-	if err != nil {
-		return apperr.Internal(err)
-	}
-	now := s.now().UTC()
-	for _, it := range items {
-		m := domain.StockMovement{
-			ID: ids.New(), LocationID: loc.ID, ProductID: it.ProductID, Kind: domain.MovementShipment,
-			Qty: it.QtyOrdered, Reason: "order shipment", ActorUserID: actor, RefType: "supplier_order", RefID: &o.ID, CreatedAt: now,
-		}
-		if _, err := s.store.CreateMovement(ctx, m); err != nil {
-			return typedOrInternal(err)
-		}
-	}
-	return nil
-}
-
 func (s *Service) SupplierAnalytics(ctx context.Context, actor, orgID uuid.UUID, from, to time.Time) (map[string]any, error) {
 	if err := s.requireMembership(ctx, orgID, actor, "owner", "admin"); err != nil {
 		if s.requireMembership(ctx, orgID, actor, "rep") != nil {

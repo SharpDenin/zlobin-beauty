@@ -15,21 +15,25 @@ import (
 const knowledgeCols = `id, title, category, content, content_format, cover_media_id, reading_time_minutes, brand, product_id, author_user_id, author_org_id, author_name, published, published_at, created_at, updated_at, status, view_count, archived_at`
 
 type KnowledgeListFilter struct {
-	Categories         []string
-	Brands             []string
-	Query              string
-	SupplierOrgIDs     []uuid.UUID
-	ProductIDs         []uuid.UUID
-	ProductCategoryIDs []uuid.UUID
-	ViewerID           *uuid.UUID
-	AuthorUserID       *uuid.UUID
-	ExcludeID          *uuid.UUID
-	FavoritesOnly      bool
-	PublishedOnly      bool
-	Status             string
-	Sort               string
-	Limit              int
-	Offset             int
+	PaletteOnly         bool
+	ProductKeys         []string
+	CategoryProductKeys []string
+	CategoryProductIDs  []uuid.UUID
+	Categories          []string
+	Brands              []string
+	Query               string
+	SupplierOrgIDs      []uuid.UUID
+	ProductIDs          []uuid.UUID
+	ProductCategoryIDs  []uuid.UUID
+	ViewerID            *uuid.UUID
+	AuthorUserID        *uuid.UUID
+	ExcludeID           *uuid.UUID
+	FavoritesOnly       bool
+	PublishedOnly       bool
+	Status              string
+	Sort                string
+	Limit               int
+	Offset              int
 }
 
 type KnowledgeFacet struct {
@@ -216,11 +220,11 @@ ORDER BY COUNT(*) DESC`)
 func knowledgeOrder(sort string) string {
 	switch strings.ToLower(strings.TrimSpace(sort)) {
 	case "popular":
-		return `ka.view_count DESC, ka.published_at DESC NULLS LAST, ka.created_at DESC`
+		return `ka.view_count DESC, ka.published_at DESC NULLS LAST, ka.created_at DESC, ka.id`
 	case "new":
-		return `ka.published_at DESC NULLS LAST, ka.created_at DESC`
+		return `ka.published_at DESC NULLS LAST, ka.created_at DESC, ka.id`
 	default:
-		return `ka.published_at DESC NULLS LAST, ka.created_at DESC`
+		return `ka.published_at DESC NULLS LAST, ka.created_at DESC, ka.id`
 	}
 }
 
@@ -229,6 +233,9 @@ func knowledgeWhere(f KnowledgeListFilter) (string, []any, int) {
 	args := make([]any, 0, 16)
 	n := 1
 	b.WriteString(`1=1`)
+	if f.PaletteOnly {
+		b.WriteString(` AND ka.content_format='doc_json' AND ka.content LIKE '%"productSheet"%' AND ka.content ~ '"shadeCode"[[:space:]]*:[[:space:]]*"[^"]+'`)
+	}
 	if f.PublishedOnly {
 		b.WriteString(` AND ka.status = 'published' AND ka.published = TRUE`)
 	}
@@ -258,6 +265,9 @@ func knowledgeWhere(f KnowledgeListFilter) (string, []any, int) {
 		b.WriteString(` AND (` + strings.Join(parts, " OR ") + `)`)
 	}
 	if brands := trimNonEmpty(f.Brands); len(brands) > 0 {
+		for i := range brands {
+			brands[i] = escapeLike(brands[i])
+		}
 		b.WriteString(fmt.Sprintf(` AND ka.brand ILIKE ANY($%d)`, n))
 		args = append(args, brands)
 		n++
@@ -267,17 +277,41 @@ func knowledgeWhere(f KnowledgeListFilter) (string, []any, int) {
 		args = append(args, f.SupplierOrgIDs)
 		n++
 	}
-	if len(f.ProductIDs) > 0 {
-		b.WriteString(fmt.Sprintf(` AND (ka.product_id = ANY($%d) OR EXISTS (
-  SELECT 1 FROM knowledge_article_products p WHERE p.article_id=ka.id AND p.product_id = ANY($%d)))`, n, n))
-		args = append(args, f.ProductIDs)
+	// Legacy imports stored the manufacturer's article number in a productSheet node.
+	// Extract the string from text instead of casting legacy/malformed content to JSONB.
+	writeKeys := func(keys []string) {
+		if len(keys) == 0 {
+			return
+		}
+		b.WriteString(fmt.Sprintf(` OR (ka.content_format='doc_json' AND ka.content LIKE '%%"productSheet"%%'
+ AND ka.product_id IS NULL AND NOT EXISTS (SELECT 1 FROM knowledge_article_products p WHERE p.article_id=ka.id)
+ AND lower(btrim(ka.brand) || chr(31) || btrim(substring(ka.content FROM '"sku"[[:space:]]*:[[:space:]]*"([^"]+)"'))) = ANY($%d::text[]))`, n))
+		args = append(args, keys)
 		n++
 	}
+	writeProducts := func(products []uuid.UUID) {
+		b.WriteString(fmt.Sprintf(`(ka.product_id = ANY($%d) OR EXISTS (
+  SELECT 1 FROM knowledge_article_products p WHERE p.article_id=ka.id AND p.product_id = ANY($%d)))`, n, n))
+		args = append(args, products)
+		n++
+	}
+	if len(f.ProductIDs) > 0 {
+		b.WriteString(" AND (")
+		writeProducts(f.ProductIDs)
+		writeKeys(f.ProductKeys)
+		b.WriteString(")")
+	}
 	if len(f.ProductCategoryIDs) > 0 {
-		b.WriteString(fmt.Sprintf(` AND EXISTS (
+		b.WriteString(fmt.Sprintf(` AND (EXISTS (
   SELECT 1 FROM knowledge_article_categories c WHERE c.article_id=ka.id AND c.category_id = ANY($%d))`, n))
 		args = append(args, f.ProductCategoryIDs)
 		n++
+		if len(f.CategoryProductIDs) > 0 {
+			b.WriteString(" OR ")
+			writeProducts(f.CategoryProductIDs)
+		}
+		writeKeys(f.CategoryProductKeys)
+		b.WriteString(")")
 	}
 	if q := strings.TrimSpace(f.Query); q != "" {
 		// escapeLike: a typed "%" or "_" is text, not a wildcard ("50%" must not match everything).

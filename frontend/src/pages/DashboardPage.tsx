@@ -106,7 +106,7 @@ function notificationHref(n: Notification) {
   if (n.entity_type === 'appointment' && n.entity_id) return `/appointments/${n.entity_id}`
   if (n.entity_type === 'conversation' && n.entity_id) return `/messages/${n.entity_id}`
   if (n.entity_type === 'masterclass' && n.entity_id) return `/masterclasses/${n.entity_id}`
-  if (n.entity_type === 'model_request' && n.entity_id) return `/models/${n.entity_id}`
+  if (n.entity_type === 'model_request') return '/notifications'
   if (n.entity_type === 'hair_consultation' && n.entity_id) return `/consultations/${n.entity_id}`
   return '/notifications'
 }
@@ -445,7 +445,7 @@ export function DashboardPage() {
             {appointments.isFetched && <li>Сегодня: <strong>{today.length}</strong></li>}
           </ul>
           <div className="dash-profile-hero__meta">
-            <Link className="dash-premium-pill" to="/profile/subscription" data-testid="dashboard-premium-pill">
+            <Link className="dash-premium-pill" to="/profile" data-testid="dashboard-premium-pill">
               {premiumLabel(sub.data)}
             </Link>
           </div>
@@ -483,7 +483,7 @@ export function DashboardPage() {
       {/* 2. Key actions */}
       <nav className="dash-key-actions" aria-label="Быстрые действия" data-testid="dashboard-key-actions">
         {cabinet.can('calendar') && <Link className="btn btn-secondary" to="/calendar">Календарь</Link>}
-        <Link className="btn btn-secondary" to="/appointments">Записи</Link>
+        <Link className="btn btn-secondary" to="/calendar">Записи</Link>
         {cabinet.can('clients') && <Link className="btn btn-secondary" to="/clients">Клиенты</Link>}
         {cabinet.can('services') && <Link className="btn btn-secondary" to="/services">Услуги</Link>}
         <Link className="btn btn-secondary" to="/messages">Сообщения</Link>
@@ -558,7 +558,7 @@ export function DashboardPage() {
                   )}
                   {w.id === 'calendar' && <CalendarPage embedded />}
                   {w.id === 'today' && <MetricTile label="Сегодня" value={today.length} caption="записей" to="/calendar" />}
-                  {w.id === 'pending' && <MetricTile label="Ожидают" value={pending.length} caption="подтверждения" to="/appointments" />}
+                  {w.id === 'pending' && <MetricTile label="Ожидают" value={pending.length} caption="подтверждения" to="/calendar" />}
                   {w.id === 'messages' && (
                     <MetricTile
                       label="Сообщения"
@@ -569,7 +569,7 @@ export function DashboardPage() {
                   )}
                   {w.id === 'upcoming' && (
                     <div className="stack">
-                      <div className="row between"><h2>Ближайшие записи</h2><Link to="/appointments">Все</Link></div>
+                      <div className="row between"><h2>Ближайшие записи</h2><Link to="/calendar">Все</Link></div>
                       {upcoming.length === 0 && <p className="muted">Нет ближайших записей</p>}
                       {upcoming.map((a) => (
                         <AppointmentCard

@@ -38,6 +38,7 @@ type BranchCloseJob struct {
 	ErrorMessage       string
 	BlockersJSON       json.RawMessage
 	ResultJSON         json.RawMessage
+	BookingResultJSON  json.RawMessage
 	CreatedAt          time.Time
 	UpdatedAt          time.Time
 	CompletedAt        *time.Time

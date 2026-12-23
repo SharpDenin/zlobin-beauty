@@ -43,10 +43,9 @@ export function resetNavHistoryForTests() {
 export const MAIN_NAV_PATHS = new Set([
   '/',
   '/calendar',
-  '/appointments',
+  '/my-appointments',
   '/messages',
   '/search',
-  '/more',
   '/contacts',
   '/profile',
   '/notifications',
@@ -55,6 +54,8 @@ export const MAIN_NAV_PATHS = new Set([
   '/admin',
   '/supplier',
   '/rep',
+  '/salon',
+  '/clients',
 ])
 
 export function isMainNavPath(pathname: string) {

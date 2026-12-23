@@ -4,7 +4,7 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { CircleMarker, MapContainer, TileLayer } from 'react-leaflet'
 import { apiRequest, ApiError } from '@/shared/api/client'
 import { useAuth } from '@/features/auth/AuthProvider'
-import { formatMoney } from '@/shared/lib/money'
+import { formatMoney, formatOrderMoney } from '@/shared/lib/money'
 import { clientOrderLabel, paymentStatusLabel, statusBadgeClass } from '@/shared/lib/status'
 import { fetchPickupBranches, type BranchCard, type SupplierCard } from '@/shared/lib/commerce'
 import { MediaImage } from '@/shared/ui/MediaImage'
@@ -17,6 +17,7 @@ import { CHART } from '@/shared/ui/chart-theme'
 import { productAudienceLabel } from '@/pages/knowledge-helpers'
 import {
   cartLineInsufficient,
+  fulfillmentLines,
   nextCartQty,
   shopHasActiveFilters,
   shopLineTotal,
@@ -91,7 +92,7 @@ type ClientOrder = {
   payment_status?: string
   pickup_branch_id?: string | null
   created_at: string
-  items?: Array<{ product_name: string; brand: string; qty: number; price_minor: number }>
+  items?: Array<{ product_name: string; brand: string; qty: number; qty_delivered?: number; price_minor: number }>
   status_history?: OrderHistoryEntry[]
 }
 
@@ -1221,8 +1222,8 @@ function OrdersView() {
               <strong>{o.order_number ?? formatMoney(o.total_minor)}</strong>
               <span className={`badge ${statusBadgeClass(o.status)}`}>{clientOrderLabel(o.status)}</span>
             </div>
-            <p className="muted">{new Date(o.created_at).toLocaleString('ru-RU')} · {formatMoney(o.total_minor)}</p>
-            <p>{(o.items ?? []).map((it) => `${it.brand} ${it.product_name} × ${it.qty}`).join(', ') || 'Состав заказа'}</p>
+            <p className="muted">{new Date(o.created_at).toLocaleString('ru-RU')} · {formatOrderMoney(o.total_minor)}</p>
+            <p>{fulfillmentLines(o.items).map((it) => `${it.brand} ${it.product_name} × ${it.quantityLabel}`).join(', ') || 'Состав заказа'}</p>
             <p className="muted">Салон: {salonName(o.pickup_branch_id) || o.delivery_address || '—'}</p>
             <p className="muted">Оплата: {shopPaymentStatus(o)} · {paymentLabel(o.payment_method)}</p>
             <div className="row wrap shop-order-actions">
@@ -1329,14 +1330,14 @@ function OrderDetailView({ id }: { id: string }) {
             <p className="muted">{new Date(order.data.created_at).toLocaleString('ru-RU')}</p>
             <p><strong>Салон:</strong> {salon ? branchLabel(salon) : order.data.delivery_address}</p>
             <p><strong>Оплата:</strong> {paymentLabel(order.data.payment_method)} · {shopPaymentStatus(order.data)}</p>
-            <p><strong>Итого:</strong> {formatMoney(order.data.total_minor)}</p>
+            <p><strong>Итого:</strong> {formatOrderMoney(order.data.total_minor)}</p>
           </section>
           <section className="card stack">
             <h2>Товары</h2>
-            {(order.data.items ?? []).map((it, i) => (
+            {fulfillmentLines(order.data.items).map((it, i) => (
               <div key={i} className="row between wrap">
-                <span>{it.brand} {it.product_name} × {it.qty}</span>
-                <span>{formatMoney(Math.round(it.price_minor * it.qty))}</span>
+                <span>{it.brand} {it.product_name} × {it.quantityLabel}</span>
+                <span>{formatOrderMoney(shopLineTotal(it.actual, it.price_minor))}</span>
               </div>
             ))}
           </section>

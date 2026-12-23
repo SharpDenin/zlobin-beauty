@@ -65,6 +65,9 @@ describe('inventory-helpers', () => {
   })
 
   it('disables commit until required items are checked', () => {
+    for (const damaged of [-1, 3, Infinity, NaN]) {
+      expect(canCommitReceipt([{ remaining: 10, accepted: 8, damaged, rejected: 0, checked: true }])).toBe(false)
+    }
     expect(canCommitReceipt([
       { remaining: 10, accepted: 8, damaged: 1, rejected: 1, checked: false },
     ])).toBe(false)

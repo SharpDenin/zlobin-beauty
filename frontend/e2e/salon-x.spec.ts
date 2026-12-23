@@ -85,18 +85,18 @@ async function clearClientCart(token: string) {
     })
   }
 }
-async function shopProductInStock(token: string, opts?: { skuPrefix?: string; excludeRace?: boolean }) {
-  const res = await fetch(`${api}/v1/commerce/shop/products?limit=100`, {
+async function seededShopProducts(token: string, skuPrefix: string, excludeRace = true) {
+  const res = await fetch(`${api}/v1/commerce/shop/products?limit=100&q=${encodeURIComponent(skuPrefix)}`, {
     headers: { Authorization: `Bearer ${token}` },
   })
   expect(res.ok).toBeTruthy()
   const { items } = await res.json() as { items?: Array<{ id: string; sku?: string; available?: number }> }
-  return (items ?? []).find((p) => {
-    if ((p.available ?? 0) <= 0) return false
-    if (opts?.excludeRace !== false && p.sku?.includes('RACE')) return false
-    if (opts?.skuPrefix && !p.sku?.startsWith(opts.skuPrefix)) return false
-    return true
-  })
+  return (items ?? []).filter(p => (p.available ?? 0) > 0 && p.sku?.startsWith(skuPrefix)
+    && (!excludeRace || !p.sku.includes('RACE')))
+}
+
+async function shopProductInStock(token: string, opts?: { skuPrefix?: string; excludeRace?: boolean }) {
+  return (await seededShopProducts(token, opts?.skuPrefix ?? 'S1-', opts?.excludeRace))[0]
 }
 
 async function salonPickupBranchId(masterToken: string) {
@@ -735,13 +735,9 @@ test.describe('Salon-X P0 flows (seeded stack)', () => {
     await clearClientCart(client.access_token)
     const supplier = await apiLogin('supplier1@demo.local')
     const supplier2 = await apiLogin('supplier2@demo.local')
-    const list1 = await fetch(`${api}/v1/commerce/shop/products?limit=50`, {
-      headers: { Authorization: `Bearer ${client.access_token}` },
-    })
-    const { items: all } = await list1.json() as { items?: Array<{ id: string; organization_id: string; sku: string }> }
-    const org1Products = (all ?? []).filter((p) => p.sku.startsWith('S1-') && !p.sku.includes('RACE'))
-    const org2Products = (all ?? []).filter((p) => p.sku.startsWith('S2-'))
-    expect(org1Products.length).toBeGreaterThan(0)
+    const org1Products = await seededShopProducts(client.access_token, 'S1-')
+    const org2Products = await seededShopProducts(client.access_token, 'S2-')
+    expect(org1Products.length).toBeGreaterThanOrEqual(2)
     expect(org2Products.length).toBeGreaterThan(0)
     await fetch(`${api}/v1/commerce/shop/cart/items`, {
       method: 'PUT',
@@ -872,7 +868,9 @@ test.describe('Salon-X P0 flows (seeded stack)', () => {
     const detail = await fetch(`${api}/v1/commerce/shop/orders/${orderId}`, {
       headers: { Authorization: `Bearer ${client.access_token}` },
     })
-    const orderDetail = await detail.json() as { items: Array<{ product_id: string; qty: number }> }
+    expect(detail.status).toBe(200)
+    const orderDetail = await detail.json() as { total_minor: number; items: Array<{ product_id: string; qty: number }> }
+    expect(orderDetail.total_minor).toBeGreaterThan(0)
     const complete = await fetch(`${api}/v1/commerce/rep/deliveries/${orderId}/complete`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${rep.access_token}`, 'Content-Type': 'application/json' },
@@ -880,7 +878,7 @@ test.describe('Salon-X P0 flows (seeded stack)', () => {
         items: orderDetail.items.map((it) => ({ product_id: it.product_id, qty_delivered: it.qty })),
         note: 'e2e',
         payment_received: true,
-        amount_collected_minor: 89000,
+        amount_collected_minor: orderDetail.total_minor,
       }),
     })
     expect(complete.status).toBeLessThan(300)
@@ -1347,7 +1345,7 @@ test.describe('Salon-X P0 flows (seeded stack)', () => {
     await expect(page.getByText(taskTitle).first()).toBeVisible({ timeout: 15_000 })
     if (info.project.name === 'phone-390') {
       await page.goto('/warehouse')
-      await expect(page.getByRole('heading', { name: 'Склад' })).toBeVisible({ timeout: 15_000 })
+      await expect(page.getByRole('heading', { name: 'Склад', level: 1, exact: true })).toBeVisible({ timeout: 15_000 })
       await expect(page.getByText(/доступно|резерв|в пути/).first()).toBeVisible()
     }
   })
@@ -1365,7 +1363,7 @@ test.describe('Salon-X P0 flows (seeded stack)', () => {
 
     if (info.project.name === 'phone-390') {
       await page.getByTestId('rep-warehouse-link').click()
-      await expect(page.getByRole('heading', { name: 'Склад' })).toBeVisible({ timeout: 15_000 })
+      await expect(page.getByRole('heading', { name: 'Склад', level: 1, exact: true })).toBeVisible({ timeout: 15_000 })
       await expect(page.locator('.product-card .badge, .badge').filter({ hasText: /Достаточный запас|Низкий запас|Нет в наличии/ }).first()).toBeVisible({ timeout: 15_000 })
     }
   })
@@ -1855,15 +1853,19 @@ test.describe('Salon-X P0 flows (seeded stack)', () => {
 
   test('phase6 chain owner branch switcher changes staff context', async ({ page }, info) => {
     test.skip(!['phone-390', 'laptop-1366'].includes(info.project.name), 'phase6 viewports')
+    const prompt = page.getByTestId('email-verify-prompt-dismiss')
+    await page.addLocatorHandler(prompt, () => prompt.click())
     await loginUI(page, 'chain1@demo.local')
-    const branchSwitch = page.getByTestId('chain-branch-switcher').locator('visible=true').first()
+    const branchSwitch = page.getByRole('main').getByRole('combobox', { name: 'Филиал' })
     await expect(branchSwitch).toBeVisible({ timeout: 15_000 })
-    await branchSwitch.selectOption({ label: 'Новосибирск' })
+    const [branchId] = await branchSwitch.selectOption({ label: 'Новосибирск' })
+    expect(branchId).toBeTruthy()
+    await expect(branchSwitch).toHaveValue(branchId)
     await page.goto('/staff')
-    await expect(page.getByText(/Сеть Salon-X \(demo\) · Новосибирск/)).toBeVisible({ timeout: 15_000 })
-    await page.goto('/calendar')
+    await expect(page.getByTestId('staff-branch-context')).toHaveText('Сеть «Лебедева» · Новосибирск', { timeout: 15_000 })
+    await page.goto('/calendar?scope=salon')
     await openCalendarControls(page)
-    await expect(page.getByTestId('calendar-branch-switcher')).toHaveValue(/.+/)
+    await expect(page.getByTestId('calendar-branch-switcher')).toHaveValue(branchId)
   })
 
   test('phase6 hints dismiss persists and global off hides them', async ({ page }, info) => {
@@ -2944,7 +2946,7 @@ test.describe('Salon-X P0 flows (seeded stack)', () => {
     await page.getByTestId('commit-receipt').click()
     await expect(page.getByTestId('receipt-summary')).toBeVisible()
     await page.getByTestId('confirm-receipt').click()
-    await expect(page).toHaveURL(/\/inventory$/, { timeout: 15_000 })
+    await expect(page).toHaveURL(`/inventory?organization_id=${orgId}`, { timeout: 15_000 })
     expect(await stockOf()).toBe(baseline + 6)
 
     await page.goto(`/inventory/${product!.id}`)

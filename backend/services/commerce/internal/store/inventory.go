@@ -164,7 +164,7 @@ FROM supplier_order_items i
 JOIN supplier_orders o ON o.id = i.order_id
 WHERE o.buyer_org_id=$1
   AND o.location_id=$2
-  AND o.status IN ('confirmed','processing','picking','ready_for_dispatch','in_transit','delivered','completed','accepted_partial')
+  AND o.status IN ('new','submitted','confirmed','processing','picking','ready_for_dispatch','in_transit','delivered','completed','accepted_partial')
 GROUP BY i.product_id
 HAVING COALESCE(SUM(GREATEST(i.qty_ordered - i.qty_accepted - i.qty_damaged - i.qty_rejected, 0)), 0) > 0.0001`, buyerOrgID, locationID)
 	if err != nil {

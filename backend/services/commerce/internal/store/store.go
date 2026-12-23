@@ -156,15 +156,20 @@ func scanProductRow(rows pgx.Rows) (*domain.Product, error) {
 // (consumption/write_off are negative). For reserve/unreserve m.Qty is the
 // positive amount; qty_before/qty_after track qty_reserved instead of on_hand.
 func applyMovementTx(ctx context.Context, tx pgx.Tx, m domain.StockMovement) (domain.StockMovement, error) {
+	// FOR UPDATE cannot lock a missing row. Let the unique key serialize
+	// concurrent first receipts, then read the committed balance under lock.
+	if _, err := tx.Exec(ctx, `
+INSERT INTO stock_balances(location_id, product_id, qty_on_hand, qty_reserved, updated_at)
+VALUES ($1,$2,0,0,$3) ON CONFLICT (location_id, product_id) DO NOTHING`,
+		m.LocationID, m.ProductID, m.CreatedAt); err != nil {
+		return domain.StockMovement{}, err
+	}
 	var onHand, reserved float64
 	err := tx.QueryRow(ctx, `
 SELECT qty_on_hand, qty_reserved FROM stock_balances WHERE location_id=$1 AND product_id=$2 FOR UPDATE`,
 		m.LocationID, m.ProductID).Scan(&onHand, &reserved)
 	if err != nil {
-		if !errors.Is(err, pgx.ErrNoRows) {
-			return domain.StockMovement{}, err
-		}
-		onHand, reserved = 0, 0
+		return domain.StockMovement{}, err
 	}
 
 	out, err := computeMovement(m, StockState{OnHand: onHand, Reserved: reserved})
@@ -175,10 +180,8 @@ SELECT qty_on_hand, qty_reserved FROM stock_balances WHERE location_id=$1 AND pr
 	onHand, reserved = out.State.OnHand, out.State.Reserved
 
 	if _, err := tx.Exec(ctx, `
-INSERT INTO stock_balances(location_id, product_id, qty_on_hand, qty_reserved, updated_at)
-VALUES ($1,$2,$3,$4,$5)
-ON CONFLICT (location_id, product_id) DO UPDATE SET
-  qty_on_hand=EXCLUDED.qty_on_hand, qty_reserved=EXCLUDED.qty_reserved, updated_at=EXCLUDED.updated_at`,
+UPDATE stock_balances SET qty_on_hand=$3, qty_reserved=$4, updated_at=$5
+WHERE location_id=$1 AND product_id=$2`,
 		m.LocationID, m.ProductID, onHand, reserved, m.CreatedAt); err != nil {
 		return domain.StockMovement{}, err
 	}
@@ -484,12 +487,19 @@ FROM supplier_order_items WHERE order_id=$1 ORDER BY id`, orderID)
 	return scanOrderItems(rows)
 }
 
-func (s *Store) ListOrders(ctx context.Context, orgID uuid.UUID, asSupplier bool) ([]domain.SupplierOrder, error) {
-	col := "buyer_org_id"
+func (s *Store) ListOrders(ctx context.Context, orgID, actor uuid.UUID, asSupplier bool) ([]domain.SupplierOrder, error) {
+	// A solo master's scope equals their user ID and has no shared stock.
+	where := `buyer_org_id=$1 AND EXISTS (
+  SELECT 1 FROM stock_locations l
+  WHERE l.id=supplier_orders.location_id AND l.organization_id=$1
+    AND ((l.kind=$3 AND l.owner_user_id=$2) OR (l.kind<>$3 AND $1<>$2))
+)`
+	args := []any{orgID, actor, domain.LocationMaster}
 	if asSupplier {
-		col = "supplier_org_id"
+		where = "supplier_org_id=$1"
+		args = []any{orgID}
 	}
-	rows, err := s.pool.Query(ctx, `SELECT `+orderColumns+` FROM supplier_orders WHERE `+col+`=$1 ORDER BY created_at DESC`, orgID)
+	rows, err := s.pool.Query(ctx, `SELECT `+orderColumns+` FROM supplier_orders WHERE `+where+` ORDER BY created_at DESC`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -552,18 +562,66 @@ WHERE sl.organization_id=$1 AND sl.kind='supplier'
 	return n, err
 }
 
-func (s *Store) UpdateOrderStatus(ctx context.Context, id uuid.UUID, status string, now time.Time, estimatedDeliveryAt *time.Time) error {
-	tag, err := s.pool.Exec(ctx, `
+// Posting stock and closing the corresponding order are a single operation.
+// The previous status in the WHERE clause guards against concurrent confirmations.
+func (s *Store) UpdateOrderStatus(ctx context.Context, order domain.SupplierOrder, actor uuid.UUID, status string, now time.Time, estimatedDeliveryAt *time.Time) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	tag, err := tx.Exec(ctx, `
 UPDATE supplier_orders
 SET status=$2,
     estimated_delivery_at=COALESCE($4, estimated_delivery_at),
     updated_at=$3
-WHERE id=$1`, id, status, now, estimatedDeliveryAt)
+WHERE id=$1 AND status=$5`, order.ID, status, now, estimatedDeliveryAt, order.Status)
 	if err != nil {
 		return err
 	}
 	if tag.RowsAffected() == 0 {
-		return apperr.NotFound("order not found")
+		return apperr.Conflict("order status changed")
+	}
+	if err := postSupplierOrderStock(ctx, tx, order, actor, status, now); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+func postSupplierOrderStock(ctx context.Context, tx pgx.Tx, order domain.SupplierOrder, actor uuid.UUID, status string, now time.Time) error {
+	var kind string
+	switch status {
+	case domain.OrderStatusCompleted:
+		kind = domain.MovementShipment
+	case domain.OrderStatusCancelled:
+		kind = domain.MovementRelease
+	default:
+		return nil
+	}
+	var locationID uuid.UUID
+	err := tx.QueryRow(ctx, `
+SELECT id FROM stock_locations WHERE organization_id=$1 AND kind=$2 ORDER BY created_at LIMIT 1`,
+		order.SupplierOrgID, domain.LocationSupplier).Scan(&locationID)
+	if err != nil {
+		return err
+	}
+	rows, err := tx.Query(ctx, `SELECT `+orderItemColumns+` FROM supplier_order_items WHERE order_id=$1 ORDER BY product_id`, order.ID)
+	if err != nil {
+		return err
+	}
+	items, err := scanOrderItems(rows)
+	if err != nil {
+		return err
+	}
+	for _, item := range items {
+		_, err := applyMovementTx(ctx, tx, domain.StockMovement{
+			ID: uuid.Must(uuid.NewV7()), LocationID: locationID, ProductID: item.ProductID, Kind: kind,
+			Qty: item.QtyOrdered, Reason: "order " + kind, ActorUserID: actor,
+			RefType: "supplier_order", RefID: &order.ID, CreatedAt: now,
+		})
+		if err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -631,7 +689,7 @@ func (s *Store) AcceptOrder(ctx context.Context, orderID, actorUserID uuid.UUID,
 		order.IdempotencyKey = *idem
 	}
 
-	if order.Status != domain.OrderStatusDelivered && order.Status != domain.OrderStatusCompleted && order.Status != domain.OrderStatusAcceptedPartial {
+	if order.Status != domain.OrderStatusDelivered && order.Status != domain.OrderStatusCompleted && order.Status != domain.OrderStatusAcceptedPartial && order.Status != domain.OrderStatusAcceptedFull {
 		return nil, nil, apperr.Conflict("order is not ready to be accepted")
 	}
 
@@ -647,18 +705,29 @@ FROM supplier_order_items WHERE order_id=$1 FOR UPDATE`, orderID)
 	}
 
 	if idempotencyKey != "" {
+		keys := make([]string, 0, len(accept)*3)
 		for _, a := range accept {
 			for _, kind := range []string{domain.MovementReceipt, domain.MovementDamage, domain.MovementRejection} {
-				existing, err := s.GetMovementByIdempotencyKey(ctx, domain.AcceptMovementIdempotencyKey(idempotencyKey, kind, a.ProductID))
-				if err != nil {
-					return nil, nil, err
-				}
-				if existing != nil {
-					_ = tx.Rollback(ctx)
-					return &order, items, nil
-				}
+				keys = append(keys, domain.AcceptMovementIdempotencyKey(idempotencyKey, kind, a.ProductID))
 			}
 		}
+		// Check every line after locking the order. Re-entering the pool here
+		// would block if each available connection is already accepting an order.
+		var matches, sameOrder int64
+		if err := tx.QueryRow(ctx, `
+SELECT COUNT(*), COUNT(*) FILTER (WHERE location_id=$2 AND ref_type='supplier_order' AND ref_id=$3)
+FROM stock_movements WHERE idempotency_key = ANY($1::text[])`, keys, order.LocationID, order.ID).Scan(&matches, &sameOrder); err != nil {
+			return nil, nil, err
+		}
+		if matches != sameOrder {
+			return nil, nil, apperr.Conflict("idempotency_key already used")
+		}
+		if matches > 0 {
+			return &order, items, nil
+		}
+	}
+	if order.Status == domain.OrderStatusAcceptedFull {
+		return &order, items, nil
 	}
 
 	byProduct := make(map[uuid.UUID]*domain.SupplierOrderItem, len(items))
@@ -666,6 +735,8 @@ FROM supplier_order_items WHERE order_id=$1 FOR UPDATE`, orderID)
 		byProduct[items[i].ProductID] = &items[i]
 	}
 	refID := order.ID
+	// Concurrent receipts for different orders must lock balances in the same order.
+	sort.Slice(accept, func(i, j int) bool { return accept[i].ProductID.String() < accept[j].ProductID.String() })
 	for _, a := range accept {
 		item, ok := byProduct[a.ProductID]
 		if !ok {
@@ -696,10 +767,7 @@ FROM supplier_order_items WHERE order_id=$1 FOR UPDATE`, orderID)
 				IdempotencyKey: domain.AcceptMovementIdempotencyKey(idempotencyKey, domain.MovementReceipt, item.ProductID),
 			}
 			if _, err := applyMovementTx(ctx, tx, mv); err != nil {
-				if o, lines, replayErr := s.replayAccept(ctx, tx, orderID, idempotencyKey, err); replayErr == nil {
-					return o, lines, nil
-				}
-				return nil, nil, err
+				return nil, nil, acceptMovementError(idempotencyKey, err)
 			}
 			item.QtyAccepted += a.QtyAccepted
 		}
@@ -712,10 +780,7 @@ FROM supplier_order_items WHERE order_id=$1 FOR UPDATE`, orderID)
 				IdempotencyKey: domain.AcceptMovementIdempotencyKey(idempotencyKey, domain.MovementDamage, item.ProductID),
 			}
 			if _, err := applyMovementTx(ctx, tx, mv); err != nil {
-				if o, lines, replayErr := s.replayAccept(ctx, tx, orderID, idempotencyKey, err); replayErr == nil {
-					return o, lines, nil
-				}
-				return nil, nil, err
+				return nil, nil, acceptMovementError(idempotencyKey, err)
 			}
 			item.QtyDamaged += a.QtyDamaged
 		}
@@ -728,10 +793,7 @@ FROM supplier_order_items WHERE order_id=$1 FOR UPDATE`, orderID)
 				IdempotencyKey: domain.AcceptMovementIdempotencyKey(idempotencyKey, domain.MovementRejection, item.ProductID),
 			}
 			if _, err := applyMovementTx(ctx, tx, mv); err != nil {
-				if o, lines, replayErr := s.replayAccept(ctx, tx, orderID, idempotencyKey, err); replayErr == nil {
-					return o, lines, nil
-				}
-				return nil, nil, err
+				return nil, nil, acceptMovementError(idempotencyKey, err)
 			}
 			item.QtyRejected += a.QtyRejected
 		}
@@ -771,20 +833,13 @@ FROM supplier_order_items WHERE order_id=$1 FOR UPDATE`, orderID)
 	return &order, items, nil
 }
 
-func (s *Store) replayAccept(ctx context.Context, tx pgx.Tx, orderID uuid.UUID, idempotencyKey string, cause error) (*domain.SupplierOrder, []domain.SupplierOrderItem, error) {
-	if !isUniqueViolation(cause) || idempotencyKey == "" {
-		return nil, nil, cause
+func acceptMovementError(key string, cause error) error {
+	// Replays for this order serialize on its row lock and return above.
+	// A concurrent unique-key collision here belongs to another operation.
+	if key != "" && isUniqueViolation(cause) {
+		return apperr.Conflict("idempotency_key already used")
 	}
-	_ = tx.Rollback(ctx)
-	o, err := s.GetOrder(ctx, orderID)
-	if err != nil || o == nil {
-		return nil, nil, cause
-	}
-	items, err := s.ListOrderItems(ctx, orderID)
-	if err != nil {
-		return nil, nil, err
-	}
-	return o, items, nil
+	return cause
 }
 
 func scanOrder(row pgx.Row) (*domain.SupplierOrder, error) {
@@ -867,24 +922,32 @@ WHERE id=$1`,
 }
 
 // CompleteDelivery marks delivery delivered and order completed in one transaction.
-func (s *Store) CompleteDelivery(ctx context.Context, deliveryID, orderID uuid.UUID, deliveredAt, now time.Time) error {
+func (s *Store) CompleteDelivery(ctx context.Context, deliveryID uuid.UUID, order domain.SupplierOrder, actor uuid.UUID, now time.Time) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(ctx)
 	tag, err := tx.Exec(ctx, `
-UPDATE order_deliveries SET status=$2, delivered_at=$3, updated_at=$4 WHERE id=$1`,
-		deliveryID, domain.DeliveryStatusDelivered, deliveredAt, now)
+UPDATE order_deliveries SET status=$2, delivered_at=$3, updated_at=$3
+WHERE id=$1 AND order_id=$4 AND status IN ('in_transit','arrived')`,
+		deliveryID, domain.DeliveryStatusDelivered, now, order.ID)
 	if err != nil {
 		return err
 	}
 	if tag.RowsAffected() == 0 {
-		return apperr.NotFound("delivery not found")
+		return apperr.Conflict("delivery status changed")
 	}
-	if _, err := tx.Exec(ctx, `
-UPDATE supplier_orders SET status=$2, estimated_delivery_at=COALESCE(estimated_delivery_at, $3), updated_at=$4 WHERE id=$1`,
-		orderID, domain.OrderStatusCompleted, deliveredAt, now); err != nil {
+	tag, err = tx.Exec(ctx, `
+UPDATE supplier_orders SET status=$2, estimated_delivery_at=COALESCE(estimated_delivery_at, $3), updated_at=$3
+WHERE id=$1 AND status=$4`, order.ID, domain.OrderStatusCompleted, now, order.Status)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return apperr.Conflict("order status changed")
+	}
+	if err := postSupplierOrderStock(ctx, tx, order, actor, domain.OrderStatusCompleted, now); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)

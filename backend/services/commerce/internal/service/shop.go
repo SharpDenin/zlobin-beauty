@@ -20,8 +20,16 @@ import (
 
 // --- shop catalog ---
 
-func (s *Service) ListShopProducts(ctx context.Context, q, brand string, limit int) ([]domain.ShopProduct, error) {
-	items, err := s.store.ListPublishedProducts(ctx, strings.TrimSpace(q), strings.TrimSpace(brand), limit)
+func (s *Service) KnowledgeProducts(ctx context.Context, products, categories []uuid.UUID) ([]store.KnowledgeProduct, error) {
+	items, err := s.store.KnowledgeProducts(ctx, products, categories)
+	if err != nil {
+		return nil, apperr.Internal(err)
+	}
+	return items, nil
+}
+
+func (s *Service) ListShopProducts(ctx context.Context, q, brand string, limit int, professional bool) ([]domain.ShopProduct, error) {
+	items, err := s.store.ListPublishedProducts(ctx, strings.TrimSpace(q), strings.TrimSpace(brand), limit, professional)
 	if err != nil {
 		return nil, apperr.Internal(err)
 	}
@@ -530,6 +538,17 @@ type DeliveredItemInput struct {
 	QtyDelivered float64
 }
 
+func validateDeliveryPayment(in CompleteDeliveryInput, total int64) error {
+	if in.PaymentReceived {
+		if in.AmountCollectedMinor <= 0 || in.AmountCollectedMinor > total {
+			return apperr.Validation("payment must be positive and cannot exceed the order total")
+		}
+	} else if in.AmountCollectedMinor != 0 {
+		return apperr.Validation("payment_received is required for a collected amount")
+	}
+	return nil
+}
+
 func (s *Service) CompleteRepDelivery(ctx context.Context, actor, orderID uuid.UUID, in CompleteDeliveryInput) (*domain.ClientOrder, []domain.ClientOrderItem, error) {
 	o, err := s.store.GetClientOrder(ctx, orderID)
 	if err != nil {
@@ -546,6 +565,9 @@ func (s *Service) CompleteRepDelivery(ctx context.Context, actor, orderID uuid.U
 	isRepMember := s.requireMembership(ctx, o.SupplierOrgID, actor, "rep") == nil
 	if !isOwnerAdmin && !(isAssignedRep && isRepMember) {
 		return nil, nil, apperr.Forbidden("not authorized to complete this delivery")
+	}
+	if err := validateDeliveryPayment(in, o.TotalMinor); err != nil {
+		return nil, nil, err
 	}
 	if len(in.Items) == 0 {
 		return nil, nil, apperr.Validation("at least one item is required")
@@ -576,7 +598,7 @@ func (s *Service) CompleteRepDelivery(ctx context.Context, actor, orderID uuid.U
 		}
 	}
 	outOrder, outItems, err := s.store.MarkDelivered(ctx, store.MarkDeliveredParams{
-		OrderID: orderID, Items: delivered, DeliveryNote: strings.TrimSpace(in.Note),
+		OrderID: orderID, Items: delivered, DeliveryNote: strings.TrimSpace(in.Note), RequireAssignment: !isOwnerAdmin,
 		AmountCollectedMinor: in.AmountCollectedMinor, ActorUserID: actor,
 		History: history, DebtPayment: debtPayment, Now: now,
 	})

@@ -360,22 +360,22 @@ func (a *API) createBranch(w http.ResponseWriter, r *http.Request) {
 }
 
 type patchBranchReq struct {
-	Name             *string  `json:"name"`
-	City             *string  `json:"city"`
-	AddressLine      *string  `json:"address_line"`
-	Phone            *string  `json:"phone"`
-	Timezone         *string  `json:"timezone"`
-	Published        *bool    `json:"published"`
-	PickupEnabled    *bool    `json:"pickup_enabled"`
-	Latitude         *float64 `json:"latitude"`
-	Longitude        *float64 `json:"longitude"`
-	WorkingHoursNote *string  `json:"working_hours_note"`
-	PhotoMediaID     *string  `json:"photo_media_id"`
-	OffersCoworking  *bool    `json:"offers_coworking"`
-	ChairCount       *int     `json:"chair_count"`
-	CabinetCount     *int     `json:"cabinet_count"`
-	Facilities       map[string]bool `json:"facilities"`
-	FacilitiesOther  *string  `json:"facilities_other"`
+	Name             *string                   `json:"name"`
+	City             *string                   `json:"city"`
+	AddressLine      *string                   `json:"address_line"`
+	Phone            *string                   `json:"phone"`
+	Timezone         *string                   `json:"timezone"`
+	Published        *bool                     `json:"published"`
+	PickupEnabled    *bool                     `json:"pickup_enabled"`
+	Latitude         *float64                  `json:"latitude"`
+	Longitude        *float64                  `json:"longitude"`
+	WorkingHoursNote *string                   `json:"working_hours_note"`
+	PhotoMediaID     *string                   `json:"photo_media_id"`
+	OffersCoworking  *bool                     `json:"offers_coworking"`
+	ChairCount       *int                      `json:"chair_count"`
+	CabinetCount     *int                      `json:"cabinet_count"`
+	Facilities       map[string]bool           `json:"facilities"`
+	FacilitiesOther  *string                   `json:"facilities_other"`
 	Consumables      *domain.BranchConsumables `json:"consumables"`
 }
 
@@ -397,7 +397,7 @@ func (a *API) updateBranch(w http.ResponseWriter, r *http.Request) {
 		Phone: req.Phone, Timezone: req.Timezone, Published: req.Published,
 		PickupEnabled: req.PickupEnabled, Latitude: req.Latitude, Longitude: req.Longitude,
 		WorkingHoursNote: req.WorkingHoursNote,
-		OffersCoworking: req.OffersCoworking, ChairCount: req.ChairCount, CabinetCount: req.CabinetCount,
+		OffersCoworking:  req.OffersCoworking, ChairCount: req.ChairCount, CabinetCount: req.CabinetCount,
 		FacilitiesOther: req.FacilitiesOther,
 	}
 	if req.Facilities != nil {
@@ -563,11 +563,11 @@ func (a *API) orgClose(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.JSON(w, http.StatusOK, map[string]any{
-		"organization_id":         res.OrganizationID.String(),
-		"status":                  res.Status,
-		"published":               res.Published,
-		"branches_closed":         res.BranchesClosed,
-		"cancelled_appointments":  res.CancelledAppointments,
+		"organization_id":        res.OrganizationID.String(),
+		"status":                 res.Status,
+		"published":              res.Published,
+		"branches_closed":        res.BranchesClosed,
+		"cancelled_appointments": res.CancelledAppointments,
 	})
 }
 
@@ -583,17 +583,17 @@ func orgClosePreflightDTO(p *domain.OrgClosePreflight) map[string]any {
 		branches = append(branches, branchClosePreflightDTO(&p.Branches[i]))
 	}
 	return map[string]any{
-		"organization_id":      p.OrganizationID.String(),
-		"organization_name":    p.OrganizationName,
-		"status":               p.Status,
-		"published":            p.Published,
-		"already_closed":       p.AlreadyClosed,
-		"active_branches":      p.ActiveBranches,
-		"future_appointments":  p.FutureAppointments,
-		"masters_affected":     p.MastersAffected,
-		"blockers":             blockers,
-		"can_close":            p.CanClose,
-		"branches":             branches,
+		"organization_id":     p.OrganizationID.String(),
+		"organization_name":   p.OrganizationName,
+		"status":              p.Status,
+		"published":           p.Published,
+		"already_closed":      p.AlreadyClosed,
+		"active_branches":     p.ActiveBranches,
+		"future_appointments": p.FutureAppointments,
+		"masters_affected":    p.MastersAffected,
+		"blockers":            blockers,
+		"can_close":           p.CanClose,
+		"branches":            branches,
 	}
 }
 
@@ -1012,6 +1012,7 @@ func parseUUIDList(raw []string) []uuid.UUID {
 
 func repDTO(r domain.SupplierRepresentative) map[string]any {
 	return map[string]any{
+		"organization_id": r.OrganizationID.String(), "salon_branch_ids": r.SalonBranchIDs,
 		"id": r.ID.String(), "user_id": r.UserID.String(),
 		"city": r.City, "territory": r.Territory, "active": r.Active,
 		"display_name": r.DisplayName, "email": r.Email,
@@ -1105,7 +1106,16 @@ func (a *API) getRep(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) myRep(w http.ResponseWriter, r *http.Request) {
 	claims, _ := httpx.ClaimsFrom(r.Context())
-	rep, err := a.svc.MyRepresentative(r.Context(), claims.UserID)
+	var orgID uuid.UUID
+	if raw := r.URL.Query().Get("organization_id"); raw != "" {
+		id, err := uuid.Parse(raw)
+		if err != nil || id == uuid.Nil {
+			httpx.WriteError(w, r, a.log, apperr.Validation("invalid organization_id"))
+			return
+		}
+		orgID = id
+	}
+	rep, err := a.svc.MyRepresentative(r.Context(), claims.UserID, orgID)
 	if err != nil {
 		httpx.WriteError(w, r, a.log, err)
 		return

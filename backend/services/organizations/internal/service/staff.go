@@ -188,19 +188,25 @@ func (s *Service) GetRepresentative(ctx context.Context, actor, orgID, id uuid.U
 	}
 	if err := s.requireOwnerAdmin(ctx, orgID, actor); err != nil {
 		own, _ := s.store.GetRepresentativeByUser(ctx, orgID, actor)
-		if own == nil || own.ID != id {
+		if own == nil || !own.Active || own.ID != id {
 			return nil, err
 		}
 	}
 	return rep, nil
 }
 
-func (s *Service) MyRepresentative(ctx context.Context, actor uuid.UUID) (*domain.SupplierRepresentative, error) {
-	rep, err := s.store.GetRepresentativeByUserAny(ctx, actor)
+func (s *Service) MyRepresentative(ctx context.Context, actor, orgID uuid.UUID) (*domain.SupplierRepresentative, error) {
+	var rep *domain.SupplierRepresentative
+	var err error
+	if orgID == uuid.Nil {
+		rep, err = s.store.GetRepresentativeByUserAny(ctx, actor)
+	} else {
+		rep, err = s.store.GetRepresentativeByUser(ctx, orgID, actor)
+	}
 	if err != nil {
 		return nil, apperr.Internal(err)
 	}
-	if rep == nil {
+	if rep == nil || !rep.Active {
 		return nil, apperr.NotFound("representative profile not found")
 	}
 	return rep, nil
@@ -266,7 +272,7 @@ func (s *Service) CreateTask(ctx context.Context, actor, orgID, repID uuid.UUID,
 func (s *Service) ListTasks(ctx context.Context, actor, orgID uuid.UUID, repID *uuid.UUID) ([]domain.RepresentativeTask, error) {
 	if err := s.requireOwnerAdmin(ctx, orgID, actor); err != nil {
 		own, _ := s.store.GetRepresentativeByUser(ctx, orgID, actor)
-		if own == nil {
+		if own == nil || !own.Active {
 			return nil, err
 		}
 		id := own.ID
@@ -298,12 +304,15 @@ func (s *Service) UpdateTaskStatus(ctx context.Context, actor, taskID uuid.UUID,
 	}
 	isOwner := s.requireOwnerAdmin(ctx, t.OrganizationID, actor) == nil
 	rep, _ := s.store.GetRepresentativeByUser(ctx, t.OrganizationID, actor)
-	isRep := rep != nil && rep.ID == t.RepresentativeID
+	isRep := rep != nil && rep.Active && rep.ID == t.RepresentativeID
 	if !isOwner && !isRep {
 		return nil, apperr.Forbidden("not allowed")
 	}
 	status = strings.TrimSpace(status)
 	if isRep && !isOwner {
+		if t.Status == "done" || t.Status == "cancelled" {
+			return nil, apperr.Conflict("task is already closed")
+		}
 		switch status {
 		case "in_progress", "done":
 		default:
@@ -330,7 +339,7 @@ func (s *Service) UpdateTaskStatus(ctx context.Context, actor, taskID uuid.UUID,
 func (s *Service) RecommendRoute(ctx context.Context, actor, orgID, repID uuid.UUID, date time.Time, originLat, originLng float64, stops []domain.FieldRouteStop) (*domain.FieldRoute, error) {
 	if err := s.requireOwnerAdmin(ctx, orgID, actor); err != nil {
 		own, _ := s.store.GetRepresentativeByUser(ctx, orgID, actor)
-		if own == nil || own.ID != repID {
+		if own == nil || !own.Active || own.ID != repID {
 			return nil, err
 		}
 	}
@@ -393,7 +402,7 @@ func (s *Service) RecommendRoute(ctx context.Context, actor, orgID, repID uuid.U
 func (s *Service) ListRoutes(ctx context.Context, actor, orgID uuid.UUID, repID *uuid.UUID) ([]domain.FieldRoute, error) {
 	if err := s.requireOwnerAdmin(ctx, orgID, actor); err != nil {
 		own, _ := s.store.GetRepresentativeByUser(ctx, orgID, actor)
-		if own == nil {
+		if own == nil || !own.Active {
 			return nil, err
 		}
 		id := own.ID
@@ -433,11 +442,15 @@ func (s *Service) UpdateStopStatus(ctx context.Context, actor, orgID, stopID uui
 	}
 	if err := s.requireOwnerAdmin(ctx, orgID, actor); err != nil {
 		own, _ := s.store.GetRepresentativeByUser(ctx, orgID, actor)
-		if own == nil || own.ID != rt.RepresentativeID {
+		if own == nil || !own.Active || own.ID != rt.RepresentativeID {
 			return nil, err
 		}
+		if st.Status == "done" || st.Status == "failed" || st.Status == "skipped" {
+			return nil, apperr.Conflict("route stop is already closed")
+		}
 	}
-	switch strings.TrimSpace(status) {
+	status = strings.TrimSpace(status)
+	switch status {
 	case "pending", "en_route", "arrived", "done", "skipped", "failed":
 	default:
 		return nil, apperr.Validation("invalid stop status")

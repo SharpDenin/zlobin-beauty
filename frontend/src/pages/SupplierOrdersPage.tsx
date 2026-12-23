@@ -267,12 +267,12 @@ function SupplierOrderDetails({
   const [ok, setOk] = useState<string | null>(null)
   const branch = useOrderBranch(order.destination_branch_id, accessToken).data
   const delivery = useQuery({ ...deliveryQuery(order.id, accessToken), enabled: Boolean(accessToken && order.destination_branch_id) })
-  const next = nextCommercialStatus[order.status]
+  const pickup = order.status === 'ready_for_dispatch' && !order.destination_branch_id
+  const next = pickup ? 'completed' : nextCommercialStatus[order.status]
   const activeDelivery = order.status !== 'cancelled' ? delivery.data : null
   const deliveryNext = activeDelivery ? nextDeliveryAction[activeDelivery.status] : null
   const canSchedule = activeDelivery?.status === 'pending' || activeDelivery?.status === 'scheduled'
   const canMarkPaid = Boolean(order.payment_status && order.payment_status !== 'paid' && order.payment_status !== 'cancelled' && order.status !== 'cancelled')
-  const canCancel = order.status === 'new' || order.status === 'submitted' || order.status === 'confirmed'
 
   async function refreshOrder(message: string) {
     setOk(message)
@@ -417,7 +417,7 @@ function SupplierOrderDetails({
         {next && (
           <button className="btn btn-primary" type="button" disabled={mutating}
             onClick={() => run(() => transition.mutate(next))}>
-            {supplierOrderActionLabel[next]}
+            {pickup ? 'Подтвердить передачу заказчику' : supplierOrderActionLabel[next]}
           </button>
         )}
         {deliveryNext && canStartTransit && (
@@ -429,10 +429,6 @@ function SupplierOrderDetails({
         {canMarkPaid && (
           <button className="btn btn-secondary" type="button" disabled={mutating}
             onClick={() => run(() => markPaid.mutate())}>Отметить оплату</button>
-        )}
-        {canCancel && (
-          <button className="btn btn-secondary" type="button" disabled={mutating}
-            onClick={() => run(() => transition.mutate('cancelled'))}>Отменить заказ</button>
         )}
         {canMessageBuyer && order.created_by && order.supplier_org_id && order.created_by !== user?.id && (
           <button className="btn btn-secondary" type="button" disabled={mutating || messageBuyer.isPending}

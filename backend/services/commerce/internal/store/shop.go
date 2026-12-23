@@ -26,7 +26,27 @@ COALESCE((
 
 // --- published catalog ---
 
-func (s *Store) ListPublishedProducts(ctx context.Context, q, brand string, limit int) ([]domain.ShopProduct, error) {
+type KnowledgeProduct struct {
+	ID         uuid.UUID  `json:"id"`
+	CategoryID *uuid.UUID `json:"category_id"`
+	Brand      string     `json:"brand"`
+	SKU        string     `json:"sku"`
+}
+
+// Older imported knowledge sheets carry the manufacturer's SKU, but not a shop UUID.
+func (s *Store) KnowledgeProducts(ctx context.Context, products, categories []uuid.UUID) ([]KnowledgeProduct, error) {
+	rows, err := s.pool.Query(ctx, `
+SELECT id, category_id, brand, sku FROM products
+WHERE published AND for_sale AND archived_at IS NULL
+  AND (id = ANY($1::uuid[]) OR category_id = ANY($2::uuid[]))`, products, categories)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[KnowledgeProduct])
+}
+
+func (s *Store) ListPublishedProducts(ctx context.Context, q, brand string, limit int, professional bool) ([]domain.ShopProduct, error) {
 	if limit <= 0 || limit > 100 {
 		limit = 50
 	}
@@ -35,12 +55,13 @@ SELECT `+productColumns+`, `+availableSubquery+` AS available
 FROM products p
 WHERE p.published = true
   AND p.for_sale = true
-  AND p.parent_id IS NULL
+  AND (p.parent_id IS NULL OR ($1 <> '' AND lower(p.sku) = lower($1)))
   AND p.archived_at IS NULL
-  AND ($1 = '' OR p.name ILIKE '%' || $1 || '%' OR p.brand ILIKE '%' || $1 || '%')
-  AND ($2 = '' OR p.brand ILIKE $2)
-ORDER BY p.created_at DESC
-LIMIT $3`, q, brand, limit)
+  AND ($4 OR lower(p.audience) <> 'professional_only')
+  AND ($1 = '' OR strpos(lower(p.name), lower($1)) > 0 OR strpos(lower(p.brand), lower($1)) > 0 OR strpos(lower(p.sku), lower($1)) > 0)
+  AND ($2 = '' OR lower(p.brand) = lower($2))
+ORDER BY ($1 <> '' AND lower(p.sku) = lower($1)) DESC, p.created_at DESC, p.id
+LIMIT $3`, q, brand, limit, professional)
 	if err != nil {
 		return nil, err
 	}
@@ -52,7 +73,7 @@ func (s *Store) GetPublishedProduct(ctx context.Context, id uuid.UUID) (*domain.
 	row := s.pool.QueryRow(ctx, `
 SELECT `+productColumns+`, `+availableSubquery+` AS available
 FROM products p
-WHERE p.id = $1 AND p.published = true AND p.for_sale = true`, id)
+WHERE p.id = $1 AND p.published = true AND p.for_sale = true AND p.archived_at IS NULL`, id)
 	return scanShopProduct(row)
 }
 
@@ -111,6 +132,7 @@ FROM products p
 WHERE p.published = true
   AND p.for_sale = true
   AND (p.id = $1 OR p.parent_id = $1)
+  AND p.archived_at IS NULL
 ORDER BY p.volume_label ASC NULLS LAST, p.price_minor ASC, p.created_at ASC`, rootID)
 	if err != nil {
 		return nil, err
@@ -469,6 +491,7 @@ type DeliveredItemQty struct {
 }
 
 type MarkDeliveredParams struct {
+	RequireAssignment    bool
 	OrderID              uuid.UUID
 	Items                []DeliveredItemQty
 	DeliveryNote         string
@@ -478,6 +501,38 @@ type MarkDeliveredParams struct {
 	DebtCharge           *domain.DebtEntry
 	DebtPayment          *domain.DebtEntry
 	Now                  time.Time
+}
+
+func validateLockedDelivery(order domain.ClientOrder, p MarkDeliveredParams) error {
+	if order.Status != domain.ClientOrderStatusInDelivery {
+		return apperr.Conflict("order is not in delivery")
+	}
+	if p.RequireAssignment && (order.RepUserID == nil || *order.RepUserID != p.ActorUserID) {
+		return apperr.Forbidden("delivery assignment changed")
+	}
+	return nil
+}
+
+func deliveredQuantities(items []domain.ClientOrderItem, delivered []DeliveredItemQty) (map[uuid.UUID]float64, int64, error) {
+	if len(items) == 0 || len(delivered) != len(items) {
+		return nil, 0, apperr.Validation("confirm all delivery lines")
+	}
+	byProduct := make(map[uuid.UUID]float64, len(delivered))
+	for _, line := range delivered {
+		if _, exists := byProduct[line.ProductID]; exists {
+			return nil, 0, apperr.Validation("duplicate delivery line")
+		}
+		byProduct[line.ProductID] = line.QtyDelivered
+	}
+	var total int64
+	for _, item := range items {
+		qty, ok := byProduct[item.ProductID]
+		if !ok || qty < 0 || qty > item.Qty {
+			return nil, 0, apperr.Validation("invalid delivery line or quantity")
+		}
+		total += domain.LineTotalMinor(qty, item.PriceMinor)
+	}
+	return byProduct, total, nil
 }
 
 func (s *Store) MarkDelivered(ctx context.Context, p MarkDeliveredParams) (*domain.ClientOrder, []domain.ClientOrderItem, error) {
@@ -498,6 +553,10 @@ func (s *Store) MarkDelivered(ctx context.Context, p MarkDeliveredParams) (*doma
 		return nil, nil, err
 	}
 
+	// Authorization and status can change while a competing submit holds the row.
+	if err := validateLockedDelivery(order, p); err != nil {
+		return nil, nil, err
+	}
 	rows, err := tx.Query(ctx, `
 SELECT id, order_id, product_id, product_name, brand, qty, price_minor, qty_delivered
 FROM client_order_items WHERE order_id=$1 FOR UPDATE`, p.OrderID)
@@ -509,21 +568,16 @@ FROM client_order_items WHERE order_id=$1 FOR UPDATE`, p.OrderID)
 		return nil, nil, err
 	}
 
-	byProduct := make(map[uuid.UUID]float64, len(p.Items))
-	for _, it := range p.Items {
-		byProduct[it.ProductID] = it.QtyDelivered
+	byProduct, deliveredTotal, err := deliveredQuantities(items, p.Items)
+	if err != nil {
+		return nil, nil, err
 	}
-	var deliveredTotal int64
+	if p.AmountCollectedMinor > deliveredTotal {
+		return nil, nil, apperr.Validation("payment exceeds delivered total")
+	}
 	for i := range items {
-		qty, ok := byProduct[items[i].ProductID]
-		if !ok {
-			qty = items[i].Qty
-		}
-		if qty > items[i].Qty+1e-9 {
-			return nil, nil, apperr.Validation("qty_delivered exceeds ordered quantity")
-		}
+		qty := byProduct[items[i].ProductID]
 		items[i].QtyDelivered = qty
-		deliveredTotal += int64(qty*float64(items[i].PriceMinor) + 0.5)
 		if _, err := tx.Exec(ctx, `UPDATE client_order_items SET qty_delivered=$2 WHERE id=$1`, items[i].ID, qty); err != nil {
 			return nil, nil, err
 		}

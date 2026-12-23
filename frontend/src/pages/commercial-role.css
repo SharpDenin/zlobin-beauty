@@ -113,6 +113,21 @@
   align-content: start;
 }
 
+.rep-workspace .commercial-work-copy {
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 767px) {
+  .rep-workspace .commercial-rep-layout { display: contents; }
+  .rep-workspace [aria-labelledby="rep-salons"] { order: 2; }
+  .rep-workspace [aria-labelledby="rep-tasks"] { order: 0; }
+  .rep-workspace [aria-labelledby="rep-deliveries"] { order: 1; }
+  .rep-workspace .commercial-route-stops summary {
+    min-height: 44px;
+    padding-block: 12px;
+  }
+}
+
 .commercial-route-stops {
   padding-block-start: var(--space-2);
   border-block-start: 1px solid var(--glass-border);

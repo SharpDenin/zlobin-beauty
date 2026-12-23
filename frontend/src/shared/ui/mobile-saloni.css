@@ -119,7 +119,19 @@
 .saloni-check { display: flex; align-items: center; gap: var(--space-2); min-height: var(--saloni-target); }
 .saloni-check input { width: 20px; height: 20px; accent-color: var(--color-primary); }
 .saloni-alert { padding: var(--space-3); color: var(--color-danger); background: var(--glass-fill); border-radius: var(--radius-sm); border-inline-start: 3px solid currentColor; }
-.saloni-order-fields { border: 0; padding: 0; margin: 0; }
+.saloni-order-fields { border: 0; padding: 0; margin: 0; min-width: 0; }
+#saloni-stock-order, .saloni-order-fields { grid-template-columns: minmax(0, 1fr); }
+.saloni-order-fields :is(.saloni-input, .saloni-summary, .saloni-stack, .saloni-order-offer > span:first-child) {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.saloni-order-fields .saloni-summary > div { flex-wrap: wrap; }
+.saloni-order-fields .saloni-order-qty { min-height: var(--saloni-target); }
+.saloni-order-fields .saloni-order-offer { white-space: normal; }
+@media (min-width: 768px) {
+  .saloni-mobile-screen:has(#saloni-stock-order) { max-width: 48rem; margin-inline: auto; }
+}
 .saloni-order-offers { max-height: 256px; overflow-y: auto; background: var(--glass-work-fill); border-radius: var(--radius-md); }
 .saloni-control.saloni-order-offer { width: 100%; justify-content: space-between; text-align: start; border-bottom: 1px solid var(--glass-border); }
 .saloni-order-offer small { display: block; color: var(--color-text-secondary); }

@@ -68,6 +68,26 @@ afterEach(() => {
 type Options = { method?: string; body?: Record<string, unknown> }
 
 describe('Supplier workspace', () => {
+  it('lets the supplier hand over a ready direct order without a branch delivery', async () => {
+    let order = { ...newOrder, status: 'ready_for_dispatch', destination_branch_id: null }
+    mocks.api.mockImplementation(async (path: string, options?: Options) => {
+      if (path === '/v1/organizations/mine') return { items: [supplier] }
+      if (path.startsWith('/v1/commerce/supplier-orders?')) return { items: [order] }
+      if (path === '/v1/commerce/supplier-orders/new-order/transition') {
+        order = { ...order, status: String(options?.body?.status) }
+        return order
+      }
+      throw new Error(`Unexpected request: ${path}`)
+    })
+    renderPage('/supplier/orders?stage=assembly&order=new-order')
+    const modal = await screen.findByRole('dialog', { name: 'Сборка и доставка заказа' })
+    fireEvent.click(await within(modal).findByRole('button', { name: 'Подтвердить передачу заказчику' }))
+    await waitFor(() => expect(mocks.api).toHaveBeenCalledWith('/v1/commerce/supplier-orders/new-order/transition', {
+      token: 'token', body: { status: 'completed' },
+    }))
+    expect(mocks.api.mock.calls.some(([path]) => path.endsWith('/delivery'))).toBe(false)
+  })
+
   it('counts physical transit and opens a new order directly from the home preview', async () => {
     let order = { ...newOrder }
     const movingOrder = { ...newOrder, id: 'moving-order', status: 'picking' }
@@ -151,6 +171,7 @@ describe('Supplier workspace', () => {
     })
     renderPage('/supplier/orders?order=new-order')
     const modal = await screen.findByRole('dialog', { name: 'Сборка и доставка заказа' })
+    expect(within(modal).queryByRole('button', { name: 'Подтвердить передачу заказчику' })).not.toBeInTheDocument()
     fireEvent.click(await within(modal).findByRole('button', { name: 'Обновить расписание' }))
     await within(modal).findByText('Расписание доставки сохранено')
     expect(mocks.api).toHaveBeenCalledWith(`${path}/schedule`, {
@@ -193,6 +214,7 @@ describe('Representative workspace', () => {
     }
     mocks.api.mockImplementation(async (path: string, options?: Options) => {
       if (path === '/v1/organizations/mine') return { items: [supplier, repSupplier] }
+      if (path === '/v1/me/representative?organization_id=assigned-supplier') return { organization_id: 'assigned-supplier', salon_branch_ids: [salon.id] }
       if (path === '/v1/organizations/assigned-supplier/tasks') return { items: [task] }
       if (path === '/v1/organizations/assigned-supplier/routes') return { items: [] }
       if (path === '/v1/commerce/rep/deliveries?organization_id=assigned-supplier') return { items: [delivery] }

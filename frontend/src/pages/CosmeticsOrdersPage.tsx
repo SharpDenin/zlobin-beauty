@@ -6,7 +6,8 @@ import { useAuth } from '@/features/auth/AuthProvider'
 import {
   fetchBranch,
   paymentMethodLabel,
-  useBuyerOrg,
+  useInventoryBuyer,
+  inventoryPath,
   type SupplierOrder,
 } from '@/shared/lib/commerce'
 import { formatMoney } from '@/shared/lib/money'
@@ -20,8 +21,8 @@ import { orderNextStep } from '@/pages/MobileStockOrder'
 
 export function CosmeticsOrdersPage() {
   const { accessToken } = useAuth()
-  const { buyerOrgId, buyerOrg, orgs } = useBuyerOrg()
   const [params] = useSearchParams()
+  const { buyerOrgId, buyerOrg, orgs } = useInventoryBuyer(params.get('organization_id'))
   const highlightId = params.get('highlight') ?? ''
 
   const orders = useQuery({
@@ -54,11 +55,11 @@ export function CosmeticsOrdersPage() {
     <main className="page stack">
       <div className="row between">
         <div className="stack-sm">
-          <h1>Заказы косметики</h1>
-          <p className="muted">{buyerOrg?.organization.name}</p>
+          <h1>Заказы поставщикам</h1>
+          <p className="muted">{buyerOrg?.organization.name ?? 'Мой склад'}</p>
         </div>
-        <Link className="btn btn-primary btn-compact" to="/cosmetics">К поставщикам</Link>
-        <Link className="btn btn-secondary btn-compact" to="/inventory/receipts">На приёмке</Link>
+        <Link className="btn btn-primary btn-compact" to={inventoryPath('/inventory?order=direct', buyerOrgId)}>Новый заказ</Link>
+        <Link className="btn btn-secondary btn-compact" to={inventoryPath('/inventory/receipts', buyerOrgId)}>На приёмке</Link>
       </div>
 
       {orders.isLoading && <div className="skeleton skeleton-card" aria-busy="true" />}
@@ -66,8 +67,8 @@ export function CosmeticsOrdersPage() {
       {orders.data && orders.data.items.length === 0 && (
         <EmptyState
           title="Заказов пока нет"
-          text="Выберите поставщика и соберите корзину."
-          action={<Link className="btn btn-primary" to="/cosmetics">Открыть каталог</Link>}
+          text="Выберите поставщика и укажите нужные позиции."
+          action={<Link className="btn btn-primary" to={inventoryPath('/inventory?order=direct', buyerOrgId)}>Заказать у поставщика</Link>}
         />
       )}
 
@@ -104,7 +105,7 @@ export function CosmeticsOrdersPage() {
             {orderNextStep(o.status) && (
               <p className="saloni-only-mobile">
                 {orderNextStep(o.status)}{' '}
-                {['delivered', 'accepted_partial'].includes(o.status) && <Link to="/inventory/receipts">Перейти к приёмке</Link>}
+                {['delivered', 'completed', 'accepted_partial'].includes(o.status) && <Link to={inventoryPath('/inventory/receipts', buyerOrgId)}>Перейти к приёмке</Link>}
               </p>
             )}
             {o.comment && <p>{o.comment}</p>}

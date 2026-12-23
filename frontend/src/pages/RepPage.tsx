@@ -51,7 +51,7 @@ type RouteStop = {
   city?: string
 }
 
-type RouteItem = { planned_date?: string; stops?: RouteStop[] | number }
+type RouteItem = { id: string; planned_date?: string; stops?: RouteStop[] | number }
 type Selection = { kind: 'salon' | 'task' | 'delivery' | 'stop'; id: string }
 
 const taskLabels: Record<string, string> = {
@@ -75,6 +75,23 @@ const stopLabels: Record<string, string> = {
 
 const isActiveTask = ({ status }: RepTask) => status === 'open' || status === 'in_progress' || status === 'overdue'
 
+export function collectedMinor(input: string) {
+  const raw = input.trim()
+  if (!/^\d+(?:[.,]\d{1,2})?$/.test(raw)) return 0
+  const [whole, cents = ''] = raw.split(/[.,]/)
+  const value = Number(whole) * 100 + Number(cents.padEnd(2, '0'))
+  return Number.isSafeInteger(value) ? value : 0
+}
+
+function WorkList({ children }: { children: ReactNode[] }) {
+  const [expanded, setExpanded] = useState(false)
+  return <div className="stack-sm">
+    {expanded ? children : children.slice(0, 3)}
+    {children.length > 3 && <button className="btn btn-ghost" type="button" aria-expanded={expanded}
+      onClick={() => setExpanded(!expanded)}>{expanded ? 'Свернуть' : `Показать ещё · ${children.length - 3}`}</button>}
+  </div>
+}
+
 export function RepPage() {
   const { accessToken } = useAuth()
   const [selection, setSelection] = useState<Selection | null>(null)
@@ -83,6 +100,13 @@ export function RepPage() {
   const { orgs, supplierOrgs } = useSupplierOrg()
   const supplierOrg = supplierOrgs.find(({ roles }) => roles.includes('rep'))
   const orgId = supplierOrg?.organization.id
+  const profile = useQuery({
+    queryKey: ['rep-profile', orgId],
+    queryFn: () => apiRequest<{ organization_id: string; salon_branch_ids?: string[] }>(
+      `/v1/me/representative?organization_id=${orgId}`, { token: accessToken }),
+    enabled: Boolean(accessToken && orgId),
+    retry: false,
+  })
   const deliveries = useQuery({
     queryKey: ['rep-deliveries', orgId],
     queryFn: () => apiRequest<{ items: Delivery[] }>(`/v1/commerce/rep/deliveries?organization_id=${orgId}`, { token: accessToken }),
@@ -100,11 +124,12 @@ export function RepPage() {
   })
   const taskItems = tasks.data?.items ?? []
   const deliveryItems = deliveries.data?.items ?? []
-  const activeTasks = taskItems.filter(isActiveTask)
+  const activeTasks = taskItems.filter(isActiveTask).sort((a, b) => (a.due_at || 'z').localeCompare(b.due_at || 'z'))
   const inDelivery = deliveryItems.filter((order) => order.status === 'in_delivery')
   // Resolve only salons referenced by work already assigned to this representative.
   const branchIds = [...new Set(
-    [...taskItems.map((task) => task.branch_id), ...deliveryItems.map((order) => order.pickup_branch_id)]
+    [...(profile.data?.organization_id === orgId ? profile.data?.salon_branch_ids ?? [] : []),
+      ...activeTasks.map((task) => task.branch_id), ...inDelivery.map((order) => order.pickup_branch_id)]
       .filter((id): id is string => Boolean(id)),
   )]
   const branchQueries = useQueries({
@@ -115,14 +140,16 @@ export function RepPage() {
     })),
   })
   const salons = branchQueries.flatMap(({ data }) => data ? [data] : [])
-  const branchError = branchQueries.find((query) => query.isError)?.error
-  const salonsLoading = tasks.isLoading || deliveries.isLoading || branchQueries.some((query) => query.isLoading)
+  const branchError = profile.error ?? branchQueries.find((query) => query.isError)?.error
+  const salonsLoading = profile.isLoading || tasks.isLoading || deliveries.isLoading || branchQueries.some((query) => query.isLoading)
   const salonQuery = search.trim().toLocaleLowerCase('ru-RU')
   const visibleSalons = salons.filter((salon) => (
     [salon.name, salon.city, salon.address_line].join(' ').toLocaleLowerCase('ru-RU').includes(salonQuery)
   ))
-  const route = routes.data?.items.find((item) => Array.isArray(item.stops) && item.stops.length)
-  const stops = Array.isArray(route?.stops) ? [...route.stops].sort((a, b) => a.sort_order - b.sort_order) : []
+  const stops = (routes.data?.items ?? []).flatMap((route) => Array.isArray(route.stops)
+    ? route.stops.map((stop) => ({ ...stop, day: route.planned_date?.slice(0, 10) ?? '' })) : [])
+    .filter((stop) => !['done', 'completed', 'skipped', 'failed'].includes(stop.status ?? ''))
+    .sort((a, b) => a.day.localeCompare(b.day) || a.sort_order - b.sort_order)
 
   const selectedSalon = selection?.kind === 'salon' ? salons.find((salon) => salon.id === selection.id) : undefined
   const selectedTask = selection?.kind === 'task' ? taskItems.find((task) => task.id === selection.id) : undefined
@@ -159,10 +186,9 @@ export function RepPage() {
   }
 
   return (
-    <main className="page stack commercial-workspace">
-      <header className="hero commercial-hero">
+    <main className="page stack commercial-workspace rep-workspace">
+      <header className="commercial-hero">
         <div className="stack-sm">
-          <p className="eyebrow">Главная</p>
           <h1>Торговый представитель</h1>
           <p>{supplierOrg.organization.name}</p>
         </div>
@@ -177,13 +203,13 @@ export function RepPage() {
             <p>{salonQuery ? 'Салоны не найдены.' : 'Салоны появятся здесь, когда вам назначат задачу или доставку.'}</p>
           )}
           {visibleSalons.length > 0 && (
-            <div className="stack-sm">
+            <WorkList key={salonQuery}>
               {visibleSalons.map((salon) => (
                 <RepRow key={salon.id} title={salon.name}
                   subtitle={[salon.city, salon.address_line].filter(Boolean).join(' · ')}
                   onOpen={() => setSelection({ kind: 'salon', id: salon.id })} />
               ))}
-            </div>
+            </WorkList>
           )}
         </section>
         <section className="card stack commercial-work-panel" aria-labelledby="rep-tasks">
@@ -191,15 +217,14 @@ export function RepPage() {
           {tasks.isLoading && <div className="skeleton skeleton-line" aria-busy="true" />}
           <ErrorBanner error={tasks.error} fallbackTitle="Не удалось загрузить задачи" />
           {tasks.isSuccess && activeTasks.length === 0 && <p>Открытых задач нет.</p>}
-          {activeTasks.length > 0 && <div className="stack-sm">{activeTasks.map((task) => taskRow(task))}</div>}
+          {activeTasks.length > 0 && <WorkList>{activeTasks.map((task) => taskRow(task))}</WorkList>}
           <ErrorBanner error={routes.error} fallbackTitle="Не удалось загрузить остановки" />
           {stops.length > 0 && (
             <details className="commercial-route-stops">
-              <summary>Остановки маршрута</summary>
+              <summary>Остановки маршрута · {stops.length}</summary>
               <div className="stack-sm">
-                {route?.planned_date && <p>{new Date(route.planned_date).toLocaleDateString('ru-RU')}</p>}
                 {stops.map((stop) => (
-                  <RepRow key={stop.id} title={stopTitle(stop)} subtitle={stopWindow(stop)}
+                  <RepRow key={stop.id} title={stopTitle(stop)} subtitle={[stop.day.split('-').reverse().join('.'), stopWindow(stop)].filter(Boolean).join(' · ')}
                     trailing={<span className="badge badge-default">{stopLabels[stop.status ?? 'pending'] ?? 'Статус уточняется'}</span>}
                     onOpen={() => setSelection({ kind: 'stop', id: stop.id })} />
                 ))}
@@ -218,7 +243,7 @@ export function RepPage() {
         <ErrorBanner error={deliveries.error} fallbackTitle="Не удалось загрузить доставки" />
         {deliveries.isLoading && <div className="skeleton skeleton-line" aria-busy="true" />}
         {deliveries.isSuccess && inDelivery.length === 0 && <p>Нет заказов в доставке.</p>}
-        {inDelivery.length > 0 && <div className="stack-sm">{inDelivery.map((order) => deliveryRow(order))}</div>}
+        {inDelivery.length > 0 && <WorkList>{inDelivery.map((order) => deliveryRow(order))}</WorkList>}
       </section>
 
       {selectedSalon && (
@@ -329,16 +354,16 @@ function RepDeliveryDetails({ order, branchName, orgId, onClose, onCompleted }: 
   const [comment, setComment] = useState('')
   const [received, setReceived] = useState(false)
   const [amount, setAmount] = useState('')
-  const amountMinor = Math.round(Number(amount.trim().replace(',', '.')) * 100)
+  const amountMinor = collectedMinor(amount)
   const canConfirm = order.status === 'in_delivery' && order.items.length > 0
-    && (!received || (Number.isSafeInteger(amountMinor) && amountMinor > 0))
+    && (!received || (amountMinor > 0 && amountMinor <= order.total_minor))
   const complete = useMutation({
     mutationFn: () => apiRequest<Delivery>(`/v1/commerce/rep/deliveries/${order.id}/complete`, {
       token: accessToken,
       body: {
         items: order.items.map((item) => ({ product_id: item.product_id, qty_delivered: item.qty })),
         note: comment.trim(),
-        amount_collected_minor: received ? amountMinor : (order.amount_collected_minor ?? 0),
+        amount_collected_minor: received ? amountMinor : 0,
         payment_received: received,
       },
     }),
@@ -379,6 +404,7 @@ function RepDeliveryDetails({ order, branchName, orgId, onClose, onCompleted }: 
             <label className="field">
               <span>Получено, ₽</span>
               <input inputMode="decimal" value={amount} onChange={(event) => setAmount(event.target.value)} required />
+              {amount && !canConfirm && <small role="alert">Укажите сумму от 0,01 ₽ до {formatMoney(order.total_minor)}.</small>}
             </label>
           )}
           <button type="submit" className="btn btn-primary" disabled={complete.isPending || !canConfirm}>
@@ -407,7 +433,8 @@ function RepStopDetails({ stop, orgId, onClose }: { stop: RouteStop; orgId: stri
       <ErrorBanner error={update.error} fallbackTitle="Не удалось обновить остановку" />
       {update.isSuccess && <p className="state-box success" role="status">Статус остановки обновлён</p>}
       <div className="row">
-        <button className="btn btn-secondary" type="button" disabled={update.isPending} onClick={() => update.mutate('en_route')}>Начать</button>
+        {(!stop.status || stop.status === 'pending') && <button className="btn btn-secondary" type="button" disabled={update.isPending} onClick={() => update.mutate('en_route')}>Начать</button>}
+        {stop.status === 'en_route' && <button className="btn btn-secondary" type="button" disabled={update.isPending} onClick={() => update.mutate('arrived')}>На месте</button>}
         <button className="btn btn-primary" type="button" disabled={update.isPending} onClick={() => update.mutate('done')}>Выполнено</button>
         <button className="btn btn-secondary" type="button" disabled={update.isPending} onClick={() => update.mutate('failed')}>Не удалось</button>
       </div>

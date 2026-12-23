@@ -1,11 +1,13 @@
 import { useMemo, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { apiRequest } from '@/shared/api/client'
 import { formatUserError } from '@/shared/lib/app-error'
 import { ErrorBanner } from '@/shared/ui/ErrorBanner'
 import { useAuth } from '@/features/auth/AuthProvider'
-import { useBuyerOrg, type SupplierOrder } from '@/shared/lib/commerce'
+import { inventoryPath, useInventoryBuyer, type SupplierOrder } from '@/shared/lib/commerce'
+import { DirectStockOrder } from './DirectStockOrder'
+import { readDirectOrder } from './direct-order'
 import { statusBadgeClass, supplierOrderLabel } from '@/shared/lib/status'
 import { formatQty, movementContext, movementDelta, movementTitle, remainingToAccept, acceptanceStateLabel, canCommitReceipt, discrepancyQty, receiptTotals, type InventoryItem, type InventoryMovement, type ReceiptOrder } from '@/pages/inventory-helpers'
 import { ManualDyeStockForm } from '@/pages/ManualDyeStockForm'
@@ -27,9 +29,20 @@ export function MasterInventoryPage() {
   return <MasterStockList />
 }
 
+function useStockBuyer() {
+  const location = useLocation()
+  return useInventoryBuyer(new URLSearchParams(location.search).get('organization_id'))
+}
+
 function MasterStockList() {
   const { accessToken } = useAuth()
-  const { buyerOrgId, orgs } = useBuyerOrg()
+  const location = useLocation()
+  const navigate = useNavigate()
+  const params = new URLSearchParams(location.search)
+  const orderOpen = params.get('order') === 'direct'
+  const draft = orderOpen ? readDirectOrder(location.state) : undefined
+  const requestedId = draft?.orgId || params.get('organization_id')
+  const { buyerOrgId, buyerOrg, orgs } = useInventoryBuyer(requestedId)
   const [q, setQ] = useState('')
   const [status, setStatus] = useState('')
   const [dyeOpen, setDyeOpen] = useState(false)
@@ -44,7 +57,7 @@ function MasterStockList() {
     queryKey: ['me-inventory-receipts', buyerOrgId],
     queryFn: () =>
       apiRequest<{ items: SupplierOrder[] }>(`/v1/me/inventory/receipts?organization_id=${buyerOrgId}`, { token: accessToken }),
-    enabled: Boolean(accessToken && buyerOrgId),
+    enabled: Boolean(accessToken && buyerOrgId && !orderOpen),
   })
 
   const items = useMemo(() => {
@@ -58,6 +71,13 @@ function MasterStockList() {
   }, [inventory.data, q, status])
 
   if (orgs.isLoading) return <main className="page"><div className="state-box">Загрузка…</div></main>
+  if (orgs.isError) return <main className="page"><ErrorBanner error={orgs.error} fallbackTitle="Не удалось загрузить организации" /></main>
+  if (requestedId && !buyerOrgId) {
+    return <main className="page stack">
+      <p role="alert">Склад этой организации недоступен. Проверьте права на заказ.</p>
+      <Link to="/inventory" className="btn btn-secondary" replace>К моему складу</Link>
+    </main>
+  }
   if (!buyerOrgId) {
     return (
       <main className="page">
@@ -67,6 +87,21 @@ function MasterStockList() {
         </div>
       </main>
     )
+  }
+
+  if (orderOpen) {
+    if (inventory.isLoading) return <main className="page"><p role="status">Загружаем склад…</p></main>
+    if (!inventory.data?.location?.id || (orderOpen && location.state?.directOrder && !draft)) {
+      return <main className="page stack">
+        <Link className="btn btn-secondary" to="/inventory" replace>К складу</Link>
+        {inventory.isError ? <ErrorBanner error={inventory.error} fallbackTitle="Не удалось загрузить склад" />
+          : <p role="alert">Не удалось определить склад для этого заказа. Проверьте организацию.</p>}
+      </main>
+    }
+    return <DirectStockOrder key={location.key} token={accessToken} orgId={buyerOrgId}
+      buyerName={buyerOrg?.organization.name ?? 'Частный мастер'} branches={buyerOrg?.branches ?? []}
+      locationId={inventory.data.location.id} draft={draft} initialSearch={q}
+      onBack={() => navigate(inventoryPath('/inventory', buyerOrgId), { replace: true })} />
   }
 
   const pendingCount = receipts.data?.items.length ?? 0
@@ -83,14 +118,14 @@ function MasterStockList() {
           <button className="btn btn-primary btn-compact" type="button" data-testid="manual-dye-open" onClick={() => setDyeOpen(true)}>
             Внести красители
           </button>
-          <Link className="btn btn-secondary btn-compact" to="/shop" data-testid="inventory-order-supplier">Заказать у поставщика</Link>
-          <Link className="btn btn-secondary btn-compact" to="/cosmetics">Косметика</Link>
-          <Link className="btn btn-secondary btn-compact" to="/inventory/receipts">На приёмке</Link>
+          <Link className="btn btn-secondary btn-compact" to={inventoryPath('/inventory?order=direct', buyerOrgId)} data-testid="inventory-order-supplier">Заказать у поставщика</Link>
+          <Link className="btn btn-secondary btn-compact" to={inventoryPath('/cosmetics/orders', buyerOrgId)}>Мои заказы</Link>
+          <Link className="btn btn-secondary btn-compact" to={inventoryPath('/inventory/receipts', buyerOrgId)}>На приёмке</Link>
           <Link className="btn btn-secondary btn-compact" to="/knowledge" data-testid="inventory-knowledge">Справочник</Link>
         </div>
       </div>
       <p className="muted">
-        Приход и списание — здесь и в карточке товара. Красители — быстрый ввод. Заказ расходников — через маркет поставщика.
+        Заказы поступают напрямую поставщику. После доставки подтвердите приёмку, чтобы обновить остатки.
       </p>
 
       {buyerOrgId && (
@@ -126,23 +161,23 @@ function MasterStockList() {
         <div className="empty-state" data-testid="awaiting-delivery">
           <h2>Ожидается поставка</h2>
           <p>Товар ещё не принят. Откройте поставку и внесите фактическое количество на склад.</p>
-          <Link className="btn btn-primary" to="/inventory/receipts">Поставки / На приёмке</Link>
+          <Link className="btn btn-primary" to={inventoryPath('/inventory/receipts', buyerOrgId)}>Поставки / На приёмке</Link>
         </div>
       )}
-      {empty && pendingCount === 0 && (
+      {inventory.isSuccess && empty && pendingCount === 0 && (
         <div className="empty-state" data-testid="stock-empty">
           <h2>На складе пока ничего нет</h2>
           <p>Примите поставку или внесите красители вручную по бренду и количеству.</p>
           <div className="row">
             <button className="btn btn-primary" type="button" onClick={() => setDyeOpen(true)}>Внести красители</button>
-            <Link className="btn btn-secondary" to="/cosmetics">Заказать косметику</Link>
+            <Link className="btn btn-secondary" to={inventoryPath('/inventory?order=direct', buyerOrgId)}>Оформить заказ</Link>
           </div>
         </div>
       )}
 
       <div className="list">
         {items.map((it) => (
-          <Link key={it.product_id} className="history-card" to={`/inventory/${it.product_id}`} data-testid="stock-item">
+          <Link key={it.product_id} className="history-card" to={inventoryPath(`/inventory/${it.product_id}`, buyerOrgId)} data-testid="stock-item">
             <div className="row between">
               <strong>{it.brand ? `${it.brand} ${it.product_name}` : it.product_name}</strong>
               <span className={`badge ${it.status === 'out' || it.status === 'critical' ? 'badge-danger' : 'badge-default'}`}>
@@ -150,6 +185,7 @@ function MasterStockList() {
               </span>
             </div>
             <p className="muted">{it.sku || 'Без артикула'}{it.volume_label ? ` · ${it.volume_label}` : ''}</p>
+            {!!it.qty_incoming && <p>Ожидается {formatQty(it.qty_incoming, it.unit)}</p>}
           </Link>
         ))}
       </div>
@@ -159,7 +195,7 @@ function MasterStockList() {
 
 function MasterStockDetail({ productId }: { productId: string }) {
   const { accessToken } = useAuth()
-  const { buyerOrgId } = useBuyerOrg()
+  const { buyerOrgId } = useStockBuyer()
   const qc = useQueryClient()
   const [reason, setReason] = useState('')
   const [qty, setQty] = useState('')
@@ -200,7 +236,7 @@ function MasterStockDetail({ productId }: { productId: string }) {
     <main className="page stack">
       <div className="row between">
         <h1>{title}</h1>
-        <Link className="btn btn-secondary btn-compact" to="/inventory">К складу</Link>
+        <Link className="btn btn-secondary btn-compact" to={inventoryPath('/inventory', buyerOrgId)}>К складу</Link>
       </div>
       {details.isLoading && <div className="state-box">Загрузка…</div>}
       {details.isError && <ErrorBanner error={details.error} fallbackTitle="Товар не найден" />}
@@ -208,6 +244,11 @@ function MasterStockDetail({ productId }: { productId: string }) {
         <section className="card stack-sm" data-testid="stock-detail">
           <p className="muted">Текущий остаток</p>
           <strong data-testid="stock-available">{formatQty(item.available, item.unit)}</strong>
+          {!!item.qty_incoming && <p>Ожидается {formatQty(item.qty_incoming, item.unit)}</p>}
+          <Link className="btn btn-secondary" to="/inventory?order=direct"
+            state={{ directOrder: { orgId: buyerOrgId, items: [{ productId, name: item.product_name, qty: 1, unit: item.unit }] } }}>
+            Заказать у поставщика
+          </Link>
           <p className="muted">На руках {formatQty(item.qty_on_hand, item.unit)}{item.qty_reserved ? ` · резерв ${formatQty(item.qty_reserved, item.unit)}` : ''}</p>
         </section>
       )}
@@ -270,7 +311,7 @@ export function MasterReceiptsPage() {
 
 function ReceiptList() {
   const { accessToken } = useAuth()
-  const { buyerOrgId, orgs } = useBuyerOrg()
+  const { buyerOrgId, orgs } = useStockBuyer()
   const [tab, setTab] = useState<'pending' | 'history'>('pending')
 
   const receipts = useQuery({
@@ -305,7 +346,7 @@ function ReceiptList() {
           <p className="muted">Принятое количество попадёт на личный склад. Повреждённое и брак — нет.</p>
         </div>
         <div className="row">
-          <Link className="btn btn-secondary btn-compact" to="/inventory">Мой склад</Link>
+          <Link className="btn btn-secondary btn-compact" to={inventoryPath('/inventory', buyerOrgId)}>Мой склад</Link>
           <Link className="btn btn-secondary btn-compact" to="/knowledge" data-testid="inventory-knowledge">Справочник</Link>
         </div>
       </div>
@@ -342,7 +383,7 @@ function ReceiptList() {
             {(o.undelivered_qty ?? 0) > 0 && (
               <p className="muted">{o.undelivered_qty} не поступило</p>
             )}
-            <Link className="btn btn-primary btn-compact" to={`/inventory/receipts/${o.id}`} data-testid="open-receipt">
+            <Link className="btn btn-primary btn-compact" to={inventoryPath(`/inventory/receipts/${o.id}`, buyerOrgId)} data-testid="open-receipt">
               Открыть поставку
             </Link>
           </article>
@@ -354,7 +395,7 @@ function ReceiptList() {
 
 function ReceiptDetail({ orderId }: { orderId: string }) {
   const { accessToken } = useAuth()
-  const { buyerOrgId } = useBuyerOrg()
+  const { buyerOrgId } = useStockBuyer()
 
   const receipt = useQuery({
     queryKey: ['me-inventory-receipt', buyerOrgId, orderId],
@@ -369,7 +410,7 @@ function ReceiptDetail({ orderId }: { orderId: string }) {
     <main className="page stack">
       <div className="row between">
         <h1>Приёмка поставки</h1>
-        <Link className="btn btn-secondary btn-compact" to="/inventory/receipts">К поставкам</Link>
+        <Link className="btn btn-secondary btn-compact" to={inventoryPath('/inventory/receipts', buyerOrgId)}>К поставкам</Link>
       </div>
       {receipt.isLoading && <div className="state-box">Загрузка…</div>}
       {receipt.isError && <ErrorBanner error={receipt.error} fallbackTitle="Не удалось открыть поставку. Склад не изменён." />}
@@ -417,7 +458,7 @@ function ReceiptAcceptForm({
 }) {
   const qc = useQueryClient()
   const navigate = useNavigate()
-  const { buyerOrgId } = useBuyerOrg()
+  const { buyerOrgId } = useStockBuyer()
   const [reviewing, setReviewing] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [idempotencyKey] = useState(() => (typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `accept-${Date.now()}`))
@@ -470,7 +511,7 @@ function ReceiptAcceptForm({
       await qc.invalidateQueries({ queryKey: ['me-inventory-receipts'] })
       await qc.invalidateQueries({ queryKey: ['me-inventory-receipt', buyerOrgId, order.id] })
       await qc.invalidateQueries({ queryKey: ['commerce-supplier-orders'] })
-      navigate('/inventory')
+      navigate(inventoryPath('/inventory', buyerOrgId))
     },
     onError: (e) => {
       setReviewing(false)
@@ -589,7 +630,7 @@ export function AppointmentMaterialsForm({
 }) {
   const { accessToken } = useAuth()
   const qc = useQueryClient()
-  const { buyerOrgId } = useBuyerOrg()
+  const { buyerOrgId } = useInventoryBuyer()
   const resolvedOrg = orgId || buyerOrgId
   const [productId, setProductId] = useState('')
   const [qty, setQty] = useState('')

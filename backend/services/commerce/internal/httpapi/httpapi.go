@@ -59,6 +59,7 @@ func (a *API) Routes(mux *http.ServeMux, jwtSecret string) {
 	mux.Handle("POST /v1/internal/stock/consume-appointment", internal(http.HandlerFunc(a.consumeAppointment)))
 	mux.Handle("POST /v1/internal/inventory/repeat-availability", internal(http.HandlerFunc(a.internalRepeatAvailability)))
 	mux.Handle("GET /v1/internal/products/audiences", internal(http.HandlerFunc(a.internalListProductAudiences)))
+	mux.Handle("POST /v1/internal/products/knowledge", internal(http.HandlerFunc(a.internalKnowledgeProducts)))
 	mux.Handle("GET /v1/internal/products/{id}", internal(http.HandlerFunc(a.internalGetProduct)))
 	a.registerCloseRoutes(mux)
 	mux.Handle("GET /v1/commerce/supplier/dashboard", auth(http.HandlerFunc(a.supplierDashboard)))

@@ -25,7 +25,8 @@ describe('supplier and product labels', () => {
   })
 
   it('maps work types', () => {
-    expect(workTypeLabel('independent')).toBe('Частный мастер')
+    expect(workTypeLabel('independent')).toBe('Свободный мастер')
+    expect(workTypeLabel('coworking')).toBe('На коворкинге')
   })
 
   it('maps product states', () => {

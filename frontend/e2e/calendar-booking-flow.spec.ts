@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page } from './helpers/mobile-app'
 import { chooseCalendarView, openCalendarControls } from './helpers/calendar'
 
 const timezone = 'Asia/Krasnoyarsk'
@@ -134,6 +134,8 @@ test('default week: a short grid tap opens real booking in the branch timezone',
   const week = page.locator('.fc-timeGridWeek-view')
   await expect(week).toBeVisible()
   await expect(page.getByTestId('calendar-new-booking')).toBeEnabled()
+  await expect(page.locator('.calendar-wrap')).not.toHaveAttribute('aria-busy', 'true')
+  await page.evaluate(async () => { await document.fonts.ready })
   const lane = week.locator('.fc-timegrid-slot-lane[data-time="09:00:00"]')
   await lane.scrollIntoViewIfNeeded()
   const column = week.locator(`.fc-timegrid-col[data-date="${day}"]`)
@@ -146,8 +148,10 @@ test('default week: a short grid tap opens real booking in the branch timezone',
   const dialog = page.getByRole('dialog', { name: 'Новая запись' })
   await expect(dialog.getByLabel('Дата и время')).toHaveValue(`${day}T09:00`)
   await expect(dialog.getByText(/60 мин \(до выбора услуги\)/)).toBeVisible()
-  await dialog.getByLabel('Клиент').selectOption(client.user_id)
-  await dialog.getByLabel('Услуга').selectOption(service.id)
+  await dialog.getByLabel('Клиент').click()
+  await dialog.getByRole('button', { name: client.display_name }).click()
+  await dialog.getByLabel('Услуга').fill('стриж')
+  await dialog.getByRole('button', { name: /Стрижка · 60 мин/ }).click()
   await dialog.getByRole('button', { name: 'Сохранить запись' }).click()
   await expect(page.getByRole('dialog', { name: 'Запись создана' }).getByRole('status')).toHaveText('Ожидает подтверждения')
   expect(writes).toEqual([{ path: '/v1/appointments', key: expect.any(String),
@@ -158,12 +162,13 @@ test('an owner can create a scoped booking from the client card and retry safely
   const { writes, requests } = await fixture(page, 'owner', `/calendar?view=week&client=${client.id}`, { savedView: 'listWeek', failFirstWrite: true })
   await expect(page.getByTestId('calendar-masters-week')).toBeVisible()
   const dialog = page.getByRole('dialog', { name: 'Новая запись' })
-  await expect(dialog.getByLabel('Клиент')).toHaveValue(client.user_id)
+  await expect(dialog.getByLabel('Клиент')).toHaveValue(client.display_name)
   await expect(dialog.getByLabel('Мастер')).toHaveValue(master.user_id)
   await expect(dialog.getByRole('option', { name: 'Дарья Волкова' })).toHaveCount(0)
-  await expect(dialog.getByRole('option', { name: 'Услуга другого салона' })).toHaveCount(0)
-  await expect(dialog.getByRole('option', { name: 'Сеанс' })).toHaveCount(0)
-  await dialog.getByLabel('Услуга').selectOption(service.id)
+  await dialog.getByRole('button', { name: 'Показать услуги' }).click()
+  await expect(dialog.getByRole('button', { name: /Услуга другого салона/ })).toHaveCount(0)
+  await expect(dialog.getByRole('button', { name: /Сеанс/ })).toHaveCount(0)
+  await dialog.getByRole('button', { name: /Стрижка · 60 мин/ }).click()
   await expect(dialog.getByText(/Выбранное время недоступно/)).toBeVisible()
   await expect(dialog.getByRole('button', { name: 'Сохранить запись' })).toBeDisabled()
   await dialog.getByRole('button', { name: '09:00', exact: true }).click()
@@ -187,7 +192,8 @@ test('an admin can open and confirm a pending visit outside the displayed week',
   await expect(page.getByRole('dialog', { name: 'Новая запись' }).getByLabel('Мастер')).toHaveValue(master.user_id)
   await page.getByRole('dialog', { name: 'Новая запись' }).getByRole('button', { name: 'Закрыть' }).click()
   await expect(page.getByText(queueVisit.service_name, { exact: true })).toHaveCount(0)
-  await page.getByTestId('calendar-pending').click()
+  await expect(page.getByTestId('calendar-pending')).toHaveCount(0)
+  await page.goto('/calendar?panel=pending')
   await page.getByRole('dialog', { name: 'Ожидают подтверждения' }).getByRole('link').filter({ hasText: queueVisit.service_name }).click()
   await expect(page.getByTestId('open-client-card-before-confirm')).toHaveCount(0)
   await page.getByTestId('confirm-appointment').click()
@@ -218,8 +224,10 @@ test('master calendar keeps archive restoration and completed-visit entry', asyn
   const settings = await openCalendarControls(page)
   await settings.getByTestId('calendar-log-visit').click()
   const manual = page.getByRole('dialog', { name: 'Внести завершённый визит' })
-  await manual.getByTestId('manual-client').selectOption(client.user_id)
-  await manual.getByTestId('manual-service').selectOption(service.id)
+  await manual.getByTestId('manual-client').click()
+  await manual.getByRole('button', { name: client.display_name }).click()
+  await manual.getByTestId('manual-service').click()
+  await manual.getByRole('button', { name: /Стрижка · 60 мин/ }).click()
   await manual.getByTestId('manual-submit').click()
   await expect(page.getByRole('dialog', { name: 'Визит внесён' }).getByRole('status')).toHaveText('Завершена')
   expect(writes.find((write) => write.path === '/v1/appointments')?.body).toMatchObject({ source: 'manual_entry', complete_now: true })
@@ -250,6 +258,108 @@ test('the legacy client entry splits upcoming visits and history without work co
   await expect(page.getByText(queueVisit.service_name, { exact: false })).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Внести завершённый визит' })).toHaveCount(0)
   expect(requests.filter((req) => req.startsWith('/v1/appointments/mine'))).toEqual(['/v1/appointments/mine?role=client'])
+})
+
+test('calendar finds a client without a personal card and requires an explicit selection', async ({ page }) => {
+  const { writes, requests } = await fixture(page, 'owner', '/calendar?panel=booking')
+  const form = page.getByTestId('calendar-booking-form')
+  await page.route(/\/v1\/contacts\/search\?/, async route => {
+    const params = new URL(route.request().url()).searchParams
+    expect(params.get('q')).toBe('Вик')
+    expect(params.get('clients_only')).toBe('true')
+    await route.fulfill({ json: { items: [
+      { id: 'outside', display_name: 'Виктория', city: 'Красноярск', roles: ['client'] },
+      { id: master.user_id, display_name: 'Виктор', roles: ['master', 'client'] },
+    ] } })
+  })
+  const search = form.getByLabel('Клиент')
+  await expect(search).toHaveAttribute('type', 'search')
+  await search.fill('Вик')
+  await expect(form.getByRole('button', { name: 'Виктор', exact: true })).toHaveCount(0)
+  await form.getByRole('button', { name: 'Виктория · Красноярск' }).tap()
+  await expect(search).toHaveValue('Виктория')
+  await form.getByLabel('Услуга').fill('стриж')
+  await form.getByRole('button', { name: /Стрижка · 60 мин/ }).tap()
+  await form.getByLabel('Дата и время').fill(`${day}T11:00`)
+  await form.getByRole('button', { name: 'Сохранить запись' }).click()
+  await expect(page.getByRole('dialog', { name: 'Запись создана' })).toBeVisible()
+  expect(writes[0].body).toMatchObject({ client_user_id: 'outside', master_id: master.id })
+  expect(requests.some(req => req.startsWith('/v1/clients/id/'))).toBe(false)
+})
+
+test('calendar booking prioritizes earlier services without offering removed titles', async ({ page }) => {
+  await fixture(page, 'master', '/calendar')
+  await page.route(/\/v1\/planner\/titles/, async route => {
+    expect(new URL(route.request().url()).searchParams.get('service_master_id')).toBe(master.user_id)
+    await route.fulfill({ json: { items: ['Удалённая услуга', 'Стрижка'] } })
+  })
+  await page.getByTestId('calendar-new-booking').click()
+  const dialog = page.getByTestId('calendar-booking-form')
+  await dialog.getByRole('button', { name: 'Показать услуги' }).tap()
+  await expect(dialog.getByText('Удалённая услуга')).toHaveCount(0)
+  await expect(dialog.getByRole('button', { name: /Стрижка · 60 мин · Недавно/ })).toBeVisible()
+  await dialog.getByLabel('Услуга').fill('ЖКА')
+  await dialog.getByRole('button', { name: /Стрижка · 60 мин · Недавно/ }).tap()
+  await expect(dialog.getByLabel('Услуга')).toHaveValue(service.name)
+})
+
+test('calendar theme is scoped and previously used titles work on tap and typing', async ({ page }) => {
+  await fixture(page, 'owner-master', '/calendar')
+  await page.route(/\/v1\/planner\/titles/, route => route.fulfill({ json: { items: ['День обучения', 'Тренировка'] } }))
+  const controls = await openCalendarControls(page)
+  await controls.getByTestId('calendar-light').click()
+  await expect(page.locator('.calendar-shell')).toHaveAttribute('data-calendar-theme', 'light')
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+  await controls.getByTestId('calendar-add-block').click()
+  const editor = page.getByRole('dialog', { name: /Новое событие/ })
+  await editor.getByRole('button', { name: 'Недавние названия' }).tap()
+  await editor.getByRole('button', { name: 'День обучения' }).tap()
+  const name = editor.getByLabel('Название', { exact: true })
+  await expect(name).toHaveValue('День обучения')
+  await name.fill('трен')
+  await editor.getByRole('button', { name: 'Тренировка' }).tap()
+  await expect(name).toHaveValue('Тренировка')
+})
+
+test('calendar scroll, swipe and pinch act only on the grid', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', 'Touch sequences use Chromium DevTools input events.')
+  await fixture(page, 'master', '/calendar')
+  const date = page.getByLabel('Выбрать дату', { exact: true })
+  await expect(page.getByTestId('calendar-new-booking')).toBeEnabled()
+  await date.fill('2027-01-14')
+  const firstDay = page.locator('.fc-timegrid-col[data-date]').first()
+  await expect(firstDay).toHaveAttribute('data-date', '2027-01-14')
+  const grid = page.locator('.fc-timeGridWeek-view .fc-scroller-liquid-absolute').last()
+  const box = (await grid.boundingBox())!
+  const x = box.x + box.width / 2
+  const y = box.y + box.height / 2
+  const cdp = await page.context().newCDPSession(page)
+  const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', ...touchPoints: { x: number; y: number }[]) =>
+    cdp.send('Input.dispatchTouchEvent', { type, touchPoints })
+
+  const previous = await grid.evaluate(el => el.scrollTop)
+  const direction = previous > 120 ? 1 : -1
+  await touch('touchStart', { x, y })
+  for (let i = 1; i <= 8; i++) await touch('touchMove', { x, y: y + 12 * i * direction })
+  await touch('touchEnd')
+  await expect.poll(() => grid.evaluate(el => el.scrollTop)).not.toBe(previous)
+  await expect(date).toHaveValue('2027-01-14')
+  await touch('touchStart', { x: x + 80, y })
+  for (let i = 1; i <= 8; i++) await touch('touchMove', { x: x + 80 - i * 20, y })
+  await touch('touchEnd')
+  await expect(date).toHaveValue('2027-01-21')
+  await expect(firstDay).toHaveAttribute('data-date', '2027-01-21')
+  const slot = page.locator('.fc-timegrid-slot-lane').first()
+  const oldHeight = (await slot.boundingBox())!.height
+  const originalScale = await page.evaluate(() => window.visualViewport?.scale)
+  await touch('touchStart', { x, y: y - 40 }, { x, y: y + 40 })
+  for (let gap = 45; gap <= 80; gap += 5) await touch('touchMove', { x, y: y - gap }, { x, y: y + gap })
+  await touch('touchEnd')
+  await expect.poll(async () => (await slot.boundingBox())!.height).toBeGreaterThan(oldHeight * 1.5)
+  expect(await page.evaluate(() => window.visualViewport?.scale)).toBe(originalScale)
+  await expect(date).toHaveValue('2027-01-21')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await cdp.detach()
 })
 
 test('FullCalendar event text meets contrast in dark and light themes', async ({ page }) => {

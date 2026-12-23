@@ -121,7 +121,7 @@ test.describe('master specializations picker', () => {
     })
   })
 
-  test('backend rejects specialization outside selected profession catalog', async ({}, info) => {
+  test('backend rejects an overlong custom specialization', async ({}, info) => {
     test.skip(info.project.name !== 'phone-390', 'API once')
     const master = await apiLogin('master1@demo.local')
     const me = await fetch(`${api}/v1/me/master`, {
@@ -167,7 +167,7 @@ test.describe('master specializations picker', () => {
         profession_type_ids: typeIds,
         published: false,
         photo_media_id: m.photo_media_id,
-        specializations: ['НесуществующаяСпециализацияXYZ'],
+        specializations: ['я'.repeat(49)],
       }),
     })
     expect(put.status).toBe(400)

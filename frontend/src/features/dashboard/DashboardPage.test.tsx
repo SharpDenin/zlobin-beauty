@@ -33,7 +33,7 @@ vi.mock('@/features/messenger/MessengerProvider', () => ({
 vi.mock('@/shared/lib/cabinet', () => ({
   useCabinet: () => ({
     kind: 'private_master',
-    label: 'Частный мастер',
+    label: 'Свободный мастер',
     workType: 'private_practice',
     workTypes: ['private_practice'],
     capabilities: {
@@ -203,7 +203,7 @@ describe('DashboardPage', () => {
     await waitFor(() => expect(screen.getByTestId('dashboard-hero')).toBeInTheDocument())
     expect(screen.getByText('Главная')).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Сегодня' })).toBeInTheDocument()
-    expect(screen.getByText('Частный мастер', { selector: '.dashboard-page-head .muted' })).toBeInTheDocument()
+    expect(screen.getByText('Свободный мастер', { selector: '.dashboard-page-head .muted' })).toBeInTheDocument()
     expect(screen.queryByText(/Кабинет/i)).toBeNull()
     expect(document.querySelector('.trial-banner')).toBeNull()
     expect(screen.getByTestId('dashboard-premium-pill')).toHaveTextContent(/Пробный период до|Premium|Free/)

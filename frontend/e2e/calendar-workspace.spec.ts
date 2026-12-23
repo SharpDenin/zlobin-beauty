@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page } from './helpers/mobile-app'
 import { chooseCalendarView, openCalendarControls } from './helpers/calendar'
 
 const owner = {
@@ -42,7 +42,7 @@ const staffBlock = {
 
 test.use({ serviceWorkers: 'block' })
 
-async function openOwnerCalendar(page: Page, { alsoMaster = true, selfHours = true, asEmployee = false } = {}) {
+async function openOwnerCalendar(page: Page, { alsoMaster = true, selfHours = true, asEmployee = false, salon = false, ownerExpired = false } = {}) {
   const user = alsoMaster ? owner : { ...owner, roles: ['client'] }
   const otherOrg = { ...org, id: 'other-salon', name: 'Другой салон' }
   const requests: string[] = []
@@ -65,7 +65,7 @@ async function openOwnerCalendar(page: Page, { alsoMaster = true, selfHours = tr
       json = { master: alsoMaster ? { id: 'owner-profile', branch_id: branches[0].id, organization_id: org.id } : {}, services: [] }
     } else if (path === '/v1/organizations/mine') {
       json = { items: [
-        { organization: org, roles: ['owner'], branches },
+        { organization: org, roles: [ownerExpired ? 'master' : 'owner'], branches },
         ...(asEmployee ? [{ organization: otherOrg, roles: ['master'], branches: [] }] : []),
       ] }
     }
@@ -90,14 +90,14 @@ async function openOwnerCalendar(page: Page, { alsoMaster = true, selfHours = tr
     }
     await route.fulfill({ json })
   })
-  await page.goto('/calendar', { waitUntil: 'domcontentloaded' })
+  await page.goto(salon ? '/calendar?scope=salon' : '/calendar', { waitUntil: 'domcontentloaded' })
   return requests
 }
 
 test('calendar fills the workspace with a compact toolbar and separate menus', async ({ page }, info) => {
   const { width, height } = page.viewportSize()!
   const mobile = width < 768
-  await openOwnerCalendar(page)
+  await openOwnerCalendar(page, { salon: true })
   await expect(page.getByRole('heading', { name: 'Календарь салона' })).toBeVisible()
   await expect(page.getByTestId('calendar-settings')).toHaveCount(0)
 
@@ -189,11 +189,17 @@ test('calendar fills the workspace with a compact toolbar and separate menus', a
     await expect(nav).toBeVisible()
     await expect.poll(async () => Math.abs((await day.boundingBox())!.width - originalWidth)).toBeLessThan(1)
   }
-  await page.getByRole('button', { name: 'Открыть боковое меню', exact: true }).click()
-  const menu = page.getByRole('dialog', { name: 'Меню', exact: true })
-  await expect(menu.getByTestId('menu-edit-order')).toBeVisible()
-  await menu.getByRole('button', { name: 'Закрыть' }).click()
-  await expect(menu).toBeHidden()
+  // The new shell has one sidebar. Reopening it must keep the active branch
+  // and display the home link independently of calendar controls.
+  if (mobile) await openSidebar.click()
+  const menu = mobile ? page.getByRole('dialog', { name: 'Боковое меню' }) : page.locator('.sidenav')
+  await expect(menu.getByRole('link', { name: 'На главную' })).toHaveAttribute('href', '/')
+  await expect(menu.getByTestId('chain-branch-switcher')).toHaveValue(branches[0].id)
+  await expect(controls).toBeHidden()
+  if (mobile) {
+    await menu.getByRole('button', { name: 'Свернуть боковое меню' }).click()
+    await expect(menu).toBeHidden()
+  }
 
   const dateInput = dateNav.getByLabel('Выбрать дату')
   await expect(dateInput).toHaveValue('2027-01-13')
@@ -240,7 +246,7 @@ test('calendar fills the workspace with a compact toolbar and separate menus', a
 })
 
 test('master column opens only that master and keeps the selected week', async ({ page }) => {
-  await openOwnerCalendar(page)
+  await openOwnerCalendar(page, { salon: true })
   await chooseCalendarView(page, 'Неделя')
   const board = page.getByTestId('calendar-masters-week')
   const date = page.getByLabel('Выбрать дату', { exact: true })
@@ -249,7 +255,7 @@ test('master column opens only that master and keeps the selected week', async (
   await board.getByRole('button', { name: 'Открыть календарь мастера Мария Кузнецова' }).click()
   await expect(board.getByTestId('calendar-week-col-polina')).toHaveCount(0)
   await expect(board.getByTestId('calendar-week-col-maria')).toBeVisible()
-  await expect(page).toHaveURL(/\/calendar$/)
+  await expect(page).toHaveURL(/\/calendar\?scope=salon$/)
   await expect(date).toHaveValue('2027-01-20')
 
   const controls = await openCalendarControls(page)
@@ -271,8 +277,10 @@ test('master column opens only that master and keeps the selected week', async (
 
 test('owner can use their personal schedule and events without clearing the salon filter', async ({ page }) => {
   const requests = await openOwnerCalendar(page, { selfHours: false })
+  await expect(page.getByRole('heading', { name: 'Мой календарь', exact: true })).toBeVisible()
   await chooseCalendarView(page, 'День')
   const controls = await openCalendarControls(page)
+  await controls.getByRole('button', { name: 'Календарь салона', exact: true }).click()
   await controls.getByTestId('calendar-branch-switcher').selectOption(branches[1].id)
   await controls.getByTestId('calendar-owner-master-daria').check()
   await controls.getByRole('button', { name: 'Закрыть' }).click()
@@ -334,12 +342,21 @@ test('owner without master access has a salon calendar but no personal mode', as
   expect(requests.some((url) => url.startsWith('/v1/appointments/mine?role=master'))).toBe(false)
 })
 
-test('ownership in another organization does not enable its salon calendar here', async ({ page }) => {
-  const requests = await openOwnerCalendar(page, { asEmployee: true })
+test('a stale employee organization cannot be opened as a managed calendar', async ({ page }) => {
+  const requests = await openOwnerCalendar(page, { asEmployee: true, salon: true })
+  await expect(page.getByTestId('calendar-week-col-maria')).toBeVisible()
+  const controls = await openCalendarControls(page)
+  await expect(controls.getByTestId('calendar-branch-switcher')).toHaveValue(branches[0].id)
+  expect(requests.some(url => url.includes('organization_id=preview-salon') && url.startsWith('/v1/calendar/'))).toBe(true)
+  expect(requests.some(url => url.includes('organization_id=other-salon') && url.startsWith('/v1/calendar/'))).toBe(false)
+})
+
+test('the owner claim alone cannot expose a managed calendar after membership changes', async ({ page }) => {
+  const requests = await openOwnerCalendar(page, { asEmployee: true, salon: true, ownerExpired: true })
   await chooseCalendarView(page, 'День')
   await expect(page.getByText('Моя запись в центре', { exact: true })).toBeVisible()
   const controls = await openCalendarControls(page)
   await expect(controls.getByTestId('calendar-perspective')).toHaveCount(0)
   await expect(controls.getByTestId('calendar-owner-master-filter')).toHaveCount(0)
-  expect(requests.some((url) => url.includes('organization_id=other-salon') && url.startsWith('/v1/calendar/'))).toBe(false)
+  expect(requests.some(url => url.startsWith('/v1/calendar/'))).toBe(false)
 })

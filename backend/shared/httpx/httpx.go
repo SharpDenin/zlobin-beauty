@@ -93,6 +93,13 @@ func DecodeJSONMessage(err error) string {
 }
 
 func WriteError(w http.ResponseWriter, r *http.Request, log *slog.Logger, err error) {
+	// Browsers abort in-flight reads when the user changes screens. Record
+	// the disconnect in access logs only when the request itself was cancelled.
+	if errors.Is(r.Context().Err(), context.Canceled) && errors.Is(err, context.Canceled) {
+		const clientClosedRequest = 499
+		w.WriteHeader(clientClosedRequest)
+		return
+	}
 	rid := RequestID(r)
 	var ae *apperr.AppError
 	if errors.As(err, &ae) {

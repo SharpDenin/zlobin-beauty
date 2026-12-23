@@ -77,8 +77,13 @@ export function PwaProvider({ children }: { children: ReactNode }) {
   // bundle — otherwise old JS keeps running under a new controller. zb.auth survives reload.
   useEffect(() => {
     if (!('serviceWorker' in navigator)) return
+    // The first clientsClaim controls the current build. Reloading here loses
+    // the user's first form or interrupts the navigation after sign-in.
+    let controller = navigator.serviceWorker.controller
     const onControllerChange = () => {
-      reloadForNewServiceWorker()
+      const previous = controller
+      controller = navigator.serviceWorker.controller
+      if (previous && controller && previous !== controller) reloadForNewServiceWorker()
     }
     navigator.serviceWorker.addEventListener('controllerchange', onControllerChange)
     return () => navigator.serviceWorker.removeEventListener('controllerchange', onControllerChange)

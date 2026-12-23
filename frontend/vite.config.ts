@@ -41,7 +41,8 @@ export default defineConfig(({ command, mode }) => {
         ],
       },
       workbox: {
-        globPatterns: ['**/*.{js,css,ico,png,svg,woff2,webmanifest}'],
+        // Workbox resolves SPA navigations from its precache, including the first offline reload.
+        globPatterns: ['index.html', '**/*.{js,css,ico,png,svg,woff2,webmanifest}'],
         navigateFallback: 'index.html',
         navigateFallbackDenylist: [/^\/v1\//, /^\/api\//],
         cleanupOutdatedCaches: true,
@@ -53,15 +54,6 @@ export default defineConfig(({ command, mode }) => {
           {
             urlPattern: ({ url }) => url.pathname.startsWith('/v1/') || url.pathname.startsWith('/api/'),
             handler: 'NetworkOnly',
-          },
-          {
-            urlPattern: ({ request }) => request.mode === 'navigate',
-            handler: 'NetworkFirst',
-            options: {
-              cacheName: 'pages',
-              networkTimeoutSeconds: 3,
-              expiration: { maxEntries: 16, maxAgeSeconds: 24 * 60 * 60 },
-            },
           },
           {
             urlPattern: ({ url }) => url.pathname.startsWith('/backgrounds/'),

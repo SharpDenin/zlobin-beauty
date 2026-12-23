@@ -15,6 +15,9 @@ test.describe('PWA', () => {
 
     const pageErrors: string[] = []
     page.on('pageerror', (err) => pageErrors.push(err.message))
+    await page.addInitScript(() => {
+      sessionStorage.setItem('test:page-starts', String(Number(sessionStorage.getItem('test:page-starts')) + 1))
+    })
 
     await page.goto('/login')
     await expect(page.getByRole('heading', { name: 'Вход' })).toBeVisible({ timeout: 20_000 })
@@ -67,11 +70,38 @@ test.describe('PWA', () => {
     // The production preview serves a worker; Vite dev may intentionally omit it.
     const workerUrl = new URL('/sw.js', page.url()).toString()
     const workerRes = await page.request.get(workerUrl)
+    if (process.env.SALON_X_QA === '1') {
+      expect(workerRes.ok()).toBe(true)
+      expect(workerRes.headers()['content-type']).toMatch(/javascript/)
+    }
     if (workerRes.ok() && /javascript/.test(workerRes.headers()['content-type'] ?? '')) {
       await expect.poll(() => page.evaluate(async () => {
         const worker = (await navigator.serviceWorker.getRegistration())?.active
         return worker?.state === 'activated' ? worker.scriptURL : null
       }).catch(() => null), { timeout: 20_000 }).toBe(workerUrl)
+      await expect.poll(() => page.evaluate(() => navigator.serviceWorker.controller?.scriptURL)).toBe(workerUrl)
+      await page.getByLabel('Email').fill('qa-offline@example.test')
+      await page.context().setOffline(true)
+      try {
+        await expect(page.getByText('Нет подключения', { exact: true })).toBeVisible()
+        await expect(page.getByLabel('Email')).toHaveValue('qa-offline@example.test')
+        expect(await page.evaluate(() => sessionStorage.getItem('test:page-starts'))).toBe('1')
+        const shell = await page.reload()
+        expect(shell?.fromServiceWorker()).toBe(true)
+        await expect(page.getByRole('heading', { name: 'Вход' })).toBeVisible()
+        if (process.env.SALON_X_QA === '1') {
+          expect(shell?.headers()['content-security-policy']).toContain("default-src 'self'")
+          expect(await page.evaluate(async () => {
+            const cachesInUse = await Promise.all((await caches.keys()).map(key => caches.open(key)))
+            const requests = (await Promise.all(cachesInUse.map(cache => cache.keys()))).flat()
+            return requests.filter(req => /^\/(?:api|v1)\//.test(new URL(req.url).pathname)).length
+          })).toBe(0)
+        }
+      } finally {
+        await page.context().setOffline(false)
+      }
+      await expect(page.getByText('Нет подключения', { exact: true })).toBeHidden()
+      expect(pageErrors).toEqual([])
     }
 
     await expect(page.getByText(/Failed to fetch|NetworkError|ChunkLoadError/i)).toHaveCount(0)

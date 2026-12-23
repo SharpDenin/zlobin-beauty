@@ -180,15 +180,19 @@ export function CalendarMobile({
 
   useEffect(() => {
     if (loading || monthMode || scrolledOnce.current || slots.length === 0) return
-    scrolledOnce.current = true
-    requestAnimationFrame(() => {
+    const frame = requestAnimationFrame(() => {
+      const pane = listRef.current?.closest<HTMLElement>('.cal-mobile-body')
       const target =
-        listRef.current?.querySelector('.cal-now-banner') ??
+        listRef.current?.querySelector('.cal-now-marker') ??
         listRef.current?.querySelector('.cal-slot-event') ??
         listRef.current?.querySelector('.cal-slot-row.is-free') ??
         null
-      target?.scrollIntoView({ block: 'start', behavior: prefersReducedMotion() ? 'instant' : 'smooth' })
+      if (!pane || !target) return
+      scrolledOnce.current = true
+      // Move only the timeline. Scrolling ancestors would also shift the toolbar during a tap.
+      pane.scrollTop = Math.max(0, pane.scrollTop + target.getBoundingClientRect().top - pane.getBoundingClientRect().top - 96)
     })
+    return () => cancelAnimationFrame(frame)
   }, [loading, monthMode, ymd, slots.length])
 
   function clearLongPress() {

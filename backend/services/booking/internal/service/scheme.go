@@ -348,6 +348,12 @@ func (s *Service) CreatePlannerBlock(ctx context.Context, actor uuid.UUID, title
 			return nil, err
 		}
 		owner = *ownerUserID
+	} else if orgID != nil {
+		// A personal block may be tagged with a workplace only by its members.
+		// Representatives use the same endpoint for their supplier planner.
+		if err := s.requireMembership(ctx, *orgID, actor, "owner", "admin", "master", "staff", "rep"); err != nil {
+			return nil, err
+		}
 	}
 	if err := s.validatePlannerInterval(ctx, owner, uuid.Nil, starts, ends, timezone); err != nil {
 		return nil, err

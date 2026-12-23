@@ -652,7 +652,7 @@ func (a *API) mine(w http.ResponseWriter, r *http.Request) {
 	if v := strings.TrimSpace(r.URL.Query().Get("hidden")); v == "1" || strings.EqualFold(v, "true") {
 		hiddenOnly = true
 	}
-	items, err := a.svc.ListMine(r.Context(), claims.UserID, role, fromPtr, toPtr, hiddenOnly)
+	items, err := a.svc.ListMine(r.Context(), claims.UserID, role, fromPtr, toPtr, hiddenOnly, r.URL.Query().Get("status"))
 	if err != nil {
 		httpx.WriteError(w, r, a.log, err)
 		return
@@ -720,7 +720,7 @@ func (a *API) calendarAppointments(w http.ResponseWriter, r *http.Request) {
 		}
 		branchID = &id
 	}
-	items, err := a.svc.ListOrgCalendar(r.Context(), claims.UserID, orgID, from, to, branchID)
+	items, err := a.svc.ListOrgCalendar(r.Context(), claims.UserID, orgID, from, to, branchID, r.URL.Query().Get("status"))
 	if err != nil {
 		httpx.WriteError(w, r, a.log, err)
 		return

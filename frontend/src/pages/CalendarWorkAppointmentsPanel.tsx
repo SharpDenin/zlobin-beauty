@@ -1,24 +1,11 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { apiRequest } from '@/shared/api/client'
+import { useWorkAppointments } from '@/shared/lib/work-appointments'
 import { AppointmentCard } from '@/shared/ui/AppointmentCard'
 import { EmptyState } from '@/shared/ui/EmptyState'
 import { ErrorBanner } from '@/shared/ui/ErrorBanner'
 import { Modal } from '@/shared/ui/Modal'
 import { toast } from '@/shared/ui/Toast'
-
-type WorkAppointment = {
-  id: string
-  service_name: string
-  client_display_name?: string
-  master_display_name?: string
-  status: string
-  starts_at: string
-  branch_id?: string
-  location_name?: string
-  location_timezone?: string
-  location_city?: string
-  price_minor?: number
-}
 
 type Props = {
   panel: 'pending' | 'archive'
@@ -33,25 +20,7 @@ export function CalendarWorkAppointmentsPanel({ panel, userId, token, salon, per
   const archive = panel === 'archive'
   const title = archive ? 'Архив записей' : 'Ожидают подтверждения'
   const qc = useQueryClient()
-  const query = useQuery({
-    queryKey: ['appointments', 'work-panel', userId, panel, salon?.organizationId, salon?.branchId],
-    queryFn: () => {
-      if (archive || !salon) return apiRequest<{ items: WorkAppointment[] }>(
-        `/v1/appointments/mine?role=master${archive ? '&hidden=1' : '&status=pending_confirmation'}`, { token },
-      )
-      // The queue is branch-scoped, but independent of the dates currently open in the grid.
-      const params = new URLSearchParams({
-        organization_id: salon.organizationId,
-        branch_id: salon.branchId,
-        from: '0001-01-01T00:00:00Z',
-        to: '9999-12-31T23:59:59Z',
-        status: 'pending_confirmation',
-      })
-      return apiRequest<{ items: WorkAppointment[] }>(`/v1/calendar/appointments?${params}`, { token })
-    },
-    enabled: Boolean(token && userId),
-    retry: false,
-  })
+  const query = useWorkAppointments({ panel, userId, token, salon })
   const restore = useMutation({
     mutationFn: (id: string) => apiRequest(`/v1/appointments/${id}/unhide`, { method: 'POST', token }),
     onSuccess: async (_, id) => {
@@ -64,9 +33,7 @@ export function CalendarWorkAppointmentsPanel({ panel, userId, token, salon, per
       ])
     },
   })
-  const items = (query.data?.items ?? [])
-    .filter((item) => archive || (item.status === 'pending_confirmation' && (!salon || item.branch_id === salon.branchId)))
-    .sort((a, b) => archive ? Date.parse(b.starts_at) - Date.parse(a.starts_at) : Date.parse(a.starts_at) - Date.parse(b.starts_at))
+  const items = query.data ?? []
 
   return (
     <Modal open onClose={() => { if (!restore.isPending) onClose() }} title={title} size="lg">

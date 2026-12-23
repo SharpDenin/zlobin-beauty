@@ -1,9 +1,18 @@
 import { describe, expect, it } from 'vitest'
-import { calendarDateFromYmd, formatCalendarPeriod, shiftCalendarDate } from '@/pages/calendar-period'
+import { calendarBoardRange, calendarDateFromYmd, formatCalendarPeriod, shiftCalendarDate } from '@/pages/calendar-period'
 import { ymdInTimezone } from '@/shared/lib/time'
 
 describe('calendar period navigation', () => {
   const timezone = 'Asia/Krasnoyarsk'
+
+  it('loads the entire selected month in the branch timezone, including a rolling last week', () => {
+    const december = calendarBoardRange(calendarDateFromYmd('2026-12-23', timezone), timezone)
+    expect(december).toEqual({ from: '2026-11-23T17:00:00.000Z', to: '2027-01-07T17:00:00.000Z' })
+    expect(calendarBoardRange(calendarDateFromYmd('2026-12-31', timezone), timezone)).toEqual(december)
+    expect(calendarBoardRange(new Date('2026-12-31T20:00:00Z'), timezone)).toEqual({
+      from: '2026-12-24T17:00:00.000Z', to: '2027-02-07T17:00:00.000Z',
+    })
+  })
 
   it('moves to a valid day of the requested month', () => {
     const january31 = calendarDateFromYmd('2028-01-31', timezone)

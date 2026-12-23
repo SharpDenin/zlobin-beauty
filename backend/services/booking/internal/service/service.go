@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -1510,15 +1511,16 @@ func (s *Service) Get(ctx context.Context, id, actor uuid.UUID) (*domain.Appoint
 	return a, nil
 }
 
-func (s *Service) ListMine(ctx context.Context, userID uuid.UUID, role string, from, to *time.Time, hiddenOnly bool) ([]domain.Appointment, error) {
-	asMaster := role == "master"
-	var items []domain.Appointment
-	var err error
-	if from != nil && to != nil {
-		items, err = s.store.ListForUserInRange(ctx, userID, asMaster, from.UTC(), to.UTC(), hiddenOnly)
-	} else {
-		items, err = s.store.ListForUser(ctx, userID, asMaster, hiddenOnly)
+var calendarStatuses = []string{
+	domain.StatusPendingConfirmation, domain.StatusConfirmed, domain.StatusInProgress, domain.StatusCompleted,
+	domain.StatusCancelledByClient, domain.StatusCancelledByMaster, domain.StatusCancelledBySalon, domain.StatusNoShow,
+}
+
+func (s *Service) ListMine(ctx context.Context, userID uuid.UUID, role string, from, to *time.Time, hiddenOnly bool, status string) ([]domain.Appointment, error) {
+	if status != "" && !slices.Contains(calendarStatuses, status) {
+		return nil, apperr.Validation("invalid appointment status")
 	}
+	items, err := s.store.ListForUser(ctx, userID, role == "master", from, to, hiddenOnly, status)
 	if err != nil {
 		return nil, apperr.Internal(err)
 	}
@@ -1596,7 +1598,7 @@ func (s *Service) requireOrgBranch(ctx context.Context, orgID, branchID uuid.UUI
 	return nil
 }
 
-func (s *Service) ListOrgCalendar(ctx context.Context, actor, orgID uuid.UUID, from, to time.Time, branchID *uuid.UUID) ([]domain.Appointment, error) {
+func (s *Service) ListOrgCalendar(ctx context.Context, actor, orgID uuid.UUID, from, to time.Time, branchID *uuid.UUID, status string) ([]domain.Appointment, error) {
 	if err := s.requireMembership(ctx, orgID, actor, "owner", "admin"); err != nil {
 		return nil, err
 	}
@@ -1605,15 +1607,12 @@ func (s *Service) ListOrgCalendar(ctx context.Context, actor, orgID uuid.UUID, f
 			return nil, err
 		}
 	}
-	statuses := []string{
-		domain.StatusPendingConfirmation,
-		domain.StatusConfirmed,
-		domain.StatusInProgress,
-		domain.StatusCompleted,
-		domain.StatusCancelledByClient,
-		domain.StatusCancelledByMaster,
-		domain.StatusCancelledBySalon,
-		domain.StatusNoShow,
+	statuses := calendarStatuses
+	if status != "" {
+		if !slices.Contains(statuses, status) {
+			return nil, apperr.Validation("invalid appointment status")
+		}
+		statuses = []string{status}
 	}
 	items, err := s.store.ListByOrgInRangeForViewerBranch(ctx, orgID, actor, from.UTC(), to.UTC(), statuses, false, branchID)
 	if err != nil {

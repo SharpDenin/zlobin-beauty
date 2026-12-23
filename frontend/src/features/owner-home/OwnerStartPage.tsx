@@ -7,6 +7,7 @@ import { useCabinet } from '@/shared/lib/cabinet'
 import { formatMoney } from '@/shared/lib/money'
 import { initials } from '@/shared/lib/initials'
 import { branchLabel } from '@/shared/lib/branch-label'
+import { useWorkAppointments } from '@/shared/lib/work-appointments'
 import { uploadMedia } from '@/shared/lib/mediaUpload'
 import { cropAspectForPurpose, shouldOpenImageCrop } from '@/shared/lib/imageCrop'
 import { ImageCropEditor } from '@/shared/ui/ImageCropEditor'
@@ -189,7 +190,13 @@ export function OwnerStartPage() {
     .filter((a) => appointmentOnYmd(a.starts_at, selectedYmd, apptTz(a)) && !a.status.startsWith('cancelled'))
     .sort((a, b) => new Date(a.starts_at).getTime() - new Date(b.starts_at).getTime())
     .slice(0, 4)
-  const pending = items.filter((a) => a.status === 'pending_confirmation')
+  const salon = audience === 'salon' && orgID && cabinet.selectedBranch?.id
+    ? { organizationId: orgID, branchId: cabinet.selectedBranch.id } : undefined
+  const queue = useWorkAppointments({
+    panel: 'pending', userId: user?.id, token: accessToken, salon,
+    enabled: audience === 'master' || Boolean(salon),
+  })
+  const pending = queue.data ?? items.filter((a) => a.status === 'pending_confirmation')
   const nextAppt = [...items]
     .filter((a) => ['pending_confirmation', 'confirmed', 'in_progress'].includes(a.status)
       && new Date(a.ends_at || a.starts_at).getTime() >= Date.now())
@@ -478,7 +485,7 @@ export function OwnerStartPage() {
           <section className="owner-start-day" aria-label={scheduleHeadingYmd(selectedYmd, homeTz, todayYmd)}>
             <div className="owner-start-day-head">
               <h2>{scheduleHeadingYmd(selectedYmd, homeTz, todayYmd)}</h2>
-              <Link to={calendarWeek}>Все записи ›</Link>
+              <Link to={audience === 'salon' ? `${calendarWeek}&scope=salon` : calendarWeek}>Все записи ›</Link>
             </div>
 
             <div className="owner-start-strip" role="listbox" aria-label="Дни недели">
@@ -537,13 +544,13 @@ export function OwnerStartPage() {
               })}
             </ul>
 
-            {pending.length > 0 && (
+            {(pending.length > 0 || queue.isError) && (
               <Link className="owner-start-pending" to="/calendar?panel=pending">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden="true">
                   <circle cx="12" cy="12" r="9" />
                   <path d="M12 7v5l3 2" strokeLinecap="round" />
                 </svg>
-                {pendingConfirmLabel(pending.length)}
+                {queue.isError ? 'Проверить заявки на подтверждение' : pendingConfirmLabel(pending.length)}
               </Link>
             )}
 

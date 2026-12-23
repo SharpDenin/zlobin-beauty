@@ -285,7 +285,16 @@ test('owner can use their personal schedule and events without clearing the salo
   await controls.getByTestId('calendar-owner-master-daria').check()
   await controls.getByRole('button', { name: 'Закрыть' }).click()
   const board = page.getByTestId('calendar-masters-day')
-  await expect(board.getByRole('button', { name: /Блок другого мастера/ })).toBeVisible()
+  const personalStaffBlock = board.getByRole('button', { name: /Блок другого мастера/ })
+  await expect(personalStaffBlock).toBeVisible()
+  await expect(personalStaffBlock.locator('..').getByRole('separator')).toHaveCount(0)
+  await personalStaffBlock.click()
+  // The dialog uses its visible title, including the category on mobile.
+  const detail = page.getByRole('dialog', { name: /Событие планера$/ })
+  await expect(detail.getByRole('heading', { name: 'Событие планера', exact: true })).toBeVisible()
+  await expect(detail.getByText('Событие только для просмотра.')).toBeVisible()
+  await expect(detail.getByRole('button', { name: 'Удалить событие' })).toHaveCount(0)
+  await detail.getByRole('button', { name: 'Закрыть', exact: true }).click()
 
   await openCalendarControls(page)
   await controls.getByRole('button', { name: 'Мой календарь', exact: true }).click()
@@ -329,6 +338,19 @@ test('owner can use their personal schedule and events without clearing the salo
   await controls.getByRole('button', { name: 'Закрыть' }).click()
   await expect(board.getByTestId('calendar-master-open-daria')).toBeVisible()
   await expect(page.getByText('Моя запись в центре', { exact: true })).toHaveCount(0)
+})
+
+test('mobile day scrolls to the current time without scrolling the surrounding page', async ({ page }) => {
+  test.skip(page.viewportSize()!.width >= 600, 'Day list is used on compact screens')
+  await openOwnerCalendar(page)
+  await chooseCalendarView(page, 'День')
+  const marker = page.getByTestId('calendar-now-marker')
+  await expect(marker).toBeInViewport()
+  await expect.poll(() => marker.evaluate(node => {
+    const pane = node.closest('.cal-mobile-body')!
+    return Math.round(node.getBoundingClientRect().top - pane.getBoundingClientRect().top)
+  })).toBe(96)
+  expect(await page.evaluate(() => window.scrollY)).toBe(0)
 })
 
 test('owner without master access has a salon calendar but no personal mode', async ({ page }) => {

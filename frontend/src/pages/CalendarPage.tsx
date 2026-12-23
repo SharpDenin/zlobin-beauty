@@ -72,7 +72,7 @@ import { CalendarMastersWeek } from '@/pages/CalendarMastersWeek'
 import { useCalendarZoom } from '@/pages/calendar-zoom'
 import { CalendarOwnerMasterFilter } from '@/pages/CalendarOwnerMasterFilter'
 import { CalendarDateNav } from '@/pages/CalendarDateNav'
-import { calendarDateFromYmd, shiftCalendarDate } from '@/pages/calendar-period'
+import { calendarBoardRange, calendarDateFromYmd, shiftCalendarDate } from '@/pages/calendar-period'
 import { ownerMasterIdsForBranch } from '@/pages/calendar-owner-masters'
 import { CalendarMobile } from '@/pages/CalendarMobile'
 import { CalendarBookingDialog } from '@/pages/CalendarBookingDialog'
@@ -118,6 +118,7 @@ type Appointment = {
 
 type PlannerBlock = {
   id: string
+  organization_id?: string | null
   title: string
   starts_at: string
   ends_at: string
@@ -319,7 +320,7 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
   const scheduleStartQ = searchParams.get('start')
   const scheduleEndQ = searchParams.get('end')
 
-  const [range, setRange] = useState(initialRange)
+  const [fullCalendarRange, setRange] = useState(initialRange)
   const [currentView, setCurrentView] = useState<CalendarViewId>(() => routeView ?? normalizeCalendarViewId(savedView, defaultView))
   const [selectedDate, setSelectedDate] = useState(() => new Date())
   const selectedDateRef = useRef(selectedDate)
@@ -442,6 +443,13 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
   const personalBranch = knownPersonalBranch ?? personalLocation.data
   const personalTimezone = resolveServiceTimezone(personalBranch?.timezone, personalBranch?.city || cabinet.master?.city || user?.city)
   const salonTimezone = ownerMode || isRepPlanner ? salonTimezoneForBranch : personalTimezone
+  const showMastersDay = ownerMode && !embedded && !ownerNeedsBranch && currentView === 'timeGridDay'
+  const showMastersWeek = ownerMode && !embedded && !ownerNeedsBranch && currentView === 'timeGridWeek'
+  const showOwnerBoard = showMastersDay || showMastersWeek
+  const showMobileDayList = compact && !ownerNeedsBranch && (currentView === 'timeGridDay' || currentView === 'dayGridMonth') && !showOwnerBoard
+  const showFullCalendar = !showMobileDayList && !showOwnerBoard && !ownerNeedsBranch
+  const range = useMemo(() => showFullCalendar ? fullCalendarRange : calendarBoardRange(selectedDate, salonTimezone),
+    [showFullCalendar, fullCalendarRange, selectedDate, salonTimezone])
 
   const effectiveRange = useMemo(() => {
     const validated = validateDisplayRange(displayRangePref.from, displayRangePref.to)
@@ -469,8 +477,6 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
     const ownerBoard = ownerMode && !embedded && (normalized === 'timeGridDay' || normalized === 'timeGridWeek')
     if (!ownerBoard && !(compact && (normalized === 'dayGridMonth' || normalized === 'timeGridDay'))) {
       calendarRef.current?.getApi().changeView(normalized)
-    } else {
-      ensureRangeCovers(selectedDateRef.current)
     }
     // hydrate from preference when it arrives / changes externally
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -895,7 +901,8 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
       const colorId = normalizeCalendarColor(b.color || cat.color, cat.id)
       const colorCss = calendarColorCss(colorId, cat.id)
       const colorClass = calendarColorClass(colorId, cat.id)
-      const own = !readOnlyOverlay && (!b.owner_user_id || b.owner_user_id === user?.id || ownerMode)
+      const own = !readOnlyOverlay && (b.owner_user_id === user?.id ||
+        (ownerMode && Boolean(calendarOrgID) && b.organization_id === calendarOrgID))
       out.push({
         id: `block:${b.id}`,
         title: b.title,
@@ -984,7 +991,7 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
     }
     return out
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [appointments.data, blocks.data, fieldTasks.data, exceptions.data, workModes.data, ownerMasterIds, activeBranchFilter, masters.data, palette, serviceOptions, clientNames, visitNames, managedBranch, readOnlyOverlay, user?.id, ownerMode, isRepPlanner])
+  }, [appointments.data, blocks.data, fieldTasks.data, exceptions.data, workModes.data, ownerMasterIds, activeBranchFilter, masters.data, palette, serviceOptions, clientNames, visitNames, managedBranch, readOnlyOverlay, user?.id, ownerMode, calendarOrgID, isRepPlanner])
 
   const visibleEventMinutes = useMemo(() => {
     const fromMs = new Date(range.from).getTime()
@@ -1549,41 +1556,15 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
       setSearchParams(next, { replace: true })
     }
     const ownerBoardView = ownerMode && !embedded && (id === 'timeGridDay' || id === 'timeGridWeek')
-    if ((compact && (id === 'timeGridDay' || id === 'dayGridMonth')) || ownerBoardView) {
-      // Day/month list or owner boards unmount FullCalendar — keep a wide fetch window.
-      ensureRangeCovers(selectedDate)
-    }
     if (!(compact && (id === 'dayGridMonth' || id === 'timeGridDay')) && !ownerBoardView) {
       calendarRef.current?.getApi().changeView(id)
     }
   }
 
-  function ensureRangeCovers(date: Date) {
-    const start = new Date(date)
-    start.setDate(start.getDate() - 7)
-    start.setHours(0, 0, 0, 0)
-    const end = new Date(date)
-    end.setDate(end.getDate() + 21)
-    end.setHours(23, 59, 59, 999)
-    const needFrom = start.getTime()
-    const needTo = end.getTime()
-    setRange((current) => {
-      const curFrom = new Date(current.from).getTime()
-      const curTo = new Date(current.to).getTime()
-      if (needFrom >= curFrom && needTo <= curTo) return current
-      return {
-        from: new Date(Math.min(curFrom, needFrom)).toISOString(),
-        to: new Date(Math.max(curTo, needTo)).toISOString(),
-      }
-    })
-  }
-
   function goToDate(date: Date) {
     selectedDateRef.current = date
     setSelectedDate(date)
-    const api = calendarRef.current?.getApi()
-    if (api) api.gotoDate(date)
-    else ensureRangeCovers(date)
+    calendarRef.current?.getApi().gotoDate(date)
   }
 
   function flashSwipe() {
@@ -1666,7 +1647,6 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
     const date = calendarDateFromYmd(zonedYmd(selectedDateRef.current, salonTimezone), personal ? personalTimezone : salonTimezoneForBranch)
     selectedDateRef.current = date
     setSelectedDate(date)
-    ensureRangeCovers(date)
     resetIntervalSelection()
     setBookingDraft(null)
     setCreateOwnerUserId('')
@@ -1692,7 +1672,6 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
     const date = calendarDateFromYmd(zonedYmd(selectedDateRef.current, salonTimezone), timezone)
     selectedDateRef.current = date
     setSelectedDate(date)
-    ensureRangeCovers(date)
     setCreateOwnerUserId('')
     setBlockStart('')
     setBlockEnd('')
@@ -1905,13 +1884,6 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
 
   const ownerBranchProfilesPending = ownerMode && Boolean(branchFilter) && (staff.isLoading || masters.isLoading)
   const loading = appointments.isLoading || blocks.isLoading || hours.isLoading || ownerBranchProfilesPending
-  // Owner day/week: multi-master boards (also correct for a single master column).
-  const showMastersDay = ownerMode && !embedded && !ownerNeedsBranch && currentView === 'timeGridDay'
-  const showMastersWeek = ownerMode && !embedded && !ownerNeedsBranch && currentView === 'timeGridWeek'
-  const showOwnerBoard = showMastersDay || showMastersWeek
-  // Phone day + month: reference list / month grid. List/week keep FullCalendar unless owner board.
-  const showMobileDayList = compact && !ownerNeedsBranch && (currentView === 'timeGridDay' || currentView === 'dayGridMonth') && !showOwnerBoard
-  const showFullCalendar = !showMobileDayList && !showOwnerBoard && !ownerNeedsBranch
   const showMobileFc = compact && showFullCalendar
   const apptId = selected?.kind === 'appointment' && selected.id.startsWith('appt:') ? selected.id.slice(5) : ''
 

@@ -1,4 +1,4 @@
-import { addDaysYmd, wallTimeInTimezoneToUtcIso, ymdInTimezone } from '@/shared/lib/time'
+import { addDaysYmd, wallTimeInTimezoneToUtcIso, ymdInTimezone, zonedDayBoundsUtc } from '@/shared/lib/time'
 import type { CalendarViewId } from '@/pages/calendar-helpers'
 
 /** Anchor a date-only selection at noon in the zone used by the grid. */
@@ -9,6 +9,17 @@ export function calendarDateFromYmd(ymd: string, timezone: string): Date {
 
 function civilDate(ymd: string) {
   return new Date(`${ymd}T12:00:00Z`)
+}
+
+/** Custom boards share one bounded window per month, including weeks that cross its edges. */
+export function calendarBoardRange(anchor: Date, timezone: string) {
+  const first = `${ymdInTimezone(anchor, timezone).slice(0, 7)}-01`
+  const next = civilDate(first)
+  next.setUTCMonth(next.getUTCMonth() + 1)
+  return {
+    from: zonedDayBoundsUtc(addDaysYmd(first, -7), timezone).startIso,
+    to: zonedDayBoundsUtc(addDaysYmd(next.toISOString().slice(0, 10), 7), timezone).startIso,
+  }
 }
 
 export function shiftCalendarDate(anchor: Date, timezone: string, view: CalendarViewId, delta: number): Date {

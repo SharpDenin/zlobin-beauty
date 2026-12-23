@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/zlobin/zlobin-beauty/backend/services/booking/internal/domain"
 	"github.com/zlobin/zlobin-beauty/backend/services/booking/internal/httpapi"
 	"github.com/zlobin/zlobin-beauty/backend/services/booking/internal/service"
@@ -122,6 +123,9 @@ func newBookingDelegationFixture(t *testing.T, st *store.Store) *bookingDelegati
 	mux.HandleFunc("GET /v1/internal/organizations/{orgID}", func(w http.ResponseWriter, r *http.Request) {
 		jsonReply(w, map[string]any{"id": r.PathValue("orgID"), "type": "salon", "status": "active"})
 	})
+	mux.HandleFunc("GET /v1/internal/organizations/{orgID}/members", func(w http.ResponseWriter, r *http.Request) {
+		jsonReply(w, map[string]any{"items": []map[string]any{{"user_id": f.master, "role": "master", "status": "active"}}})
+	})
 	mux.HandleFunc("GET /v1/branches/{branchID}", func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("branchID")
 		org, ok := branches[id]
@@ -172,6 +176,11 @@ func newBookingDelegationFixture(t *testing.T, st *store.Store) *bookingDelegati
 
 func (f *bookingDelegationFixture) post(t *testing.T, actor uuid.UUID, path string, body any, key string, want int) *httptest.ResponseRecorder {
 	t.Helper()
+	return f.request(t, actor, http.MethodPost, "/v1/appointments"+path, body, key, want)
+}
+
+func (f *bookingDelegationFixture) request(t *testing.T, actor uuid.UUID, method, path string, body any, key string, want int) *httptest.ResponseRecorder {
+	t.Helper()
 	roles := []string{"client"}
 	switch actor {
 	case f.admin:
@@ -192,7 +201,7 @@ func (f *bookingDelegationFixture) post(t *testing.T, actor uuid.UUID, path stri
 			t.Fatal(err)
 		}
 	}
-	req := httptest.NewRequest(http.MethodPost, "/v1/appointments"+path, bytes.NewReader(raw))
+	req := httptest.NewRequest(method, path, bytes.NewReader(raw))
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Content-Type", "application/json")
 	if key != "" {
@@ -296,7 +305,8 @@ func decodeBookingTestAppointment(t *testing.T, res *httptest.ResponseRecorder) 
 	return a
 }
 
-func TestDelegatedCreateAndConfirmAPI(t *testing.T) {
+func bookingFixturePool(t *testing.T) *pgxpool.Pool {
+	t.Helper()
 	dsn := os.Getenv("BOOKING_DATABASE_URL")
 	if dsn == "" {
 		dsn = os.Getenv("DATABASE_URL")
@@ -313,6 +323,95 @@ func TestDelegatedCreateAndConfirmAPI(t *testing.T) {
 	if err := db.Migrate(ctx, pool, filepath.Join("..", "..", "migrations")); err != nil {
 		t.Fatal(err)
 	}
+	return pool
+}
+
+func TestCalendarRejectsInvalidScopeAndStatus(t *testing.T) {
+	f := newBookingDelegationFixture(t, nil)
+	block := map[string]any{
+		"organization_id": f.foreignOrg, "title": "Appointment", "category": "personal",
+		"starts_at": f.start, "ends_at": f.start.Add(time.Hour), "timezone": "UTC",
+	}
+	f.request(t, f.owner, http.MethodPost, "/v1/planner/blocks", block, "", http.StatusForbidden)
+	f.request(t, f.master, http.MethodGet, "/v1/appointments/mine?role=master&status=other", nil, "", http.StatusBadRequest)
+	path := "/v1/calendar/appointments?organization_id=" + f.salon.String() + "&from=2027-01-01T00:00:00Z&to=2027-01-02T00:00:00Z&status=other"
+	f.request(t, f.owner, http.MethodGet, path, nil, "", http.StatusBadRequest)
+}
+
+func TestCalendarIsolationAndQueueAPI(t *testing.T) {
+	ctx := t.Context()
+	pool := bookingFixturePool(t)
+	st := store.New(pool)
+	f := newBookingDelegationFixture(t, st)
+	t.Cleanup(func() {
+		cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if _, err := pool.Exec(cleanup, "DELETE FROM planner_blocks WHERE owner_user_id=$1", f.master); err != nil {
+			t.Error(err)
+		}
+		if _, err := pool.Exec(cleanup, "DELETE FROM appointments WHERE master_user_id=$1", f.master); err != nil {
+			t.Error(err)
+		}
+	})
+	for i, orgID := range []*uuid.UUID{nil, &f.salon, &f.foreignOrg} {
+		start := f.start.Add(time.Duration(i+200) * time.Hour)
+		if err := st.InsertPlannerBlock(ctx, store.PlannerBlock{
+			ID: uuid.New(), OwnerUserID: f.master, OrganizationID: orgID,
+			Title: []string{"personal", "salon", "foreign"}[i], StartsAt: start, EndsAt: start.Add(time.Hour),
+			Timezone: "UTC", CreatedAt: time.Now(), UpdatedAt: time.Now(),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dates := "&from=" + f.start.Format(time.RFC3339) + "&to=" + f.start.Add(300*time.Hour).Format(time.RFC3339)
+	salon := "organization_id=" + f.salon.String() + dates
+	reply := f.request(t, f.owner, http.MethodGet, "/v1/planner/blocks?"+salon, nil, "", http.StatusOK)
+	var blocks struct{ Items []struct{ Title string } }
+	if err := json.Unmarshal(reply.Body.Bytes(), &blocks); err != nil || len(blocks.Items) != 2 || blocks.Items[0].Title != "personal" || blocks.Items[1].Title != "salon" {
+		t.Fatalf("unexpected staff blocks: %s (%v)", reply.Body, err)
+	}
+	// All later appointments sort ahead of the only pending request in the normal feed.
+	if _, err := pool.Exec(ctx, `
+INSERT INTO appointments(id, organization_id, branch_id, master_user_id, client_user_id, service_id, service_name,
+  duration_minutes, price_minor, status, starts_at, ends_at)
+SELECT gen_random_uuid(), $1, $2, $3, $4, $5, 'Queue test', 30, 10000,
+  CASE WHEN n = 0 THEN 'pending_confirmation' ELSE 'confirmed' END,
+  $6::timestamptz + n * interval '1 hour', $6::timestamptz + n * interval '1 hour' + interval '30 minutes'
+FROM generate_series(0, 101) AS n`, f.salon, f.branch, f.master, f.client, f.serviceID, f.start); err != nil {
+		t.Fatal(err)
+	}
+	mine := "/v1/appointments/mine?role=master&status=pending_confirmation"
+	managed := "/v1/calendar/appointments?" + salon + "&branch_id=" + f.branch.String() + "&status=pending_confirmation"
+	check := func(actor uuid.UUID, path string, count int) uuid.UUID {
+		t.Helper()
+		res := f.request(t, actor, http.MethodGet, path, nil, "", http.StatusOK)
+		var appointments struct{ Items []bookingTestAppointment }
+		if err := json.Unmarshal(res.Body.Bytes(), &appointments); err != nil || len(appointments.Items) != count {
+			t.Fatalf("%s: expected %d appointments, got %d (%v)", path, count, len(appointments.Items), err)
+		}
+		if count == 0 {
+			return uuid.Nil
+		}
+		item := appointments.Items[0]
+		if item.Status != domain.StatusPendingConfirmation || item.MasterID != f.master || item.BranchID != f.branch {
+			t.Fatalf("incorrect queue item: %+v", item)
+		}
+		return item.ID
+	}
+	id := check(f.master, mine, 1)
+	check(f.master, mine+dates, 1)
+	check(f.owner, managed, 1)
+	if err := st.HideAppointmentForUser(ctx, id, f.master, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	check(f.master, mine, 0)
+	check(f.master, mine+"&hidden=1", 1)
+	check(f.owner, managed, 1)
+}
+
+func TestDelegatedCreateAndConfirmAPI(t *testing.T) {
+	ctx := t.Context()
+	pool := bookingFixturePool(t)
 	st := store.New(pool)
 	f := newBookingDelegationFixture(t, st)
 	t.Cleanup(func() {

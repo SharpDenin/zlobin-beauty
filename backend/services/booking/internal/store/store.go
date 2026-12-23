@@ -383,41 +383,29 @@ func idsNew() uuid.UUID {
 	return uuid.Must(uuid.NewV7())
 }
 
-func (s *Store) ListForUser(ctx context.Context, userID uuid.UUID, asMaster bool, includeHidden bool) ([]domain.Appointment, error) {
-	col := "client_user_id"
-	if asMaster {
-		col = "master_user_id"
-	}
-	hideSQL := ``
-	if !includeHidden {
-		hideSQL = ` AND NOT EXISTS (SELECT 1 FROM appointment_user_hides h WHERE h.appointment_id = appointments.id AND h.user_id = $1)`
-	} else {
-		hideSQL = ` AND EXISTS (SELECT 1 FROM appointment_user_hides h WHERE h.appointment_id = appointments.id AND h.user_id = $1)`
-	}
-	rows, err := s.pool.Query(ctx, `
-SELECT `+appointmentCols+`
-FROM appointments WHERE `+col+`=$1`+hideSQL+` ORDER BY starts_at DESC LIMIT 100`, userID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	return scanAppointments(rows)
-}
-
-func (s *Store) ListForUserInRange(ctx context.Context, userID uuid.UUID, asMaster bool, from, to time.Time, includeHidden bool) ([]domain.Appointment, error) {
+func (s *Store) ListForUser(ctx context.Context, userID uuid.UUID, asMaster bool, from, to *time.Time, hiddenOnly bool, status string) ([]domain.Appointment, error) {
 	col := "client_user_id"
 	if asMaster {
 		col = "master_user_id"
 	}
 	hideSQL := ` AND NOT EXISTS (SELECT 1 FROM appointment_user_hides h WHERE h.appointment_id = appointments.id AND h.user_id = $1)`
-	if includeHidden {
+	if hiddenOnly {
 		hideSQL = ` AND EXISTS (SELECT 1 FROM appointment_user_hides h WHERE h.appointment_id = appointments.id AND h.user_id = $1)`
+	}
+	args := []any{userID, status}
+	// The confirmation queue must include near-term appointments even when
+	// more than 100 later appointments have already been scheduled.
+	tail := ` ORDER BY starts_at DESC LIMIT 100`
+	if from != nil && to != nil {
+		tail = ` AND starts_at < $4 AND ends_at > $3 ORDER BY starts_at`
+		args = append(args, from.UTC(), to.UTC())
+	} else if status == domain.StatusPendingConfirmation {
+		tail = ` ORDER BY starts_at`
 	}
 	rows, err := s.pool.Query(ctx, `
 SELECT `+appointmentCols+`
 FROM appointments
-WHERE `+col+`=$1 AND starts_at < $3 AND ends_at > $2`+hideSQL+`
-ORDER BY starts_at`, userID, from, to)
+WHERE `+col+`=$1 AND ($2::text = '' OR status = $2)`+hideSQL+tail, args...)
 	if err != nil {
 		return nil, err
 	}

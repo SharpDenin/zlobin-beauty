@@ -233,10 +233,12 @@ func TestCloseOrganizationWaitsForRunningAndResumesInactiveBranch(t *testing.T) 
 	actor, salon, branches := seedCloseSalon(t, pool, 1)
 	id, jobID := branches[0], uuid.New()
 	closeExec(t, pool, `UPDATE branches SET active=FALSE,published=FALSE WHERE id=$1`, id)
+	// A legacy blocked attempt can have a later clock than the service that
+	// resumes the actual job. It must not hide a successful close.
 	closeExec(t, pool, `
 INSERT INTO branch_close_jobs(id,branch_id,organization_id,actor_user_id,status,updated_at)
 VALUES ($1,$2,$3,$4,'running',NOW()-INTERVAL '1 second'),
-       ($5,$2,$3,$4,'blocked',NOW())`, jobID, id, salon, actor, uuid.New())
+       ($5,$2,$3,$4,'blocked',NOW()+INTERVAL '1 minute')`, jobID, id, salon, actor, uuid.New())
 
 	pre, err := svc.OrgClosePreflight(t.Context(), actor, salon)
 	if err != nil || pre.CanClose || len(pre.Blockers) != 1 || pre.Blockers[0].Code != "branch_close_in_progress" {
@@ -265,6 +267,10 @@ VALUES ($1,$2,$3,$4,'running',NOW()-INTERVAL '1 second'),
 	job, err := svc.store.GetBranchCloseJob(t.Context(), jobID)
 	if err != nil || job.Status != domain.BranchCloseCompleted || !job.LastActiveBranch || !job.OrgUnpublished {
 		t.Fatalf("interrupted job wasn't completed: %+v, %v", job, err)
+	}
+	latest, err := svc.store.LatestBranchCloseJob(t.Context(), id)
+	if err != nil || latest == nil || latest.ID != jobID || latest.Status != domain.BranchCloseCompleted {
+		t.Fatalf("completed job hidden by a stale attempt: %+v, %v", latest, err)
 	}
 	replayed, err := svc.CloseOrganization(t.Context(), actor, salon)
 	if err != nil || *replayed != *done {

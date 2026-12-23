@@ -294,9 +294,10 @@ const branchCloseJobColumns = `id, branch_id, organization_id, actor_user_id, st
   future_appointments, masters_affected, last_active_branch, org_unpublished,
   error_message, blockers_json, result_json, booking_result, created_at, updated_at, completed_at`
 
-// Older versions could write a blocked attempt while another job was running.
-// Prefer the actual running job so it can be observed or reclaimed.
-const branchCloseJobOrder = `(status='running') DESC, updated_at DESC, created_at DESC, id DESC`
+// A legacy blocked attempt can have a later timestamp than the real job.
+// Always observe or reclaim running work first. Once complete, closure is
+// terminal and an old attempt must not trigger the side effects again.
+const branchCloseJobOrder = `(status='running') DESC, (status='completed') DESC, updated_at DESC, created_at DESC, id DESC`
 
 func (s *Store) GetBranchCloseJob(ctx context.Context, id uuid.UUID) (*domain.BranchCloseJob, error) {
 	return scanCloseJob(s.pool.QueryRow(ctx, `

@@ -43,6 +43,7 @@ func (a *API) Routes(mux *http.ServeMux, jwtSecret string) {
 	mux.Handle("POST /v1/clients/id/{id}/notes", auth(http.HandlerFunc(a.addNote)))
 	mux.Handle("POST /v1/clients/id/{id}/formulas", auth(http.HandlerFunc(a.addFormula)))
 	mux.Handle("GET /v1/clients/id/{id}/formulas", auth(http.HandlerFunc(a.formulas)))
+	mux.Handle("PUT /v1/clients/id/{id}/formulas/{formulaID}/repeat", auth(http.HandlerFunc(a.setFormulaRepeat)))
 	mux.Handle("GET /v1/clients/id/{id}/consultations", auth(http.HandlerFunc(a.listCardConsultations)))
 	mux.Handle("POST /v1/clients/id/{id}/consents", auth(http.HandlerFunc(a.consent)))
 	mux.Handle("GET /v1/clients/id/{id}/disputes", auth(http.HandlerFunc(a.listDisputes)))
@@ -65,6 +66,7 @@ func (a *API) Routes(mux *http.ServeMux, jwtSecret string) {
 	mux.Handle("POST /v1/client-cards/id/{id}/notes", auth(http.HandlerFunc(a.addNote)))
 	mux.Handle("POST /v1/client-cards/id/{id}/formulas", auth(http.HandlerFunc(a.addFormula)))
 	mux.Handle("GET /v1/client-cards/id/{id}/formulas", auth(http.HandlerFunc(a.formulas)))
+	mux.Handle("PUT /v1/client-cards/id/{id}/formulas/{formulaID}/repeat", auth(http.HandlerFunc(a.setFormulaRepeat)))
 	mux.Handle("GET /v1/client-cards/id/{id}/consultations", auth(http.HandlerFunc(a.listCardConsultations)))
 	mux.Handle("POST /v1/client-cards/id/{id}/consents", auth(http.HandlerFunc(a.consent)))
 	mux.Handle("GET /v1/client-cards/id/{id}/disputes", auth(http.HandlerFunc(a.listDisputes)))
@@ -426,6 +428,24 @@ func (a *API) addFormula(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusCreated, formulaDTO(*f))
 }
 
+func (a *API) setFormulaRepeat(w http.ResponseWriter, r *http.Request) {
+	claims, _ := httpx.ClaimsFrom(r.Context())
+	cardID, cardErr := uuid.Parse(r.PathValue("id"))
+	formulaID, formulaErr := uuid.Parse(r.PathValue("formulaID"))
+	var body struct {
+		Requested *bool `json:"repeat_requested"`
+	}
+	if cardErr != nil || formulaErr != nil || httpx.DecodeJSON(r, &body) != nil || body.Requested == nil {
+		httpx.WriteError(w, r, a.log, apperr.Validation("invalid formula repeat request"))
+		return
+	}
+	if err := a.svc.SetFormulaRepeat(r.Context(), cardID, claims.UserID, formulaID, *body.Requested); err != nil {
+		httpx.WriteError(w, r, a.log, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, map[string]bool{"repeat_requested": *body.Requested})
+}
+
 func (a *API) formulas(w http.ResponseWriter, r *http.Request) {
 	claims, _ := httpx.ClaimsFrom(r.Context())
 	id, err := uuid.Parse(r.PathValue("id"))
@@ -509,7 +529,8 @@ func cardListDTO(item domain.ClientCardListItem) map[string]any {
 func formulaDTO(f domain.ColorFormula) map[string]any {
 	dto := map[string]any{
 		"id": f.ID.String(), "created_at": f.CreatedAt, "omit_formula": f.OmitFormula, "redacted": f.Redacted,
-		"created_by": f.CreatedBy.String(),
+		"repeat_requested": f.RepeatRequested,
+		"created_by":       f.CreatedBy.String(),
 	}
 	if f.VisitID != nil {
 		dto["visit_id"] = f.VisitID.String()

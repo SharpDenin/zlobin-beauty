@@ -470,6 +470,25 @@ func (s *Service) AddFormula(ctx context.Context, cardID, actor uuid.UUID, name,
 	return &f, nil
 }
 
+// A preference belongs to the client. A newer composition starts unchecked.
+func (s *Service) SetFormulaRepeat(ctx context.Context, cardID, actor, formulaID uuid.UUID, requested bool) error {
+	card, err := s.GetCard(ctx, cardID, actor)
+	if err != nil {
+		return err
+	}
+	if actor == uuid.Nil || card.UserID != actor {
+		return apperr.Forbidden("only the client can request a repeat")
+	}
+	ok, err := s.store.SetFormulaRepeat(ctx, cardID, actor, formulaID, requested)
+	if err != nil {
+		return apperr.Internal(err)
+	}
+	if !ok {
+		return apperr.Validation("Обновите карточку и выберите последний состав")
+	}
+	return nil
+}
+
 func (s *Service) ListFormulas(ctx context.Context, cardID, actor uuid.UUID) ([]domain.ColorFormula, error) {
 	card, err := s.GetCard(ctx, cardID, actor)
 	if err != nil {
@@ -485,7 +504,8 @@ func (s *Service) ListFormulas(ctx context.Context, cardID, actor uuid.UUID) ([]
 	snap, _ := s.entitlementSnapshot(ctx, actor)
 	privileged := s.membershipHas(ctx, card.OrganizationID, actor, "owner", "admin")
 	out := make([]domain.ColorFormula, 0, len(items))
-	for _, f := range items {
+	for i, f := range items {
+		f.RepeatRequested = i == 0 && f.RepeatRequested
 		isOwner := f.CreatedBy == actor || privileged
 		isClient := card.UserID == actor
 		vis := entitlement.VisitTechnicalView(isOwner, isClient, false, f.OmitFormula, snap.IsPremium())

@@ -645,7 +645,9 @@ func (s *Service) persistColorFormula(ctx context.Context, a *domain.Appointment
 		if strings.TrimSpace(c.Name) == "" {
 			continue
 		}
-		comps = append(comps, map[string]string{"label": c.Name, "amount": strings.TrimSpace(c.Qty + " " + c.Proportion)})
+		comps = append(comps, map[string]string{
+			"label": c.Name, "brand": c.Brand, "qty": c.Qty, "unit": c.Unit, "proportion": c.Proportion,
+		})
 	}
 	if dye := strings.TrimSpace(fields["dye"]); dye != "" {
 		comps = append(comps, map[string]string{"label": dye})

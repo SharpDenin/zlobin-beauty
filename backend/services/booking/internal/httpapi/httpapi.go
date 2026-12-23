@@ -899,6 +899,7 @@ func repeatPreviewDTO(p *service.RepeatPreview) map[string]any {
 		"can_repeat":            p.CanRepeat,
 		"availability_status":   p.AvailabilityStatus,
 		"source_appointment_id": p.SourceAppointmentID.String(),
+		"organization_id":       p.OrganizationID.String(),
 		"service_id":            p.ServiceID.String(),
 		"service":               p.ServiceName,
 		"date":                  p.StartsAt,

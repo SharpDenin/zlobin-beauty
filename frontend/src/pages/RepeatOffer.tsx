@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { apiRequest } from '@/shared/api/client'
 import { formatUserError } from '@/shared/lib/app-error'
 import { ErrorBanner } from '@/shared/ui/ErrorBanner'
-import { cosmeticsProductPath, showOrderCta } from '@/pages/availability-helpers'
+
 import { knowledgeProductPath } from '@/pages/knowledge-helpers'
 import { KnowledgeRecommendations } from '@/pages/KnowledgeRecommendations'
 import {
@@ -75,18 +75,28 @@ export function RepeatOffer({
   if (options.isLoading || options.isError) return null
   if (!preview) return null
 
+  const buyerOrgId = preview.organization_id
+  const missing = preview.requirements.flatMap(r => {
+    const qty = Number((r.required_qty - r.available_qty - (r.incoming_qty ?? 0)).toFixed(3))
+    return qty > 0 ? [{
+      productId: r.product_id,
+      name: [r.brand, r.product_name].filter(Boolean).join(' ') || 'Материал',
+      qty, unit: r.unit,
+    }] : []
+  })
+
   const statusClass = preview.can_repeat ? 'badge-success' : preview.availability_status === 'incoming' ? 'badge-warning' : 'badge-danger'
 
   return (
     <section className="card stack" data-testid="repeat-offer">
       <div className="row between">
-        <h2>Как в прошлый раз</h2>
-        <span className={`badge ${statusClass}`}>{requirementStatusLabel(preview.availability_status || (preview.can_repeat ? 'available' : 'shortage'))}</span>
+        <h2>Повторить визит</h2>
+        {preview.requirements.length > 0 && <span className={`badge ${statusClass}`}>{requirementStatusLabel(preview.availability_status || (preview.can_repeat ? 'available' : 'shortage'))}</span>}
       </div>
       <p><strong>{preview.service}</strong></p>
       <p className="muted">Последний раз: {new Date(preview.date).toLocaleDateString('ru-RU')}</p>
       {preview.technique && !preview.scheme_hidden && <p className="muted">{preview.technique}</p>}
-      <p data-testid="repeat-summary">{overallRepeatMessage(preview)}</p>
+      <p data-testid="repeat-summary">{preview.requirements.length ? overallRepeatMessage(preview) : 'Для услуги не указаны нормы расхода'}</p>
 
       {!open ? (
         <button className="btn btn-secondary btn-compact" type="button" data-testid="repeat-open-preview" onClick={() => setOpen(true)}>
@@ -120,17 +130,19 @@ export function RepeatOffer({
                 {r.incoming_qty > 0 && (
                   <p className="muted">В поставке: {r.incoming_qty}{r.unit ? ` ${r.unit}` : ''} · не на складе</p>
                 )}
-                {showOrderCta(r) && (
-                  <Link className="btn btn-secondary btn-compact" to={cosmeticsProductPath(r.product_id)} data-testid="availability-order">
-                    Заказать
-                  </Link>
-                )}
+
                 <Link className="btn btn-secondary btn-compact" to={knowledgeProductPath(r.product_id)} data-testid="repeat-knowledge">
                   Посмотреть рекомендации
                 </Link>
               </article>
             ))}
           </div>
+          {missing.length > 0 && buyerOrgId && (
+            <Link className="btn btn-secondary" to="/inventory?order=direct"
+              state={{ directOrder: { orgId: buyerOrgId, items: missing } }} data-testid="availability-order">
+              Заказать недостающее по нормам услуги
+            </Link>
+          )}
           <KnowledgeRecommendations
             token={token}
             serviceId={preview.service_id}

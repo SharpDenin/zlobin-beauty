@@ -32,6 +32,7 @@ type RepeatRequirement struct {
 }
 
 type RepeatPreview struct {
+	OrganizationID      uuid.UUID
 	CanRepeat           bool
 	AvailabilityStatus  string
 	SourceAppointmentID uuid.UUID
@@ -130,6 +131,7 @@ func (s *Service) RepeatPreview(ctx context.Context, actor, appointmentID uuid.U
 	}
 	vis := entitlement.VisitTechnicalView(true, false, skipped, omit, snap.IsPremium())
 	out := &RepeatPreview{
+		OrganizationID:      a.OrganizationID,
 		SourceAppointmentID: a.ID,
 		ServiceID:           a.ServiceID,
 		ServiceName:         a.ServiceName,

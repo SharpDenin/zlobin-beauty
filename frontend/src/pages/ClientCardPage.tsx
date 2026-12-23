@@ -9,6 +9,7 @@ import { formatMoney } from '@/shared/lib/money'
 import { useEffect, useMemo, useState } from 'react'
 import { VisitSchemeSummary } from '@/features/scheme/VisitSchemeSummary'
 import { RepeatOffer } from '@/pages/RepeatOffer'
+import { FormulaStock, RepeatPreference } from './FormulaStock'
 import { Hint } from '@/shared/ui/Hint'
 import { toast } from '@/shared/ui/Toast'
 import { Modal } from '@/shared/ui/Modal'
@@ -63,6 +64,8 @@ type VisitNote = {
 
 type Formula = {
   id: string
+  repeat_requested?: boolean
+  visit_id?: string
   name?: string
   brand?: string
   oxidizer?: string
@@ -429,7 +432,7 @@ export function ClientCardPage() {
         body: {
           name: v.name,
           brand: v.brand ?? '',
-          components: v.components_text.split(',').map((s) => s.trim()).filter(Boolean).map((label) => ({ label })),
+          components: v.components_text.split(/[,;\n](?!\d+\s*(?:г|гр|g|мл|ml|шт|pcs)(?=[\s,;.]|$))/i).map((s) => s.trim()).filter(Boolean).map((label) => ({ label })),
           oxidizer: v.oxidizer ?? '',
           ratio: v.ratio ?? '',
           comment: v.comment ?? '',
@@ -488,6 +491,7 @@ export function ClientCardPage() {
 
   const card = cardQuery.data
   const phone = clientPhoneHref(card.contacts_hidden ? null : card.phone)
+  const latestFormula = formulas.data?.items?.[0]
   const roleBadge = isCardOwner ? 'Клиент' : managesCard && !canMaster
     ? (selectedOrg?.roles.includes('owner') ? 'Владелец салона' : 'Администратор салона')
     : 'Мастер'
@@ -512,6 +516,14 @@ export function ClientCardPage() {
 
       {error && <ErrorBanner error={error} />}
       {ok && <div className="state-box success">{ok}</div>}
+
+      {formulas.isError && <ErrorBanner error={formulas.error} fallbackTitle="Не удалось загрузить составы окрашивания" />}
+      {latestFormula && isCardOwner && (
+        <RepeatPreference key={latestFormula.id} cardId={card.id} token={accessToken} recipe={latestFormula} />
+      )}
+      {latestFormula?.repeat_requested && !isCardOwner && canMaster && (
+        <FormulaStock key={latestFormula.id} token={accessToken} recipe={latestFormula} organizationId={card.organization_id} />
+      )}
 
       <section className="card client-card-hero" data-testid="client-card-hero">
         <div className="client-card-hero-row">
@@ -847,7 +859,7 @@ export function ClientCardPage() {
             </section>
           )}
 
-          {canMaster && clientUserId && <RepeatOffer clientUserId={clientUserId} token={accessToken} />}
+          {canMaster && !isCardOwner && clientUserId && <RepeatOffer clientUserId={clientUserId} token={accessToken} />}
         </div>
       )}
 

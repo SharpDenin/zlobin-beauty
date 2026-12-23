@@ -376,6 +376,9 @@ function AppointmentDetail({ id }: { id?: string }) {
         )}
         {typeof a.price_minor === 'number' && <p>Стоимость: {formatMoney(a.price_minor, a.currency)}</p>}
         {a.booked_for_note && <p>Комментарий к записи: {a.booked_for_note}</p>}
+        {isClient && a.status === 'completed' && (
+          <Link className="btn btn-secondary" to={`/clients/by-appointment/${a.id}`}>Моя карточка и окрашивания</Link>
+        )}
         {a.cancel_reason && <p>Причина отмены: {a.cancel_reason}</p>}
       </section>
 

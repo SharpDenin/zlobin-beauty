@@ -708,7 +708,12 @@ func (a *API) handoverSalonPickupOrder(w http.ResponseWriter, r *http.Request) {
 		PaymentReceived      bool  `json:"payment_received"`
 		AmountCollectedMinor int64 `json:"amount_collected_minor"`
 	}
-	_ = httpx.DecodeJSON(r, &req)
+	if r.ContentLength != 0 {
+		if err := httpx.DecodeJSON(r, &req); err != nil {
+			httpx.WriteError(w, r, a.log, apperr.Validation("invalid json body"))
+			return
+		}
+	}
 	order, err := a.svc.HandoverSalonPickupOrder(r.Context(), claims.UserID, id, service.HandoverPickupInput{
 		PaymentReceived: req.PaymentReceived, AmountCollectedMinor: req.AmountCollectedMinor,
 	})

@@ -8,6 +8,7 @@ import {
   paymentMethodLabel,
   useInventoryBuyer,
   inventoryPath,
+  receiptPath,
   type SupplierOrder,
 } from '@/shared/lib/commerce'
 import { formatMoney } from '@/shared/lib/money'
@@ -103,9 +104,9 @@ export function CosmeticsOrdersPage() {
               <p>Ожидаемая доставка: {new Date(o.estimated_delivery_at).toLocaleDateString('ru-RU')}</p>
             )}
             {orderNextStep(o.status) && (
-              <p className="saloni-only-mobile">
+              <p className="muted">
                 {orderNextStep(o.status)}{' '}
-                {['delivered', 'completed', 'accepted_partial'].includes(o.status) && <Link to={inventoryPath('/inventory/receipts', buyerOrgId)}>Перейти к приёмке</Link>}
+                {['delivered', 'completed', 'accepted_partial'].includes(o.status) && <Link to={receiptPath(buyerOrgId, o.location_id, o.id)}>Перейти к приёмке</Link>}
               </p>
             )}
             {o.comment && <p>{o.comment}</p>}

@@ -5,8 +5,9 @@ import { formatUserError } from '@/shared/lib/app-error'
 import { ErrorBanner } from '@/shared/ui/ErrorBanner'
 import { useAuth } from '@/features/auth/AuthProvider'
 import { useCabinet } from '@/shared/lib/cabinet'
-import { formatMoney } from '@/shared/lib/money'
+import { formatOrderMoney } from '@/shared/lib/money'
 import { clientOrderLabel, paymentStatusLabel, statusBadgeClass } from '@/shared/lib/status'
+import { fulfillmentLines } from '@/pages/shop-helpers'
 
 type PickupOrder = {
   id: string
@@ -17,7 +18,8 @@ type PickupOrder = {
   payment_status?: string
   user_id?: string
   created_at: string
-  items?: Array<{ product_name: string; brand: string; qty: number; price_minor: number }>
+  amount_collected_minor?: number
+  items?: Array<{ product_name: string; brand: string; qty: number; qty_delivered?: number; price_minor: number }>
 }
 
 export function SalonPickupPage() {
@@ -70,12 +72,12 @@ export function SalonPickupPage() {
         {orders.data?.items.map((o) => (
           <article key={o.id} className="card stack-sm">
             <div className="row between">
-              <strong>{o.order_number ?? formatMoney(o.total_minor)}</strong>
+              <strong>{o.order_number ?? formatOrderMoney(o.total_minor)}</strong>
               <span className={`badge ${statusBadgeClass(o.status)}`}>{clientOrderLabel(o.status)}</span>
             </div>
             <p className="muted">{new Date(o.created_at).toLocaleString('ru-RU')}</p>
-            <p>{(o.items ?? []).map((it) => `${it.brand} ${it.product_name} × ${it.qty}`).join(', ')}</p>
-            <p className="muted">{formatMoney(o.total_minor)} · {paymentStatusLabel(o.payment_status)}</p>
+            <p>{fulfillmentLines(o.items).map((it) => `${it.brand} ${it.product_name} × ${it.quantityLabel}`).join(', ')}</p>
+            <p className="muted">{formatOrderMoney(o.total_minor)} · {paymentStatusLabel(o.payment_status)}</p>
             <div className="row">
               {o.status === 'delivered' && (
                 <button className="btn btn-primary btn-compact" type="button" disabled={accept.isPending} onClick={() => accept.mutate(o.id)}>
@@ -84,7 +86,9 @@ export function SalonPickupPage() {
               )}
               {o.status === 'ready_for_pickup' && (
                 <button className="btn btn-primary btn-compact" type="button" disabled={handover.isPending} onClick={() => handover.mutate(o.id)}>
-                  Выдать клиенту
+                  {o.payment_status !== 'paid' && o.total_minor > (o.amount_collected_minor ?? 0)
+                    ? `Получить ${formatOrderMoney(o.total_minor - (o.amount_collected_minor ?? 0))} и выдать клиенту`
+                    : 'Выдать клиенту'}
                 </button>
               )}
             </div>

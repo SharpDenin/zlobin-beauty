@@ -5,7 +5,7 @@ import { apiRequest } from '@/shared/api/client'
 import { formatUserError } from '@/shared/lib/app-error'
 import { ErrorBanner } from '@/shared/ui/ErrorBanner'
 import { useAuth } from '@/features/auth/AuthProvider'
-import { inventoryPath, useInventoryBuyer, type SupplierOrder } from '@/shared/lib/commerce'
+import { inventoryPath, newIdempotencyKey, receiptPath, useInventoryBuyer, type SupplierOrder } from '@/shared/lib/commerce'
 import { DirectStockOrder } from './DirectStockOrder'
 import { readDirectOrder } from './direct-order'
 import { statusBadgeClass, supplierOrderLabel } from '@/shared/lib/status'
@@ -31,7 +31,16 @@ export function MasterInventoryPage() {
 
 function useStockBuyer() {
   const location = useLocation()
-  return useInventoryBuyer(new URLSearchParams(location.search).get('organization_id'))
+  const params = new URLSearchParams(location.search)
+  const orgId = params.get('organization_id')
+  const buyer = useInventoryBuyer(orgId)
+  const explicit = location.pathname.startsWith('/warehouse/receipts')
+  const locationId = explicit ? params.get('location_id') || undefined : undefined
+  const buyerOrgId = explicit && (!orgId || !locationId) ? undefined : buyer.buyerOrgId
+  const query = new URLSearchParams({ organization_id: buyerOrgId ?? '' })
+  if (locationId) query.set('location_id', locationId)
+  const stockPath = explicit ? `/warehouse?${query}` : inventoryPath('/inventory', buyerOrgId)
+  return { ...buyer, buyerOrgId, locationId, stockPath, receiptQuery: query.toString() }
 }
 
 function MasterStockList() {
@@ -309,16 +318,37 @@ export function MasterReceiptsPage() {
   return <ReceiptList />
 }
 
+function ReceiptSummary({ order }: { order: ReceiptOrder }) {
+  const state = order.acceptance_state ?? 'pending'
+  const status = order.status === 'completed' ? 'Заказ завершён' : supplierOrderLabel(order.status)
+  return (
+    <>
+      <div className="row between">
+        <strong>{order.comment || `Заказ #${order.id.slice(0, 8)}`}</strong>
+        <span className={`badge ${statusBadgeClass(state === 'completed' ? 'accepted_full' : 'pending')}`}>
+          {acceptanceStateLabel(state)}
+        </span>
+      </div>
+      <p className="muted">Поставщик: {order.supplier_name || '—'}</p>
+      <p className="muted">
+        {new Date(order.created_at).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' })}
+        {' · Всего позиций '}{order.items?.length ?? 0}
+        {' · '}{status}
+      </p>
+    </>
+  )
+}
+
 function ReceiptList() {
   const { accessToken } = useAuth()
-  const { buyerOrgId, orgs } = useStockBuyer()
+  const { buyerOrgId, orgs, locationId, stockPath, receiptQuery } = useStockBuyer()
   const [tab, setTab] = useState<'pending' | 'history'>('pending')
 
   const receipts = useQuery({
-    queryKey: ['me-inventory-receipts', buyerOrgId, tab],
+    queryKey: ['me-inventory-receipts', buyerOrgId, tab, locationId],
     queryFn: () =>
       apiRequest<{ items: ReceiptOrder[] }>(
-        `/v1/me/inventory/receipts?organization_id=${buyerOrgId}${tab === 'history' ? '&history=1' : ''}`,
+        `/v1/me/inventory/receipts?${receiptQuery}${tab === 'history' ? '&history=1' : ''}`,
         { token: accessToken },
       ),
     enabled: Boolean(accessToken && buyerOrgId),
@@ -343,10 +373,10 @@ function ReceiptList() {
       <div className="row between">
         <div className="stack-sm">
           <h1>Поставки / На приёмке</h1>
-          <p className="muted">Принятое количество попадёт на личный склад. Повреждённое и брак — нет.</p>
+          <p className="muted">{locationId ? 'Принятые товары поступят на выбранный склад.' : 'Принятые товары поступят на личный склад. Брак и повреждённые товары учитываются отдельно.'}</p>
         </div>
         <div className="row">
-          <Link className="btn btn-secondary btn-compact" to={inventoryPath('/inventory', buyerOrgId)}>Мой склад</Link>
+          <Link className="btn btn-secondary btn-compact" to={stockPath}>{locationId ? 'К складу' : 'Мой склад'}</Link>
           <Link className="btn btn-secondary btn-compact" to="/knowledge" data-testid="inventory-knowledge">Справочник</Link>
         </div>
       </div>
@@ -359,7 +389,8 @@ function ReceiptList() {
         </button>
       </div>
       {receipts.isError && <ErrorBanner error={receipts.error} fallbackTitle="Не удалось загрузить поставки" />}
-      {items.length === 0 && (
+      {receipts.isLoading && <p role="status">Загружаем поставки…</p>}
+      {receipts.isSuccess && items.length === 0 && (
         <div className="empty-state" data-testid="receipts-empty">
           <h2>{tab === 'pending' ? 'Нет поставок на приёмке' : 'История пока пустая'}</h2>
           <p>{tab === 'pending' ? 'Когда заказ будет доставлен, он появится здесь.' : 'Принятые поставки появятся в истории.'}</p>
@@ -368,22 +399,11 @@ function ReceiptList() {
       <div className="list">
         {items.map((o) => (
           <article key={o.id} className="history-card" data-testid={tab === 'history' ? 'receipt-history-item' : 'pending-receipt'}>
-            <div className="row between">
-              <strong>{o.comment || `Заказ #${o.id.slice(0, 8)}`}</strong>
-              <span className={`badge ${statusBadgeClass(o.status)}`}>{supplierOrderLabel(o.status)}</span>
-            </div>
-            <p className="muted">Поставщик: {o.supplier_name || '—'}</p>
-            <p className="muted">
-              {new Date(o.created_at).toLocaleString('ru-RU')}
-              {' · '}
-              {(o.items?.length ?? 0)} позиций
-              {' · '}
-              {acceptanceStateLabel(o.acceptance_state)}
-            </p>
+            <ReceiptSummary order={o} />
             {(o.undelivered_qty ?? 0) > 0 && (
               <p className="muted">{o.undelivered_qty} не поступило</p>
             )}
-            <Link className="btn btn-primary btn-compact" to={inventoryPath(`/inventory/receipts/${o.id}`, buyerOrgId)} data-testid="open-receipt">
+            <Link className="btn btn-primary btn-compact" to={receiptPath(buyerOrgId, locationId, o.id)} data-testid="open-receipt">
               Открыть поставку
             </Link>
           </article>
@@ -395,12 +415,12 @@ function ReceiptList() {
 
 function ReceiptDetail({ orderId }: { orderId: string }) {
   const { accessToken } = useAuth()
-  const { buyerOrgId } = useStockBuyer()
+  const { buyerOrgId, orgs, locationId, receiptQuery } = useStockBuyer()
 
   const receipt = useQuery({
-    queryKey: ['me-inventory-receipt', buyerOrgId, orderId],
+    queryKey: ['me-inventory-receipt', buyerOrgId, orderId, locationId],
     queryFn: () =>
-      apiRequest<ReceiptOrder>(`/v1/me/inventory/receipts/${orderId}?organization_id=${buyerOrgId}`, { token: accessToken }),
+      apiRequest<ReceiptOrder>(`/v1/me/inventory/receipts/${orderId}?${receiptQuery}`, { token: accessToken }),
     enabled: Boolean(accessToken && buyerOrgId && orderId),
   })
 
@@ -410,19 +430,15 @@ function ReceiptDetail({ orderId }: { orderId: string }) {
     <main className="page stack">
       <div className="row between">
         <h1>Приёмка поставки</h1>
-        <Link className="btn btn-secondary btn-compact" to={inventoryPath('/inventory/receipts', buyerOrgId)}>К поставкам</Link>
+        <Link className="btn btn-secondary btn-compact" to={receiptPath(buyerOrgId, locationId)}>К поставкам</Link>
       </div>
-      {receipt.isLoading && <div className="state-box">Загрузка…</div>}
+      {(orgs.isLoading || receipt.isLoading) && <div className="state-box">Загрузка…</div>}
+      {!orgs.isLoading && !buyerOrgId && <p role="alert">Склад этой поставки недоступен.</p>}
       {receipt.isError && <ErrorBanner error={receipt.error} fallbackTitle="Не удалось открыть поставку. Склад не изменён." />}
       {order && (
         <>
           <section className="card stack-sm" data-testid="receipt-header">
-            <div className="row between">
-              <strong>{order.comment || `Заказ #${order.id.slice(0, 8)}`}</strong>
-              <span className={`badge ${statusBadgeClass(order.status)}`}>{supplierOrderLabel(order.status)}</span>
-            </div>
-            <p className="muted">Поставщик: {order.supplier_name || '—'}</p>
-            <p className="muted">{new Date(order.created_at).toLocaleString('ru-RU')} · {(order.items?.length ?? 0)} позиций · {acceptanceStateLabel(order.acceptance_state)}</p>
+            <ReceiptSummary order={order} />
             {(order.undelivered_qty ?? 0) > 0 && (
               <p data-testid="receipt-discrepancy">{order.undelivered_qty} не поступило</p>
             )}
@@ -441,7 +457,7 @@ function ReceiptDetail({ orderId }: { orderId: string }) {
               ))}
             </section>
           ) : (
-            <ReceiptAcceptForm order={order} token={accessToken} />
+            <ReceiptAcceptForm key={order.id} order={order} token={accessToken} />
           )}
         </>
       )}
@@ -458,16 +474,16 @@ function ReceiptAcceptForm({
 }) {
   const qc = useQueryClient()
   const navigate = useNavigate()
-  const { buyerOrgId } = useStockBuyer()
+  const { buyerOrgId, stockPath } = useStockBuyer()
   const [reviewing, setReviewing] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [idempotencyKey] = useState(() => (typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `accept-${Date.now()}`))
+  const [idempotencyKey] = useState(newIdempotencyKey)
   const lines = order.items ?? []
   const [values, setValues] = useState<Record<string, { accepted: string; damaged: string; rejected: string; checked: boolean }>>(() => {
     const init: Record<string, { accepted: string; damaged: string; rejected: string; checked: boolean }> = {}
     for (const it of lines) {
       const remaining = it.remaining_qty ?? remainingToAccept(it.qty_ordered, it.qty_accepted ?? 0, it.qty_damaged ?? 0, it.qty_rejected ?? 0)
-      init[it.product_id] = { accepted: remaining > 0 ? String(remaining) : '0', damaged: '0', rejected: '0', checked: false }
+      init[it.product_id] = { accepted: String(Math.max(0, it.receivable_qty ?? remaining)), damaged: '0', rejected: '0', checked: false }
     }
     return init
   })
@@ -511,7 +527,9 @@ function ReceiptAcceptForm({
       await qc.invalidateQueries({ queryKey: ['me-inventory-receipts'] })
       await qc.invalidateQueries({ queryKey: ['me-inventory-receipt', buyerOrgId, order.id] })
       await qc.invalidateQueries({ queryKey: ['commerce-supplier-orders'] })
-      navigate(inventoryPath('/inventory', buyerOrgId))
+      await qc.invalidateQueries({ queryKey: ['commerce-stock'] })
+      await qc.invalidateQueries({ queryKey: ['commerce-movements'] })
+      navigate(stockPath)
     },
     onError: (e) => {
       setReviewing(false)
@@ -529,7 +547,7 @@ function ReceiptAcceptForm({
         const v = values[it.product_id] ?? { accepted: '0', damaged: '0', rejected: '0', checked: false }
         const missing = discrepancyQty(it.qty_ordered, delivered)
         return (
-          <div key={it.product_id} className="card stack-sm" data-testid="receipt-item">
+          <div key={it.product_id} className="card stack-sm" data-testid="receipt-item" onChange={() => setReviewing(false)}>
             <strong>{it.product_name || 'Товар'}</strong>
             <p className="muted">
               Заказано {it.qty_ordered}
@@ -601,7 +619,7 @@ function ReceiptAcceptForm({
             className="btn btn-primary"
             type="button"
             data-testid="confirm-receipt"
-            disabled={accept.isPending}
+            disabled={!canCommit || overRemaining || accept.isPending}
             onClick={() => accept.mutate()}
           >
             Подтвердить
@@ -636,7 +654,7 @@ export function AppointmentMaterialsForm({
   const [qty, setQty] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [ok, setOk] = useState<string | null>(null)
-  const [txId] = useState(() => (typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `consume-${Date.now()}`))
+  const [txId, setTxId] = useState(newIdempotencyKey)
 
   const inventory = useQuery({
     queryKey: ['me-inventory', resolvedOrg],
@@ -659,6 +677,7 @@ export function AppointmentMaterialsForm({
         },
       }),
     onSuccess: async () => {
+      setTxId(newIdempotencyKey())
       setOk('Списано со склада')
       setError(null)
       setQty('')

@@ -186,6 +186,18 @@ func (a *API) myInventoryMovements(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, map[string]any{"items": out})
 }
 
+func receiptLocationID(r *http.Request) (uuid.UUID, error) {
+	q := r.URL.Query()
+	if !q.Has("location_id") {
+		return uuid.Nil, nil
+	}
+	id, err := uuid.Parse(q.Get("location_id"))
+	if err != nil || id == uuid.Nil {
+		return uuid.Nil, apperr.Validation("invalid location_id")
+	}
+	return id, nil
+}
+
 func (a *API) myInventoryReceipts(w http.ResponseWriter, r *http.Request) {
 	claims, _ := httpx.ClaimsFrom(r.Context())
 	orgID, err := parseOrgID(r)
@@ -194,7 +206,12 @@ func (a *API) myInventoryReceipts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pendingOnly := r.URL.Query().Get("history") != "1"
-	items, err := a.svc.ListMyReceipts(r.Context(), claims.UserID, orgID, pendingOnly)
+	locationID, err := receiptLocationID(r)
+	if err != nil {
+		httpx.WriteError(w, r, a.log, err)
+		return
+	}
+	items, err := a.svc.ListMyReceipts(r.Context(), claims.UserID, orgID, locationID, pendingOnly)
 	if err != nil {
 		httpx.WriteError(w, r, a.log, err)
 		return
@@ -218,7 +235,12 @@ func (a *API) myInventoryReceipt(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, a.log, apperr.Validation("invalid order_id"))
 		return
 	}
-	item, err := a.svc.GetMyReceipt(r.Context(), claims.UserID, orgID, orderID)
+	locationID, err := receiptLocationID(r)
+	if err != nil {
+		httpx.WriteError(w, r, a.log, err)
+		return
+	}
+	item, err := a.svc.GetMyReceipt(r.Context(), claims.UserID, orgID, locationID, orderID)
 	if err != nil {
 		httpx.WriteError(w, r, a.log, err)
 		return

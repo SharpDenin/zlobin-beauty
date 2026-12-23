@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom'
 import { apiRequest } from '@/shared/api/client'
 import { useAuth } from '@/features/auth/AuthProvider'
 import { fetchBranch, paymentMethodLabel, useSupplierOrg } from '@/shared/lib/commerce'
-import { formatMoney } from '@/shared/lib/money'
+import { formatOrderMoney } from '@/shared/lib/money'
 import { clientOrderLabel, statusBadgeClass } from '@/shared/lib/status'
 import { AppIcon } from '@/shared/ui/AppIcon'
 import { EmptyState } from '@/shared/ui/EmptyState'
@@ -23,7 +23,7 @@ type Delivery = {
   pickup_branch_id?: string | null
   payment_method?: string
   amount_collected_minor?: number
-  items: Array<{ product_id: string; product_name: string; qty: number }>
+  items: Array<{ product_id: string; product_name: string; qty: number; price_minor: number }>
 }
 
 type RepTask = {
@@ -175,7 +175,7 @@ export function RepPage() {
 
   function deliveryRow(order: Delivery, showSalon = true) {
     return (
-      <RepRow key={order.id} title={deliveryTitle(order)}
+      <RepRow key={order.id} testId={`rep-delivery-${order.id}`} title={deliveryTitle(order)}
         subtitle={showSalon ? salonName(order.pickup_branch_id) || order.delivery_address : undefined}
         trailing={<span className="badge badge-progress">{clientOrderLabel(order.status)}</span>}
         onOpen={() => {
@@ -224,7 +224,7 @@ export function RepPage() {
               <summary>Остановки маршрута · {stops.length}</summary>
               <div className="stack-sm">
                 {stops.map((stop) => (
-                  <RepRow key={stop.id} title={stopTitle(stop)} subtitle={[stop.day.split('-').reverse().join('.'), stopWindow(stop)].filter(Boolean).join(' · ')}
+                  <RepRow key={stop.id} testId={`rep-stop-${stop.id}`} title={stopTitle(stop)} subtitle={[stop.day.split('-').reverse().join('.'), stopWindow(stop)].filter(Boolean).join(' · ')}
                     trailing={<span className="badge badge-default">{stopLabels[stop.status ?? 'pending'] ?? 'Статус уточняется'}</span>}
                     onOpen={() => setSelection({ kind: 'stop', id: stop.id })} />
                 ))}
@@ -271,12 +271,12 @@ export function RepPage() {
 }
 
 function RepRow({
-  title, subtitle, trailing, onOpen,
+  title, subtitle, trailing, onOpen, testId,
 }: {
-  title: string; subtitle?: string; trailing?: ReactNode; onOpen: () => void
+  title: string; subtitle?: string; trailing?: ReactNode; onOpen: () => void; testId?: string
 }) {
   return (
-    <button className="list-item commercial-work-row" type="button" onClick={onOpen}>
+    <button className="list-item commercial-work-row" data-testid={testId} type="button" onClick={onOpen}>
       <span className="commercial-work-copy">
         <strong>{title}</strong>
         {subtitle && <span className="muted">{subtitle}</span>}
@@ -354,14 +354,26 @@ function RepDeliveryDetails({ order, branchName, orgId, onClose, onCompleted }: 
   const [comment, setComment] = useState('')
   const [received, setReceived] = useState(false)
   const [amount, setAmount] = useState('')
+  const [partial, setPartial] = useState(false)
+  const [quantities, setQuantities] = useState<Record<string, string>>({})
+  const lines = order.items.map((item) => {
+    const raw = partial ? quantities[item.product_id] ?? String(item.qty) : String(item.qty)
+    const qty = /^\d+(?:[.,]\d{1,3})?$/.test(raw.trim()) ? Number(raw.replace(',', '.')) : NaN
+    return { ...item, raw, qty, ordered: item.qty, valid: Number.isFinite(qty) && qty >= 0 && qty <= item.qty }
+  })
+  const validLines = lines.every((line) => line.valid) && lines.some((line) => line.qty > 0)
+  const deliveredMinor = partial
+    ? lines.reduce((sum, line) => sum + Math.round(line.qty * line.price_minor), 0)
+    : order.total_minor
+  const validTotal = validLines && Number.isSafeInteger(deliveredMinor)
   const amountMinor = collectedMinor(amount)
-  const canConfirm = order.status === 'in_delivery' && order.items.length > 0
-    && (!received || (amountMinor > 0 && amountMinor <= order.total_minor))
+  const canConfirm = order.status === 'in_delivery' && validTotal
+    && (!received || (amountMinor > 0 && amountMinor <= deliveredMinor))
   const complete = useMutation({
     mutationFn: () => apiRequest<Delivery>(`/v1/commerce/rep/deliveries/${order.id}/complete`, {
       token: accessToken,
       body: {
-        items: order.items.map((item) => ({ product_id: item.product_id, qty_delivered: item.qty })),
+        items: lines.map((item) => ({ product_id: item.product_id, qty_delivered: item.qty })),
         note: comment.trim(),
         amount_collected_minor: received ? amountMinor : 0,
         payment_received: received,
@@ -374,6 +386,8 @@ function RepDeliveryDetails({ order, branchName, orgId, onClose, onCompleted }: 
       void qc.invalidateQueries({ queryKey: ['rep-deliveries', orgId] })
       void qc.invalidateQueries({ queryKey: ['supplier-client-orders', orgId] })
       void qc.invalidateQueries({ queryKey: ['commerce-stock'] })
+      void qc.invalidateQueries({ queryKey: ['commerce-movements'] })
+      void qc.invalidateQueries({ queryKey: ['salon-pickup'] })
       onCompleted()
     },
   })
@@ -383,12 +397,35 @@ function RepDeliveryDetails({ order, branchName, orgId, onClose, onCompleted }: 
       {order.delivery_address && <p>{order.delivery_address}</p>}
       {order.delivery_comment && <p>{order.delivery_comment}</p>}
       <div className="row between">
-        <strong>{formatMoney(order.total_minor)}</strong>
+        <strong role="status">{validTotal ? `К оплате ${formatOrderMoney(deliveredMinor)}` : 'Проверьте количество'}</strong>
         {order.payment_method && <p>{paymentMethodLabel(order.payment_method)}</p>}
       </div>
-      <ul className="commercial-work-lines">
-        {order.items.map((item) => <li key={item.product_id}>{item.product_name} · {item.qty} шт</li>)}
-      </ul>
+      {order.status === 'in_delivery' && (
+        <label className="field-check">
+          <input type="checkbox" checked={partial} disabled={complete.isPending}
+            onChange={(event) => setPartial(event.target.checked)} />
+          <span>Передать часть заказа</span>
+        </label>
+      )}
+      {partial ? (
+        <div className="stack-sm">
+          <p className="muted">Укажите переданное количество. Остальные товары останутся на складе поставщика.</p>
+          {lines.map((line) => (
+            <label key={line.product_id} className="field">
+              <span>{line.product_name} · из {line.ordered}</span>
+              <input inputMode="decimal" aria-label={`Передано — ${line.product_name}`} value={line.raw}
+                aria-invalid={!line.valid} disabled={complete.isPending}
+                onChange={(event) => setQuantities({ ...quantities, [line.product_id]: event.target.value })} />
+              {!line.valid && <small role="alert">Укажите от 0 до {line.ordered} с точностью до тысячных.</small>}
+            </label>
+          ))}
+          {lines.every((line) => line.qty === 0) && <small role="alert">Укажите хотя бы один переданный товар.</small>}
+        </div>
+      ) : (
+        <ul className="commercial-work-lines">
+          {order.items.map((item) => <li key={item.product_id}>{item.product_name} · {item.qty} шт</li>)}
+        </ul>
+      )}
       <ErrorBanner error={complete.error} fallbackTitle="Не удалось подтвердить доставку" />
       {order.status === 'in_delivery' && (
         <form className="stack" onSubmit={(event) => { event.preventDefault(); if (canConfirm && !complete.isPending) complete.mutate() }}>
@@ -403,8 +440,9 @@ function RepDeliveryDetails({ order, branchName, orgId, onClose, onCompleted }: 
           {received && (
             <label className="field">
               <span>Получено, ₽</span>
-              <input inputMode="decimal" value={amount} onChange={(event) => setAmount(event.target.value)} required />
-              {amount && !canConfirm && <small role="alert">Укажите сумму от 0,01 ₽ до {formatMoney(order.total_minor)}.</small>}
+              <input inputMode="decimal" aria-label="Получено, ₽" value={amount} onChange={(event) => setAmount(event.target.value)} required />
+              {amount && validTotal && !canConfirm && <small role="alert">Укажите сумму от 0,01 ₽ до {formatOrderMoney(deliveredMinor)}.</small>}
+              {canConfirm && amountMinor < deliveredMinor && <small>Осталось получить {formatOrderMoney(deliveredMinor - amountMinor)}</small>}
             </label>
           )}
           <button type="submit" className="btn btn-primary" disabled={complete.isPending || !canConfirm}>

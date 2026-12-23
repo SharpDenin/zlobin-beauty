@@ -530,7 +530,14 @@ func (s *Service) ListStock(ctx context.Context, actor, locationID uuid.UUID) ([
 	if err != nil {
 		return nil, apperr.Internal(err)
 	}
-	incoming, _ := s.store.IncomingByProduct(ctx, loc.OrganizationID)
+	rows, err := s.store.IncomingRemainingByLocation(ctx, loc.OrganizationID, locationID)
+	if err != nil {
+		return nil, apperr.Internal(err)
+	}
+	incoming := make(map[uuid.UUID]float64, len(rows))
+	for _, row := range rows {
+		incoming[row.ProductID] = row.Qty
+	}
 	for i := range items {
 		items[i].QtyIncoming = incoming[items[i].ProductID]
 	}
@@ -1369,9 +1376,10 @@ func (s *Service) maybePrepareDelivery(ctx context.Context, o *domain.SupplierOr
 	if !domain.CanTransitionDelivery(d.Status, domain.DeliveryStatusPreparing) {
 		return nil
 	}
+	previous := d.Status
 	d.Status = domain.DeliveryStatusPreparing
 	d.UpdatedAt = now
-	return s.store.UpdateDelivery(ctx, *d)
+	return s.store.UpdateDelivery(ctx, *d, previous)
 }
 
 func (s *Service) ConfirmSupplierOrder(ctx context.Context, actor, orderID uuid.UUID) (*domain.SupplierOrder, error) {
@@ -1461,6 +1469,7 @@ func (s *Service) ScheduleOrderDelivery(ctx context.Context, actor, orderID uuid
 		return nil, apperr.Validation("window_end must be after window_start")
 	}
 	now := s.now().UTC()
+	previous := d.Status
 	d.Status = domain.DeliveryStatusScheduled
 	d.WindowStart = in.WindowStart
 	d.WindowEnd = in.WindowEnd
@@ -1481,7 +1490,7 @@ func (s *Service) ScheduleOrderDelivery(ctx context.Context, actor, orderID uuid
 		d.TrackingCode = t
 	}
 	d.UpdatedAt = now
-	if err := s.store.UpdateDelivery(ctx, *d); err != nil {
+	if err := s.store.UpdateDelivery(ctx, *d, previous); err != nil {
 		if ae, ok := apperr.As(err); ok {
 			return nil, ae
 		}
@@ -1536,9 +1545,10 @@ func (s *Service) TransitionOrderDelivery(ctx context.Context, actor, orderID uu
 		return d, nil
 	}
 
+	previous := d.Status
 	d.Status = toStatus
 	d.UpdatedAt = now
-	if err := s.store.UpdateDelivery(ctx, *d); err != nil {
+	if err := s.store.UpdateDelivery(ctx, *d, previous); err != nil {
 		if ae, ok := apperr.As(err); ok {
 			return nil, ae
 		}

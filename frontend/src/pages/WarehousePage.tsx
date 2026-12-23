@@ -2,11 +2,11 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useForm } from 'react-hook-form'
 import { z } from 'zod'
 import { zodResolver } from '@hookform/resolvers/zod'
-import { useEffect, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { useRef, useState } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
 import { apiRequest, ApiError, API_BASE_URL, apiErrorFromResponse, networkApiError } from '@/shared/api/client'
 import { hasSupplierAccess, hasSupplierRepAccess, useAuth } from '@/features/auth/AuthProvider'
-import { fetchSuppliers, type OrgItem } from '@/shared/lib/commerce'
+import { fetchSuppliers, newIdempotencyKey, receiptPath, type OrgItem } from '@/shared/lib/commerce'
 import { MediaImage } from '@/shared/ui/MediaImage'
 import { EmptyState } from '@/shared/ui/EmptyState'
 import { ErrorBanner } from '@/shared/ui/ErrorBanner'
@@ -92,7 +92,10 @@ export function WarehousePage() {
   const qc = useQueryClient()
   const [error, setError] = useState<unknown>(null)
   const [ok, setOk] = useState<string | null>(null)
-  const [locationId, setLocationId] = useState('')
+  const [params, setParams] = useSearchParams()
+  const requestedOrg = params.get('organization_id')
+  const requestedLocation = params.get('location_id')
+  const lastReceipt = useRef<{ payload: string; key: string } | null>(null)
   const [stockQ, setStockQ] = useState('')
   const [stockStatus, setStockStatus] = useState('')
   const [dyeOpen, setDyeOpen] = useState(false)
@@ -105,11 +108,12 @@ export function WarehousePage() {
     queryFn: () => apiRequest<{ items: OrgItem[] }>('/v1/organizations/mine', { token: accessToken }),
     enabled: Boolean(accessToken),
   })
-  const activeOrg = orgs.data?.items.find((item) => {
+  const eligibleOrgs = orgs.data?.items.filter((item) => {
     if (repMode) return item.organization.type === 'supplier' && item.roles.includes('rep')
     if (supplierMode) return item.organization.type === 'supplier' && item.roles.some((role) => role === 'owner' || role === 'admin')
     return item.organization.type !== 'supplier'
-  })
+  }) ?? []
+  const activeOrg = requestedOrg ? eligibleOrgs.find(item => item.organization.id === requestedOrg) : eligibleOrgs[0]
   const orgId = activeOrg?.organization.id
 
   const locations = useQuery({
@@ -117,6 +121,12 @@ export function WarehousePage() {
     queryFn: () => apiRequest<{ items: Location[] }>(`/v1/commerce/locations?organization_id=${orgId}`, { token: accessToken }),
     enabled: Boolean(accessToken && orgId),
   })
+
+  const locationsList = locations.data?.items ?? []
+  const locationId = (requestedLocation ? locationsList.find(l => l.id === requestedLocation) : locationsList[0])?.id ?? ''
+  function setLocationId(id: string) {
+    if (orgId) setParams({ organization_id: orgId, location_id: id }, { replace: true })
+  }
 
   const products = useQuery({
     queryKey: ['commerce-products', orgId],
@@ -177,12 +187,6 @@ export function WarehousePage() {
     enabled: Boolean(accessToken && locationId),
   })
 
-  useEffect(() => {
-    if (!locationId && locations.data?.items[0]?.id) {
-      setLocationId(locations.data.items[0].id)
-    }
-  }, [locationId, locations.data])
-
   const productForm = useForm<z.infer<typeof productSchema>>({
     resolver: zodResolver(productSchema),
     defaultValues: { unit: 'pcs', price_rubles: 0, min_stock: 5 },
@@ -199,7 +203,7 @@ export function WarehousePage() {
       if (!orgId) throw new ApiError('Сначала создайте салон', 'validation_error', 400)
       return apiRequest<{ id?: string }>('/v1/commerce/locations', {
         token: accessToken,
-        body: { organization_id: orgId, name: 'Основной склад', kind: 'salon' },
+        body: { organization_id: orgId, name: 'Основной склад', kind: supplierMode ? 'supplier' : 'salon' },
       })
     },
     onSuccess: async (res) => {
@@ -238,12 +242,19 @@ export function WarehousePage() {
   })
 
   const receipt = useMutation({
-    mutationFn: (v: z.infer<typeof receiptSchema>) =>
-      apiRequest('/v1/commerce/stock/movements', {
+    mutationFn: (v: z.infer<typeof receiptSchema>) => {
+      const payload = JSON.stringify([locationId, v.product_id, v.qty, v.reason])
+      if (lastReceipt.current?.payload !== payload) {
+        lastReceipt.current = { payload, key: newIdempotencyKey() }
+      }
+      return apiRequest('/v1/commerce/stock/movements', {
         token: accessToken,
+        idempotencyKey: lastReceipt.current.key,
         body: { location_id: locationId, product_id: v.product_id, kind: 'receipt', qty: v.qty, reason: v.reason },
-      }),
+      })
+    },
     onSuccess: async () => {
+      lastReceipt.current = null
       setOk('Приёмка записана, остаток обновлён')
       toast.success('Приёмка записана')
       receiptForm.reset()
@@ -332,6 +343,10 @@ export function WarehousePage() {
 
   if (orgs.isLoading) return <div className="page"><div className="skeleton skeleton-card" aria-busy="true" /></div>
   if (orgs.isError) return <main className="page"><ErrorBanner error={orgs.error} /></main>
+  if (requestedOrg && !orgId) return <main className="page stack">
+    <p role="alert">Склад этой организации недоступен.</p>
+    <Link className="btn btn-secondary" to="/warehouse" replace>К доступным складам</Link>
+  </main>
   if (!orgId && (supplierMode || repMode)) return <main className="page"><EmptyState title="Поставщик не назначен" /></main>
   if (!orgId) {
     return (
@@ -341,7 +356,7 @@ export function WarehousePage() {
     )
   }
 
-  const activeLoc = locationId || locations.data?.items[0]?.id || ''
+  const activeLoc = locationId
   const canOrder = Boolean(activeLoc && !supplierMode && !repMode
     && activeOrg?.roles?.some((role) => ['owner', 'admin', 'master'].includes(role)))
 
@@ -372,6 +387,13 @@ export function WarehousePage() {
 
       <section className="card stack saloni-warehouse-location">
         <h2>Место хранения</h2>
+        {eligibleOrgs.length > 1 && (
+          <label className="field">Организация
+            <select value={orgId} onChange={event => setParams({ organization_id: event.target.value })}>
+              {eligibleOrgs.map(item => <option key={item.organization.id} value={item.organization.id}>{item.organization.name}</option>)}
+            </select>
+          </label>
+        )}
         {locations.isError && <ErrorBanner error={locations.error} fallbackTitle="Не удалось загрузить склады" />}
         {locations.data && locations.data.items.length === 0 && repMode && <p>Поставщик ещё не создал склад.</p>}
         {locations.data && locations.data.items.length === 0 && !repMode && (
@@ -387,12 +409,14 @@ export function WarehousePage() {
               value={activeLoc}
               onChange={(e) => setLocationId(e.target.value)}
             >
+              {!activeLoc && <option value="" disabled>Выберите доступный склад</option>}
               {locations.data.items.map((l) => (
                 <option key={l.id} value={l.id}>{l.name}{compact ? '' : ` (${l.kind})`}</option>
               ))}
             </select>
           </div>
         )}
+        {canOrder && <Link className="btn btn-secondary" to={receiptPath(orgId, activeLoc)}>На приёмке</Link>}
       </section>
 
       {!supplierMode && !repMode && (

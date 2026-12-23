@@ -237,11 +237,27 @@ type PendingReceipt struct {
 }
 
 func (s *Service) ListMyPendingReceipts(ctx context.Context, actor, orgID uuid.UUID) ([]PendingReceipt, error) {
-	return s.ListMyReceipts(ctx, actor, orgID, true)
+	return s.ListMyReceipts(ctx, actor, orgID, uuid.Nil, true)
 }
 
-func (s *Service) ListMyReceipts(ctx context.Context, actor, orgID uuid.UUID, pendingOnly bool) ([]PendingReceipt, error) {
-	loc, err := s.EnsureMasterLocation(ctx, actor, orgID)
+// Without a location the personal inbox must stay private. Explicit locations
+// use exactly the same authorization as acceptance, including ownership checks.
+func (s *Service) receiptLocation(ctx context.Context, actor, orgID, locationID uuid.UUID) (*domain.StockLocation, error) {
+	if locationID == uuid.Nil {
+		return s.EnsureMasterLocation(ctx, actor, orgID)
+	}
+	loc, err := s.getLocationOrErr(ctx, locationID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.requireOrderBuyer(ctx, actor, orgID, loc); err != nil {
+		return nil, err
+	}
+	return loc, nil
+}
+
+func (s *Service) ListMyReceipts(ctx context.Context, actor, orgID, locationID uuid.UUID, pendingOnly bool) ([]PendingReceipt, error) {
+	loc, err := s.receiptLocation(ctx, actor, orgID, locationID)
 	if err != nil {
 		return nil, err
 	}
@@ -267,8 +283,8 @@ func (s *Service) ListMyReceipts(ctx context.Context, actor, orgID uuid.UUID, pe
 	return out, nil
 }
 
-func (s *Service) GetMyReceipt(ctx context.Context, actor, orgID, orderID uuid.UUID) (*PendingReceipt, error) {
-	loc, err := s.EnsureMasterLocation(ctx, actor, orgID)
+func (s *Service) GetMyReceipt(ctx context.Context, actor, orgID, locationID, orderID uuid.UUID) (*PendingReceipt, error) {
+	loc, err := s.receiptLocation(ctx, actor, orgID, locationID)
 	if err != nil {
 		return nil, err
 	}
@@ -277,7 +293,7 @@ func (s *Service) GetMyReceipt(ctx context.Context, actor, orgID, orderID uuid.U
 		return nil, err
 	}
 	if o.BuyerOrgID != orgID || o.LocationID != loc.ID {
-		return nil, apperr.Forbidden("order does not belong to this master warehouse")
+		return nil, apperr.Forbidden("order does not belong to this warehouse")
 	}
 	items, err := s.store.ListOrderItems(ctx, o.ID)
 	if err != nil {
@@ -344,18 +360,6 @@ func (s *Service) ConsumeMyStock(ctx context.Context, actor uuid.UUID, in Consum
 		return nil, err
 	}
 	key := strings.TrimSpace(in.IdempotencyKey)
-	if key != "" {
-		existing, err := s.store.GetMovementByIdempotencyKey(ctx, key)
-		if err != nil {
-			return nil, apperr.Internal(err)
-		}
-		if existing != nil {
-			if existing.LocationID != loc.ID || existing.ProductID != in.ProductID {
-				return nil, apperr.Conflict("idempotency_key already used")
-			}
-			return existing, nil
-		}
-	}
 	reason := strings.TrimSpace(in.Reason)
 	if reason == "" {
 		reason = "расход по услуге"
@@ -375,11 +379,34 @@ func (s *Service) ConsumeMyStock(ctx context.Context, actor uuid.UUID, in Consum
 		ActorUserID: actor, RefType: refType, RefID: refID,
 		IdempotencyKey: key, CreatedAt: s.now().UTC(),
 	}
+	if key != "" {
+		existing, err := s.store.GetMovementByIdempotencyKey(ctx, key)
+		if err != nil {
+			return nil, apperr.Internal(err)
+		}
+		if existing != nil {
+			return consumptionReplay(existing, m)
+		}
+	}
 	out, err := s.store.CreateMovement(ctx, m)
 	if err != nil {
 		return nil, typedOrInternal(err)
 	}
+	if key != "" {
+		return consumptionReplay(out, m)
+	}
 	return out, nil
+}
+
+func consumptionReplay(existing *domain.StockMovement, requested domain.StockMovement) (*domain.StockMovement, error) {
+	if !domain.StockMovementMatchesIdempotentReplay(existing, requested.LocationID, requested.ProductID,
+		domain.MovementConsumption, requested.Qty, requested.Reason) ||
+		existing.ActorUserID != requested.ActorUserID || existing.RefType != requested.RefType ||
+		(existing.RefID == nil) != (requested.RefID == nil) ||
+		(existing.RefID != nil && *existing.RefID != *requested.RefID) {
+		return nil, apperr.Conflict("idempotency_key already used")
+	}
+	return existing, nil
 }
 
 type AdjustStockInput struct {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -525,12 +526,17 @@ func deliveredQuantities(items []domain.ClientOrderItem, delivered []DeliveredIt
 		byProduct[line.ProductID] = line.QtyDelivered
 	}
 	var total int64
+	deliveredAny := false
 	for _, item := range items {
 		qty, ok := byProduct[item.ProductID]
-		if !ok || qty < 0 || qty > item.Qty {
+		if !ok || qty < 0 || qty > item.Qty || math.Round(qty*1000)/1000 != qty {
 			return nil, 0, apperr.Validation("invalid delivery line or quantity")
 		}
+		deliveredAny = deliveredAny || qty > 0
 		total += domain.LineTotalMinor(qty, item.PriceMinor)
+	}
+	if !deliveredAny {
+		return nil, 0, apperr.Validation("at least one item must be delivered")
 	}
 	return byProduct, total, nil
 }
@@ -559,7 +565,7 @@ func (s *Store) MarkDelivered(ctx context.Context, p MarkDeliveredParams) (*doma
 	}
 	rows, err := tx.Query(ctx, `
 SELECT id, order_id, product_id, product_name, brand, qty, price_minor, qty_delivered
-FROM client_order_items WHERE order_id=$1 FOR UPDATE`, p.OrderID)
+FROM client_order_items WHERE order_id=$1 ORDER BY product_id FOR UPDATE`, p.OrderID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -572,8 +578,11 @@ FROM client_order_items WHERE order_id=$1 FOR UPDATE`, p.OrderID)
 	if err != nil {
 		return nil, nil, err
 	}
-	if p.AmountCollectedMinor > deliveredTotal {
+	if p.AmountCollectedMinor < 0 || p.AmountCollectedMinor > deliveredTotal {
 		return nil, nil, apperr.Validation("payment exceeds delivered total")
+	}
+	if p.AmountCollectedMinor > 0 && (order.PaymentStatus == domain.PaymentStatusPaid || order.PaymentStatus == domain.PaymentStatusAuthorized) {
+		return nil, nil, apperr.Conflict("payment already recorded")
 	}
 	for i := range items {
 		qty := byProduct[items[i].ProductID]
@@ -583,10 +592,21 @@ FROM client_order_items WHERE order_id=$1 FOR UPDATE`, p.OrderID)
 		}
 	}
 
+	// Retain the requested quantities for audit and make the payable total
+	// match the goods actually handed over, including multi-supplier checkout.
+	if order.CheckoutGroupID != nil && order.TotalMinor != deliveredTotal {
+		if _, err := tx.Exec(ctx, `UPDATE client_checkout_groups SET total_minor=total_minor+$2 WHERE id=$1`,
+			*order.CheckoutGroupID, deliveredTotal-order.TotalMinor); err != nil {
+			return nil, nil, err
+		}
+	}
+	order.TotalMinor = deliveredTotal
+	order.PaymentStatus = domain.CollectedPaymentStatus(order.PaymentStatus, deliveredTotal, p.AmountCollectedMinor)
 	if _, err := tx.Exec(ctx, `
-UPDATE client_orders SET status=$2, delivered_at=$3, delivery_note=$4, amount_collected_minor=$5, updated_at=$6
+UPDATE client_orders SET status=$2, delivered_at=$3, delivery_note=$4, amount_collected_minor=$5, updated_at=$6,
+  payment_status=$7, total_minor=$8
 WHERE id=$1`,
-		p.OrderID, domain.ClientOrderStatusDelivered, p.Now, p.DeliveryNote, p.AmountCollectedMinor, p.Now); err != nil {
+		p.OrderID, domain.ClientOrderStatusDelivered, p.Now, p.DeliveryNote, p.AmountCollectedMinor, p.Now, order.PaymentStatus, order.TotalMinor); err != nil {
 		return nil, nil, err
 	}
 	order.Status = domain.ClientOrderStatusDelivered
@@ -857,7 +877,7 @@ func (s *Store) GetProductByOrgSKU(ctx context.Context, orgID uuid.UUID, sku str
 func listClientOrderItemsTx(ctx context.Context, tx pgx.Tx, orderID uuid.UUID) ([]domain.ClientOrderItem, error) {
 	rows, err := tx.Query(ctx, `
 SELECT id, order_id, product_id, product_name, brand, qty, price_minor, qty_delivered
-FROM client_order_items WHERE order_id=$1 ORDER BY id`, orderID)
+FROM client_order_items WHERE order_id=$1 ORDER BY product_id`, orderID)
 	if err != nil {
 		return nil, err
 	}
@@ -892,6 +912,9 @@ func (s *Store) TransitionClientOrder(ctx context.Context, p TransitionClientOrd
 		return nil, err
 	}
 
+	if order.Status != p.History.FromStatus {
+		return nil, apperr.Conflict("order status changed")
+	}
 	if _, err := tx.Exec(ctx, `
 UPDATE client_orders SET status=$2, rep_user_id=COALESCE($3, rep_user_id), updated_at=$4 WHERE id=$1`,
 		p.OrderID, p.ToStatus, p.RepUserID, p.Now); err != nil {
@@ -1093,6 +1116,19 @@ func (s *Store) TransitionClientOrderPickup(ctx context.Context, p PickupTransit
 			return nil, apperr.NotFound("order not found")
 		}
 		return nil, err
+	}
+	if order.Status != p.History.FromStatus {
+		return nil, apperr.Conflict("order status changed")
+	}
+	if p.ToStatus == domain.ClientOrderStatusReceived && p.AmountCollectedMinor > order.AmountCollectedMinor {
+		if err := insertDebtEntryTx(ctx, tx, domain.DebtEntry{
+			ID: uuid.Must(uuid.NewV7()), SupplierOrgID: order.SupplierOrgID, ClientUserID: order.UserID,
+			Kind: domain.DebtKindPayment, AmountMinor: order.AmountCollectedMinor - p.AmountCollectedMinor,
+			RefType: "client_order", RefID: &order.ID, Note: "payment on pickup",
+			ActorUserID: p.ActorUserID, CreatedAt: p.Now,
+		}); err != nil {
+			return nil, err
+		}
 	}
 	if _, err := tx.Exec(ctx, `
 UPDATE client_orders SET status=$2, payment_status=$3, amount_collected_minor=$4, updated_at=$5 WHERE id=$1`,

@@ -104,3 +104,61 @@ func TestRepDeliveryPayment(t *testing.T) {
 		}
 	}
 }
+
+func TestConsumeReplayRequiresExactOperation(t *testing.T) {
+	ref, other := uuid.New(), uuid.New()
+	m := domain.StockMovement{
+		ActorUserID: uuid.New(), LocationID: uuid.New(), ProductID: uuid.New(),
+		Kind: domain.MovementConsumption, Qty: -1, Reason: "visit", RefType: "appointment", RefID: &ref,
+	}
+	if _, err := consumptionReplay(&m, m); err != nil {
+		t.Fatal(err)
+	}
+	for _, change := range []func(*domain.StockMovement){
+		func(v *domain.StockMovement) { v.ActorUserID = other },
+		func(v *domain.StockMovement) { v.LocationID = other },
+		func(v *domain.StockMovement) { v.ProductID = other },
+		func(v *domain.StockMovement) { v.Kind = domain.MovementAdjust },
+		func(v *domain.StockMovement) { v.Qty = -2 },
+		func(v *domain.StockMovement) { v.Reason = "other" },
+		func(v *domain.StockMovement) { v.RefID = nil },
+		func(v *domain.StockMovement) { v.RefID = &other },
+		func(v *domain.StockMovement) { v.RefType = "service" },
+	} {
+		stored := m
+		change(&stored)
+		if out, err := consumptionReplay(&stored, m); err == nil || out != nil {
+			t.Errorf("conflicting replay returned %+v", out)
+		}
+	}
+}
+
+func TestPaymentAtPickupOnlyCollectsRemainingAmount(t *testing.T) {
+	for _, method := range []string{"cash", "cash_on_delivery", "bank_transfer"} {
+		o := domain.ClientOrder{PaymentMethod: method, PaymentStatus: domain.PaymentStatusPartiallyPaid, AmountCollectedMinor: 300, TotalMinor: 500}
+		for _, tc := range []struct {
+			in     HandoverPickupInput
+			amount int64
+			status string
+		}{
+			{HandoverPickupInput{}, 300, domain.PaymentStatusPartiallyPaid},
+			{HandoverPickupInput{PaymentReceived: true}, 500, domain.PaymentStatusPaid},
+			{HandoverPickupInput{PaymentReceived: true, AmountCollectedMinor: 100}, 400, domain.PaymentStatusPartiallyPaid},
+			{HandoverPickupInput{PaymentReceived: true, AmountCollectedMinor: 200}, 500, domain.PaymentStatusPaid},
+		} {
+			status, amount, err := pickupPayment(o, tc.in)
+			if err != nil || status != tc.status || amount != tc.amount {
+				t.Errorf("%s %+v: %s %d, %v", method, tc, status, amount, err)
+			}
+		}
+		for _, bad := range []int64{-1, 201} {
+			if _, _, err := pickupPayment(o, HandoverPickupInput{PaymentReceived: true, AmountCollectedMinor: bad}); err == nil {
+				t.Errorf("invalid pickup amount accepted: %d", bad)
+			}
+		}
+		o.PaymentStatus, o.AmountCollectedMinor = domain.PaymentStatusPaid, 500
+		if status, amount, err := pickupPayment(o, HandoverPickupInput{PaymentReceived: true}); err != nil || amount != 500 || status != domain.PaymentStatusPaid {
+			t.Errorf("prior payment changed: %d %s %v", amount, status, err)
+		}
+	}
+}

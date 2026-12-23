@@ -20,7 +20,7 @@ async function setup(page: Page, role: 'master' | 'supplier_rep', solo = false) 
   const order = {
     id: 'delivery', order_number: 'SX-001', pickup_branch_id: branch.id, status: 'in_delivery',
     delivery_address: branch.address_line, payment_method: 'cash', total_minor: 132050,
-    items: [{ product_id: 'p1', product_name: 'Маска', qty: 1 }],
+    items: [{ product_id: 'p1', product_name: 'Маска', qty: 2, price_minor: 66025 }],
   }
   const buyer = { organization: salon, roles: ['master'], branches: [branch] }
   const seller = { organization: supplier, roles: ['rep'], branches: [] }
@@ -123,4 +123,24 @@ test('representative completes work, verifies payment and opens stock', async ({
   await page.getByRole('button', { name: 'Внести поступление' }).tap()
   await expect(page.getByRole('button', { name: 'Принять на склад' })).toBeVisible()
   await fits(page)
+})
+
+test('representative confirms only the delivered quantity', async ({ page }) => {
+  const { writes } = await setup(page, 'supplier_rep')
+  await page.goto('/')
+  await page.getByRole('button', { name: /Заказ SX-001/ }).tap()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByLabel('Передать часть заказа').check()
+  await dialog.getByLabel('Передано — Маска').fill('1')
+  await dialog.getByLabel('Оплата получена').check()
+  await dialog.getByLabel('Получено, ₽').fill('660,26')
+  const confirm = dialog.getByRole('button', { name: 'Подтвердить доставку' })
+  await expect(confirm).toBeDisabled()
+  await dialog.getByLabel('Получено, ₽').fill('660,25')
+  await fits(page)
+  await confirm.tap()
+  await expect(page.getByText('Доставка подтверждена')).toBeVisible()
+  expect(writes).toEqual([{ path: '/v1/commerce/rep/deliveries/delivery/complete', body: {
+    items: [{ product_id: 'p1', qty_delivered: 1 }], payment_received: true, amount_collected_minor: 66025, note: '',
+  } }])
 })

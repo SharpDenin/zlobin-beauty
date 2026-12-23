@@ -10,6 +10,16 @@ export function shopStockTone(available: number): 'ok' | 'low' | 'out' {
   return 'ok'
 }
 
+// Older orders may have no recorded deliveries. A zero on one line of
+// a partially delivered order is meaningful and must not fall back to qty.
+export function fulfillmentLines<T extends { qty: number; qty_delivered?: number }>(items: T[] = []) {
+  const recorded = items.some((item) => (item.qty_delivered ?? 0) > 0)
+  return items.map((item) => {
+    const actual = recorded ? item.qty_delivered ?? 0 : item.qty
+    return { ...item, actual, quantityLabel: actual === item.qty ? String(actual) : `${actual} из ${item.qty}` }
+  })
+}
+
 export function shopLineTotal(qty: number, priceMinor: number) {
   return Math.round(qty * priceMinor)
 }

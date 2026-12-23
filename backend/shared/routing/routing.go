@@ -26,13 +26,13 @@ type Leg struct {
 }
 
 type Plan struct {
-	Order     []int
-	Legs      []Leg
-	TotalKm   float64
-	TotalMin  int
-	Provider  string
-	Optimum   bool
-	Label     string
+	Order    []int
+	Legs     []Leg
+	TotalKm  float64
+	TotalMin int
+	Provider string
+	Optimum  bool
+	Label    string
 }
 
 type Provider interface {
@@ -82,7 +82,9 @@ func (Haversine) Plan(_ context.Context, originLat, originLng float64, stops []S
 					score += hours * 0.15
 				}
 			}
-			if score < bestScore {
+			// A missing origin or stop produces +Inf. Keep the first such
+			// stop as a fallback so no assigned work disappears from the route.
+			if best < 0 || score < bestScore {
 				bestScore = score
 				best = i
 			}

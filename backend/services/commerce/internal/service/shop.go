@@ -223,7 +223,7 @@ func (s *Service) Checkout(ctx context.Context, userID uuid.UUID, professional b
 			return nil, apperr.Forbidden("товар недоступен для покупки: " + it.Name)
 		}
 		if p.Available < it.Qty-1e-9 {
-			return nil, apperr.Validation("нет остатка для " + it.Name)
+			return nil, apperr.InsufficientStock("нет остатка для " + it.Name)
 		}
 		if it.CartPriceMinor != p.PriceMinor && !in.ConfirmPriceChanges {
 			return nil, apperr.ConflictCode(apperr.CodePriceChanged, "цена изменилась: "+it.Name+". Обновите корзину и подтвердите оформление.")
@@ -478,6 +478,9 @@ func (s *Service) TransitionClientOrder(ctx context.Context, actor, orderID uuid
 
 	var repID *uuid.UUID
 	if toStatus == domain.ClientOrderStatusInDelivery && in.RepUserID != nil && *in.RepUserID != uuid.Nil {
+		if err := s.requireMembership(ctx, o.SupplierOrgID, *in.RepUserID, "rep"); err != nil {
+			return nil, nil, err
+		}
 		repID = in.RepUserID
 	}
 	history := domain.ClientOrderStatusHistory{
@@ -557,14 +560,14 @@ func (s *Service) CompleteRepDelivery(ctx context.Context, actor, orderID uuid.U
 	if o == nil {
 		return nil, nil, apperr.NotFound("order not found")
 	}
-	if o.Status != domain.ClientOrderStatusInDelivery {
-		return nil, nil, apperr.Conflict("order is not in delivery")
-	}
 	isOwnerAdmin := s.requireMembership(ctx, o.SupplierOrgID, actor, "owner", "admin") == nil
 	isAssignedRep := o.RepUserID != nil && *o.RepUserID == actor
 	isRepMember := s.requireMembership(ctx, o.SupplierOrgID, actor, "rep") == nil
 	if !isOwnerAdmin && !(isAssignedRep && isRepMember) {
 		return nil, nil, apperr.Forbidden("not authorized to complete this delivery")
+	}
+	if o.Status != domain.ClientOrderStatusInDelivery {
+		return nil, nil, apperr.Conflict("order is not in delivery")
 	}
 	if err := validateDeliveryPayment(in, o.TotalMinor); err != nil {
 		return nil, nil, err

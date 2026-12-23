@@ -185,6 +185,8 @@ export function App() {
                   <Route path="/schedule" element={<Navigate to="/calendar?panel=schedule" replace />} />
                 </Route>
                 <Route path="/warehouse" element={<WarehousePage />} />
+                <Route path="/warehouse/receipts" element={<MasterReceiptsPage />} />
+                <Route path="/warehouse/receipts/:orderId" element={<MasterReceiptsPage />} />
                 <Route element={<RequireAdmin />}>
                   <Route path="/admin" element={<AdminDashboardPage />} />
                   <Route path="/admin/users" element={<AdminUsersPage />} />

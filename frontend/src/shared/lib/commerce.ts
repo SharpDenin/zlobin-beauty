@@ -86,6 +86,7 @@ export type OrderDelivery = {
 
 export type SupplierOrder = {
   id: string
+  location_id?: string
   status: string
   total_minor: number
   subtotal_minor?: number
@@ -167,6 +168,12 @@ export function useInventoryBuyer(requestedId?: string | null) {
 export function inventoryPath(path: string, orgId?: string) {
   if (!orgId) return path
   return `${path}${path.includes('?') ? '&' : '?'}organization_id=${encodeURIComponent(orgId)}`
+}
+
+export function receiptPath(orgId?: string, locationId?: string, orderId?: string) {
+  const base = locationId ? '/warehouse/receipts' : '/inventory/receipts'
+  const path = inventoryPath(orderId ? `${base}/${orderId}` : base, orgId)
+  return locationId ? `${path}${orgId ? '&' : '?'}location_id=${encodeURIComponent(locationId)}` : path
 }
 
 export function useSupplierOrg() {

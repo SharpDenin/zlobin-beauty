@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"os"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -48,7 +47,7 @@ func TestConcurrentCheckoutStockRace(t *testing.T) {
 	clientA := login("client1@demo.local")
 	clientB := login("client3@demo.local")
 
-	productsReq, _ := http.NewRequest(http.MethodGet, base+"/v1/commerce/shop/products?limit=100", nil)
+	productsReq, _ := http.NewRequest(http.MethodGet, base+"/v1/commerce/shop/products?q=S1-RACE-001&limit=100", nil)
 	productsReq.Header.Set("Authorization", "Bearer "+clientA)
 	res, err := http.DefaultClient.Do(productsReq)
 	if err != nil {
@@ -65,13 +64,13 @@ func TestConcurrentCheckoutStockRace(t *testing.T) {
 	res.Body.Close()
 	var racePID string
 	for _, p := range products.Items {
-		if p.SKU == "S1-RACE-001" || strings.Contains(p.Name, "Race Test") {
+		if p.SKU == "S1-RACE-001" {
 			racePID = p.ID
 			break
 		}
 	}
 	if racePID == "" {
-		t.Skip("race product S1-RACE-001 not seeded — run seed first")
+		t.Fatal("race product S1-RACE-001 missing from the seeded shop")
 	}
 
 	supplier := login("supplier1@demo.local")
@@ -126,7 +125,35 @@ func TestConcurrentCheckoutStockRace(t *testing.T) {
 	}
 	_ = json.NewDecoder(locRes.Body).Decode(&locs)
 	locRes.Body.Close()
-	if len(locs.Items) > 0 {
+	if len(locs.Items) == 0 || raceProductID != racePID {
+		t.Fatal("missing warehouse or wrong race product")
+	}
+	stock := func() float64 {
+		t.Helper()
+		req, _ := http.NewRequest(http.MethodGet, base+"/v1/commerce/stock?location_id="+locs.Items[0].ID, nil)
+		req.Header.Set("Authorization", "Bearer "+supplier)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		var data struct {
+			Items []struct {
+				ProductID string  `json:"product_id"`
+				Available float64 `json:"available"`
+			} `json:"items"`
+		}
+		if res.StatusCode != 200 || json.NewDecoder(res.Body).Decode(&data) != nil {
+			t.Fatal("cannot read race stock")
+		}
+		for _, row := range data.Items {
+			if row.ProductID == racePID {
+				return row.Available
+			}
+		}
+		return 0
+	}
+	if stock() == 0 {
 		adjustBody, _ := json.Marshal(map[string]any{
 			"location_id": locs.Items[0].ID, "product_id": raceProductID,
 			"kind": "receipt", "qty": 1, "reason": "race test reset",
@@ -134,10 +161,14 @@ func TestConcurrentCheckoutStockRace(t *testing.T) {
 		adjReq, _ := http.NewRequest(http.MethodPost, base+"/v1/commerce/stock/movements", bytes.NewReader(adjustBody))
 		adjReq.Header.Set("Authorization", "Bearer "+supplier)
 		adjReq.Header.Set("Content-Type", "application/json")
-		adjRes, _ := http.DefaultClient.Do(adjReq)
-		if adjRes != nil {
-			adjRes.Body.Close()
+		adjRes, err := http.DefaultClient.Do(adjReq)
+		if err != nil {
+			t.Fatal(err)
 		}
+		adjRes.Body.Close()
+	}
+	if got := stock(); got != 1 {
+		t.Fatalf("want exactly one unit before checkout, got %v", got)
 	}
 
 	branchesReq, _ := http.NewRequest(http.MethodGet, base+"/v1/branches/pickup", nil)
@@ -158,17 +189,22 @@ func TestConcurrentCheckoutStockRace(t *testing.T) {
 	}
 	branchID := branches.Items[0].ID
 
-	tryCheckout := func(token, tag string) (status int, errBody string) {
+	for _, token := range []string{clientA, clientB} {
 		putBody, _ := json.Marshal(map[string]any{"product_id": racePID, "qty": 1})
 		putReq, _ := http.NewRequest(http.MethodPut, base+"/v1/commerce/shop/cart/items", bytes.NewReader(putBody))
 		putReq.Header.Set("Authorization", "Bearer "+token)
 		putReq.Header.Set("Content-Type", "application/json")
 		putRes, err := http.DefaultClient.Do(putReq)
 		if err != nil {
-			return 0, err.Error()
+			t.Fatal(err)
 		}
 		putRes.Body.Close()
+		if putRes.StatusCode >= 300 {
+			t.Fatalf("prepare race cart: %d", putRes.StatusCode)
+		}
+	}
 
+	tryCheckout := func(token, tag string) (status int, errBody string) {
 		checkoutBody, _ := json.Marshal(map[string]any{
 			"delivery_address": "Race Test Address 1",
 			"payment_method":   "cash",
@@ -183,12 +219,15 @@ func TestConcurrentCheckoutStockRace(t *testing.T) {
 			return 0, err.Error()
 		}
 		defer coRes.Body.Close()
-		var errMap map[string]any
-		_ = json.NewDecoder(coRes.Body).Decode(&errMap)
-		if msg, ok := errMap["message"].(string); ok {
-			errBody = msg
+		var result struct {
+			Error struct {
+				Code string `json:"code"`
+			} `json:"error"`
 		}
-		return coRes.StatusCode, errBody
+		if err := json.NewDecoder(coRes.Body).Decode(&result); err != nil {
+			return 0, err.Error()
+		}
+		return coRes.StatusCode, result.Error.Code
 	}
 
 	var okCount atomic.Int32
@@ -197,7 +236,10 @@ func TestConcurrentCheckoutStockRace(t *testing.T) {
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		st, _ := tryCheckout(clientA, "a")
+		st, msg := tryCheckout(clientA, "a")
+		if st != http.StatusCreated && (st != http.StatusConflict || msg != "insufficient_stock") {
+			t.Errorf("unexpected checkout A response: %d %s", st, msg)
+		}
 		if st == http.StatusCreated {
 			okCount.Add(1)
 		} else {
@@ -206,7 +248,10 @@ func TestConcurrentCheckoutStockRace(t *testing.T) {
 	}()
 	go func() {
 		defer wg.Done()
-		st, _ := tryCheckout(clientB, "b")
+		st, msg := tryCheckout(clientB, "b")
+		if st != http.StatusCreated && (st != http.StatusConflict || msg != "insufficient_stock") {
+			t.Errorf("unexpected checkout B response: %d %s", st, msg)
+		}
 		if st == http.StatusCreated {
 			okCount.Add(1)
 		} else {
@@ -214,6 +259,9 @@ func TestConcurrentCheckoutStockRace(t *testing.T) {
 		}
 	}()
 	wg.Wait()
+	if got := stock(); got != 0 {
+		t.Fatalf("last unit was not reserved exactly once, available=%v", got)
+	}
 
 	if okCount.Load() != 1 {
 		t.Fatalf("expected exactly 1 successful checkout, got %d (failures=%d)", okCount.Load(), failCount.Load())

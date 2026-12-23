@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BranchCard, OrgItem, SupplierOrder } from '@/shared/lib/commerce'
 import { RepPage } from './RepPage'
 import { SupplierHomePage } from './SupplierHomePage'
+import { SupplierClientOrdersPage } from './SupplierClientOrdersPage'
+import { fulfillmentLines } from './shop-helpers'
 import { SupplierOrdersPage } from './SupplierOrdersPage'
 import { SupplierProductsPage } from './SupplierProductsPage'
 
@@ -46,6 +48,7 @@ function renderPage(path = '/', role = 'supplier') {
         <Routes>
           <Route path="/" element={role === 'supplier' ? <SupplierHomePage /> : <RepPage />} />
           <Route path="/supplier/orders" element={<SupplierOrdersPage />} />
+          <Route path="/supplier/client-orders" element={<SupplierClientOrdersPage />} />
           <Route path="/supplier/products" element={<SupplierProductsPage />} />
           <Route path="/rep" element={<RepPage />} />
         </Routes>
@@ -204,6 +207,69 @@ describe('Supplier workspace', () => {
 })
 
 describe('Representative workspace', () => {
+  it('lets the supplier assign a delivery only to an active representative', async () => {
+    mocks.api.mockImplementation(async (path: string) => {
+      if (path === '/v1/organizations/mine') return { items: [supplier] }
+      if (path === '/v1/commerce/shop/supplier/orders?organization_id=supplier') return { items: [{
+        id: 'order', status: 'picking', created_at: '2026-01-01', total_minor: 1200, items: [],
+      }] }
+      if (path === '/v1/organizations/supplier/representatives') return { items: [
+        { id: 'profile1', user_id: 'user1', display_name: 'Ирина', active: true },
+        { id: 'profile2', user_id: 'user2', display_name: 'Анна', active: false },
+      ] }
+      if (path === '/v1/commerce/shop/supplier/orders/order/transition') return { status: 'in_delivery' }
+      throw new Error(`Unexpected request: ${path}`)
+    })
+    renderPage('/supplier/client-orders')
+    await screen.findByRole('option', { name: 'Ирина' })
+    expect(screen.queryByRole('option', { name: 'Анна' })).not.toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Кто доставит заказ'), { target: { value: 'user1' } })
+    fireEvent.click(screen.getByRole('button', { name: 'В доставку' }))
+    await waitFor(() => expect(mocks.api).toHaveBeenCalledWith('/v1/commerce/shop/supplier/orders/order/transition', {
+      method: 'POST', token: 'token', body: { status: 'in_delivery', rep_user_id: 'user1' },
+    }))
+  })
+
+  it('keeps zero-delivered lines in a partial handover and limits payment to the goods delivered', async () => {
+    const delivery = {
+      id: 'order', order_number: 'SX-003', status: 'in_delivery', total_minor: 40000,
+      items: [{ product_id: 'a', product_name: 'Маска', qty: 3, price_minor: 10000 },
+        { product_id: 'b', product_name: 'Шампунь', qty: 1, price_minor: 10000 }],
+    }
+    mocks.api.mockImplementation(async (path: string) => {
+      if (path === '/v1/organizations/mine') return { items: [{ ...supplier, roles: ['rep'] }] }
+      if (path.startsWith('/v1/me/representative?')) return { organization_id: 'supplier', salon_branch_ids: [] }
+      if (path === '/v1/commerce/rep/deliveries?organization_id=supplier') return { items: [delivery] }
+      if (path === '/v1/commerce/rep/deliveries/order/complete') return { ...delivery, status: 'delivered' }
+      if (path === '/v1/organizations/supplier/routes' || path === '/v1/organizations/supplier/tasks') return { items: [] }
+      throw new Error(`Unexpected request: ${path}`)
+    })
+    renderPage('/rep')
+    fireEvent.click(await screen.findByRole('button', { name: /SX-003/ }))
+    fireEvent.click(screen.getByLabelText('Передать часть заказа'))
+    const inputA = screen.getByLabelText('Передано — Маска')
+    const inputB = screen.getByLabelText('Передано — Шампунь')
+    const submit = screen.getByRole('button', { name: 'Подтвердить доставку' })
+    fireEvent.change(inputB, { target: { value: '0' } })
+    for (const bad of ['0', '3.001', '-1', '1.0001', '']) {
+      fireEvent.change(inputA, { target: { value: bad } })
+      expect(submit).toBeDisabled()
+    }
+    fireEvent.change(inputA, { target: { value: '1,5' } })
+    fireEvent.click(screen.getByLabelText('Оплата получена'))
+    fireEvent.change(screen.getByLabelText('Получено, ₽'), { target: { value: '150,01' } })
+    expect(submit).toBeDisabled()
+    fireEvent.change(screen.getByLabelText('Получено, ₽'), { target: { value: '100' } })
+    expect(screen.getByText(/Осталось получить/)).toBeVisible()
+    fireEvent.click(submit)
+    await waitFor(() => expect(mocks.api).toHaveBeenCalledWith('/v1/commerce/rep/deliveries/order/complete', {
+      token: 'token', body: { items: [{ product_id: 'a', qty_delivered: 1.5 }, { product_id: 'b', qty_delivered: 0 }],
+        note: '', amount_collected_minor: 10000, payment_received: true },
+    }))
+    expect(fulfillmentLines([{ qty: 3, qty_delivered: 1.5 }, { qty: 1, qty_delivered: 0 }]).map(line => line.actual)).toEqual([1.5, 0])
+    expect(fulfillmentLines([{ qty: 3, qty_delivered: 0 }])[0].actual).toBe(3)
+  })
+
   it('uses the rep supplier, opens salon and task details, and completes a paid delivery in context', async () => {
     const repSupplier = { ...supplier, organization: { ...supplier.organization, id: 'assigned-supplier' }, roles: ['rep'] }
     let task = { id: 'task', title: 'Визит к партнёру', branch_id: salon.id, status: 'open', description: 'Сверить список материалов' }

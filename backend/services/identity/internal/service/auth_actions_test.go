@@ -12,6 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/zlobin/zlobin-beauty/backend/services/identity/internal/domain"
 	"github.com/zlobin/zlobin-beauty/backend/services/identity/internal/store"
 	"github.com/zlobin/zlobin-beauty/backend/shared/apperr"
@@ -29,10 +32,30 @@ func identityTestService(t *testing.T) (*Service, *mailer.Mock) {
 	if dsn == "" {
 		t.Skip("IDENTITY_DATABASE_URL / DATABASE_URL not set; skip auth action integration")
 	}
-	ctx := context.Background()
-	pool, err := db.Connect(ctx, dsn)
+	// Reset and verification attempts are counted by IP across accounts.
+	// Keep the real limits, with fresh tables for each independent scenario.
+	ctx := t.Context()
+	admin, err := db.Connect(ctx, dsn)
 	if err != nil {
 		t.Fatalf("connect: %v", err)
+	}
+	t.Cleanup(admin.Close)
+	schema := pgx.Identifier{"auth_actions_" + strings.ReplaceAll(uuid.NewString(), "-", "")}.Sanitize()
+	if _, err := admin.Exec(ctx, "CREATE SCHEMA "+schema); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		cleanup, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if _, err := admin.Exec(cleanup, "DROP SCHEMA "+schema+" CASCADE"); err != nil {
+			t.Error(err)
+		}
+	})
+	cfg := admin.Config()
+	cfg.ConnConfig.RuntimeParams["search_path"] = schema
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
 

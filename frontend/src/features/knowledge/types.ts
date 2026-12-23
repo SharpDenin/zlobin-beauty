@@ -1,5 +1,8 @@
+import type { ProductSheet } from './palette'
+
 export type KnowledgeArticle = {
   id: string
+  product_sheet?: ProductSheet
   title: string
   category: string
   content?: string | Record<string, unknown>
@@ -97,6 +100,7 @@ export function knowledgeApiQuery(f: KnowledgeFilters, extra?: { limit?: number;
 }
 
 export type KnowledgeListResponse = {
+  scanned?: number
   items: KnowledgeArticle[]
   total: number
   limit: number

@@ -1,6 +1,7 @@
 package service
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -23,9 +24,14 @@ func TestResolveSpecializationsCatalog(t *testing.T) {
 	}
 }
 
-func TestResolveSpecializationsRejectsUnknownOnTypeChange(t *testing.T) {
+func TestResolveSpecializationsValidatesCustomTagsOnTypeChange(t *testing.T) {
 	existing := &domain.MasterProfile{Specializations: []string{"колористика"}}
-	_, err := resolveSpecializations([]string{"колористика"}, []string{"colorist"}, existing, true)
+	valid := strings.Repeat("я", maxCustomSpecializationLen)
+	out, err := resolveSpecializations([]string{"колористика", valid}, []string{"colorist"}, existing, true)
+	if err != nil || len(out) != 2 || out[0] != "колористика" || out[1] != valid {
+		t.Fatalf("valid custom tags on profession change: %+v, %v", out, err)
+	}
+	_, err = resolveSpecializations([]string{valid + "я"}, []string{"colorist"}, existing, true)
 	if err == nil {
 		t.Fatal("expected validation error")
 	}

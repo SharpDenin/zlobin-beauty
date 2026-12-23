@@ -169,12 +169,7 @@ export function buildKnowledgeCategoryTree(facets: Array<{ value: string; count:
   type Bucket = { name: string; path: string; direct: number; kids: Map<string, Bucket> }
   const root = new Map<string, Bucket>()
   for (const facet of facets) {
-    if (!facet.value.includes(' / ')) {
-      if (!legacyKnowledgeCategories.has(facet.value)) {
-        root.set(facet.value, { name: facet.value, path: facet.value, direct: facet.count, kids: new Map() })
-      }
-      continue
-    }
+    if (legacyKnowledgeCategories.has(facet.value)) continue
     const parts = facet.value.split(' / ').map((part) => part.trim()).filter(Boolean)
     let level = root
     let path = ''
@@ -208,6 +203,23 @@ export function knowledgeEmptyTitle(professional: boolean, filtered: boolean) {
   if (filtered) return 'Ничего не найдено'
   if (professional) return 'Материалы не найдены.'
   return 'В базе знаний пока нет материалов для домашнего ухода.'
+}
+
+export async function loadLinkedProducts<T extends { id: string }>(
+  ids: readonly string[],
+  load: (id: string) => Promise<T | null>,
+  signal: AbortSignal,
+): Promise<T[]> {
+  const found: T[] = []
+  const batchSize = 4
+  for (let i = 0; i < ids.length; i += batchSize) {
+    signal.throwIfAborted()
+    const batch = await Promise.all(ids.slice(i, i + batchSize).map(load))
+    for (const product of batch) {
+      if (product !== null) found.push(product)
+    }
+  }
+  return found
 }
 
 export function clientVisibleProducts<T extends { audience?: string }>(items: T[], professional: boolean): T[] {

@@ -1,6 +1,7 @@
 import { Link, useSearchParams } from 'react-router-dom'
 import { useEffect, useMemo, useState } from 'react'
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type InfiniteData } from '@tanstack/react-query'
+import { DyePalette } from '@/features/knowledge/DyePalette'
 import { apiRequest } from '@/shared/api/client'
 import { hasMasterAccess, hasSalonAdmin, hasSupplierAccess, useAuth } from '@/features/auth/AuthProvider'
 import { CatalogTreeAccordion } from '@/features/knowledge/CatalogTree'
@@ -41,7 +42,7 @@ export function KnowledgeListPage() {
   const { accessToken, user } = useAuth()
   const isSupplier = hasSupplierAccess(user) && !hasMasterAccess(user)
   if (isSupplier) return <SupplierKnowledgeHome />
-  const professional = hasMasterAccess(user) || hasSalonAdmin(user)
+  const professional = hasMasterAccess(user) || hasSalonAdmin(user) || Boolean(user?.roles.includes('supplier_rep'))
   return <KnowledgeHub token={accessToken} professional={professional} />
 }
 
@@ -67,10 +68,11 @@ function KnowledgeHub({ token, professional }: { token: string | null; professio
   }, [search, filters, setParams])
 
   function setFilters(next: KnowledgeFilters) {
+    setSearch(next.q)
     setParams(filtersToSearch(next), { replace: false })
   }
   function patch(partial: Partial<KnowledgeFilters>) {
-    setFilters({ ...filters, ...partial })
+    setFilters({ ...filters, q: search.trim(), ...partial })
   }
 
   const facets = useQuery({
@@ -105,12 +107,14 @@ function KnowledgeHub({ token, professional }: { token: string | null; professio
     })
   }, [productSearch.data])
 
-  const list = useQuery({
-    queryKey: ['knowledge', filters, 0],
-    queryFn: () =>
-      apiRequest<KnowledgeListResponse>(`/v1/knowledge${knowledgeApiQuery(filters, { limit: PAGE_SIZE, offset: 0 })}`, { token }),
+  const list = useInfiniteQuery({
+    queryKey: ['knowledge', 'list', filters],
+    initialPageParam: 0,
+    queryFn: ({ pageParam, signal }) =>
+      apiRequest<KnowledgeListResponse>(`/v1/knowledge${knowledgeApiQuery(filters, { limit: PAGE_SIZE, offset: pageParam })}`, { token, signal }),
+    getNextPageParam: (page) => page.items.length && page.offset + page.items.length < page.total
+      ? page.offset + page.items.length : undefined,
     enabled: Boolean(token),
-    placeholderData: keepPreviousData,
   })
 
   const recommended = useQuery({
@@ -132,13 +136,6 @@ function KnowledgeHub({ token, professional }: { token: string | null; professio
     enabled: Boolean(token && browseHome),
   })
 
-  const [extra, setExtra] = useState<KnowledgeArticle[]>([])
-  const [offset, setOffset] = useState(PAGE_SIZE)
-  useEffect(() => {
-    setExtra([])
-    setOffset(PAGE_SIZE)
-  }, [filters])
-
   const fav = useMutation({
     mutationFn: async (a: KnowledgeArticle) => {
       if (a.favorite) {
@@ -150,22 +147,23 @@ function KnowledgeHub({ token, professional }: { token: string | null; professio
     onMutate: async (a) => {
       await qc.cancelQueries({ queryKey: ['knowledge'] })
       const patchFav = (art: KnowledgeArticle) => (art.id === a.id ? { ...art, favorite: !art.favorite } : art)
-      qc.setQueriesData({ queryKey: ['knowledge'] }, (old: unknown) => {
-        if (!old || typeof old !== 'object' || !('items' in old)) return old
-        const data = old as KnowledgeListResponse
-        return { ...data, items: data.items.map(patchFav) }
+      qc.setQueriesData<InfiniteData<KnowledgeListResponse>>({ queryKey: ['knowledge', 'list'] }, (old) => {
+        if (!old) return old
+        return { ...old, pages: old.pages.map((page) => ({ ...page, items: page.items.map(patchFav) })) }
       })
     },
     onError: () => { void qc.invalidateQueries({ queryKey: ['knowledge'] }) },
     onSettled: () => {
       void qc.invalidateQueries({ queryKey: ['knowledge'] })
       void qc.invalidateQueries({ queryKey: ['knowledge-fav-sec'] })
+      void qc.invalidateQueries({ queryKey: ['knowledge-palette'] })
+      void qc.invalidateQueries({ queryKey: ['knowledge-recommended'] })
+      void qc.invalidateQueries({ queryKey: ['knowledge-new-sec'] })
     },
   })
 
-  const items = [...(list.data?.items ?? []), ...extra]
-  const total = list.data?.total ?? 0
-  const hasMore = items.length < total
+  const items = list.data?.pages.flatMap((page) => page.items) ?? []
+  const total = list.data?.pages[0]?.total ?? 0
 
   const cats = facets.data?.categories ?? []
   const brands = facets.data?.brands ?? []
@@ -199,15 +197,6 @@ function KnowledgeHub({ token, professional }: { token: string | null; professio
     activeChips.push({ key: `pc-${c}`, label: name, clear: () => patch({ product_category_id: filters.product_category_id.filter((x) => x !== c) }) })
   }
 
-  async function loadMore() {
-    const res = await apiRequest<KnowledgeListResponse>(
-      `/v1/knowledge${knowledgeApiQuery(filters, { limit: PAGE_SIZE, offset })}`,
-      { token },
-    )
-    setExtra((prev) => [...prev, ...(res.items ?? [])])
-    setOffset((n) => n + PAGE_SIZE)
-  }
-
   const quickChips: Array<{ id: string; label: string; active: boolean; tone?: string; onClick: () => void }> = [
     { id: 'fav', label: 'Избранное', active: filters.favorites, onClick: () => patch({ favorites: !filters.favorites, sort: '' }) },
     { id: 'new', label: 'Новое', active: filters.sort === 'new', onClick: () => patch({ sort: filters.sort === 'new' ? '' : 'new', favorites: false }) },
@@ -228,45 +217,38 @@ function KnowledgeHub({ token, professional }: { token: string | null; professio
 
   return (
     <main className="page stack kb-hub">
-      <section className="kb-hero card stack">
-        <p className="eyebrow">Salon-X</p>
+      <section className="kb-hero kb-search-compact card stack">
         <h1>Справочник</h1>
-        <p className="muted">
-          {professional
-            ? 'Материалы для салона и домашнего ухода: технологии, инструкции и рекомендации поставщиков.'
-            : 'Рекомендации по домашнему уходу и косметика, которую можно использовать дома.'}
-        </p>
+        {!professional && <p className="muted">Рекомендации по домашнему уходу и косметика, которую можно использовать дома.</p>}
         <div className="kb-search-bar">
           <SearchField
             id="kb-search"
             data-testid="kb-search"
-            label="Поиск по названию"
+            aria-label="Поиск по названию, бренду или номеру оттенка"
             value={search}
             onChange={setSearch}
-            placeholder="Поиск по базе знаний"
+            placeholder={professional ? 'Название, бренд или тон' : 'Название или бренд'}
             clearable
             loading={list.isLoading && Boolean(filters.q)}
             onClear={() => { setSearch(''); patch({ q: '' }) }}
           />
-          <div className="kb-search-meta">
-            <p className="kb-result-count" aria-live="polite">
+          <div className="kb-palette-fields">
+            <select aria-label="Бренд" value={filters.brand.length === 1 ? filters.brand[0] : ''}
+              onChange={(e) => patch({ brand: e.target.value ? [e.target.value] : [] })}>
+              <option value="">{filters.brand.length > 1 ? 'Бренды · ' + filters.brand.length : 'Все бренды'}</option>
+              {brands.map((b) => <option key={b.value} value={b.value}>{b.label}</option>)}
+            </select>
+            <button className="btn btn-secondary" type="button" onClick={() => setDrawer(true)}>
+              Фильтры{activeChips.length > 0 ? ' · ' + activeChips.length : ''}
+            </button>
+          </div>
+          {filtersActive(filters) && <p className="kb-result-count" aria-live="polite">
               {!list.isLoading && filters.q
                 ? `Найдено: ${total}`
                 : !list.isLoading
                   ? `${total} материалов`
                   : 'Поиск…'}
-            </p>
-            <button className="btn btn-secondary" type="button" onClick={() => setDrawer(true)}>
-              Фильтры{filtersActive(filters) ? ' · выбраны' : ''}
-            </button>
-          </div>
-        </div>
-        <div className="chip-row kb-quick-chips">
-          {quickChips.map((c) => (
-            <button key={c.id} type="button" className={`chip ${c.tone ?? ''} ${c.active ? 'active' : ''}`} onClick={c.onClick}>
-              {c.label}
-            </button>
-          ))}
+            </p>}
         </div>
         {activeChips.length > 0 && (
           <div className="row kb-active-filters">
@@ -282,6 +264,13 @@ function KnowledgeHub({ token, professional }: { token: string | null; professio
 
       <Drawer open={drawer} onClose={() => setDrawer(false)} title="Фильтры" label="Фильтры базы знаний">
           <div className="stack kb-filter-panel">
+          <div className="chip-row wrap">
+            {quickChips.map((c) => (
+              <button key={c.id} type="button" className={`chip ${c.tone ?? ''} ${c.active ? 'active' : ''}`} onClick={c.onClick}>
+                {c.label}
+              </button>
+            ))}
+          </div>
           <SearchableMultiSelect
             id="kb-f-supplier"
             label="Поставщик"
@@ -370,33 +359,16 @@ function KnowledgeHub({ token, professional }: { token: string | null; professio
       )}
       {list.isError && <ErrorBanner error={list.error} fallbackTitle="Не удалось загрузить базу знаний" />}
 
-      {brands.length > 0 && (browseHome || epicaSelected) && (
-        <section className="stack kb-section">
-          <h2>Бренды</h2>
-          <div className="kb-brand-row">
-            {brands.map((brand) => (
-              <button
-                key={brand.value}
-                type="button"
-                className={`card kb-brand-card ${filters.brand.includes(brand.value) ? 'selected' : ''}`}
-                onClick={() => patch({ brand: filters.brand.includes(brand.value) ? [] : [brand.value], category: [] })}
-              >
-                <strong>{brand.label}</strong>
-                <span className="muted">{brand.count} материалов</span>
-              </button>
-            ))}
-          </div>
-        </section>
-      )}
+      {facets.isError && <ErrorBanner error={facets.error} fallbackTitle="Не удалось загрузить фильтры" />}
+      {professional && <DyePalette key={params.toString()} filters={filters} token={token} />}
 
-      {catalogTree.length > 0 && (browseHome || epicaSelected || filters.category.length > 0) && (
+      {catalogTree.length > 0 && (
         <CatalogTreeAccordion
           nodes={catalogTree}
           selected={selectedCategory}
           onClear={() => patch({ category: [] })}
           onSelect={(path) => patch({
             category: selectedCategory === path ? [] : [path],
-            brand: epicaSelected || !browseHome ? filters.brand : ['EPICA Professional'],
           })}
         />
       )}
@@ -476,8 +448,8 @@ function KnowledgeHub({ token, professional }: { token: string | null; professio
             <KnowledgeCard key={a.id} article={a} token={token} showAudience={professional} onFavorite={(x) => fav.mutate(x)} favoritePending={fav.isPending} />
           ))}
         </div>
-        {hasMore && (
-          <button className="btn btn-secondary" type="button" onClick={() => void loadMore()}>Показать ещё</button>
+        {list.hasNextPage && (
+          <button className="btn btn-secondary" type="button" disabled={list.isFetchingNextPage} onClick={() => void list.fetchNextPage()}>Показать ещё</button>
         )}
       </section>
     </main>
@@ -489,7 +461,6 @@ function SupplierKnowledgeHome() {
   const [params, setParams] = useSearchParams()
   const qParam = params.get('q') ?? ''
   const [search, setSearch] = useState(qParam)
-  const [extra, setExtra] = useState<KnowledgeArticle[]>([])
 
   useEffect(() => { setSearch(qParam) }, [qParam])
   useEffect(() => {
@@ -504,22 +475,20 @@ function SupplierKnowledgeHome() {
     return () => window.clearTimeout(t)
   }, [search, qParam, params, setParams])
 
-  useEffect(() => {
-    setExtra([])
-  }, [qParam])
-
-  const mine = useQuery({
+  const mine = useInfiniteQuery({
     queryKey: ['knowledge-mine', qParam],
-    queryFn: () => {
-      const qs = new URLSearchParams({ limit: '50' })
+    initialPageParam: 0,
+    queryFn: ({ pageParam, signal }) => {
+      const qs = new URLSearchParams({ limit: '50', offset: String(pageParam) })
       if (qParam.trim()) qs.set('q', qParam.trim())
-      return apiRequest<KnowledgeListResponse>(`/v1/me/knowledge?${qs}`, { token: accessToken })
+      return apiRequest<KnowledgeListResponse>(`/v1/me/knowledge?${qs}`, { token: accessToken, signal })
     },
+    getNextPageParam: (page) => page.items.length && page.offset + page.items.length < page.total
+      ? page.offset + page.items.length : undefined,
     enabled: Boolean(accessToken),
-    placeholderData: keepPreviousData,
   })
-  const items = [...(mine.data?.items ?? []), ...extra]
-  const total = mine.data?.total ?? items.length
+  const items = mine.data?.pages.flatMap((page) => page.items) ?? []
+  const total = mine.data?.pages[0]?.total ?? items.length
 
   return (
     <main className="page stack">
@@ -579,16 +548,12 @@ function SupplierKnowledgeHome() {
           />
         ))}
       </div>
-      {items.length < total && (
+      {mine.hasNextPage && (
         <button
           className="btn btn-secondary"
           type="button"
-          onClick={() => {
-            const qs = new URLSearchParams({ limit: '50', offset: String(items.length) })
-            if (qParam.trim()) qs.set('q', qParam.trim())
-            void apiRequest<KnowledgeListResponse>(`/v1/me/knowledge?${qs}`, { token: accessToken })
-              .then((res) => setExtra((prev) => [...prev, ...(res.items ?? [])]))
-          }}
+          disabled={mine.isFetchingNextPage}
+          onClick={() => void mine.fetchNextPage()}
         >
           Показать ещё
         </button>

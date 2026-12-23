@@ -59,6 +59,7 @@ type KnowledgeListQuery struct {
 	FavoritesOnly      bool
 	PublishedOnly      bool
 	HomeCareOnly       bool
+	PaletteOnly        bool
 	Status             string
 	AudienceKind       string
 	Sort               string
@@ -217,14 +218,19 @@ func (s *Service) ListKnowledge(ctx context.Context, q KnowledgeListQuery) (Know
 	if limit <= 0 {
 		limit = knowledgeListLimit
 	}
-	if limit > knowledgeListMax {
-		limit = knowledgeListMax
+	maxLimit := knowledgeListMax
+	if q.PaletteOnly {
+		maxLimit = knowledgeRankFetchLimit
+	}
+	if limit > maxLimit {
+		limit = maxLimit
 	}
 	offset := q.Offset
 	if offset < 0 {
 		offset = 0
 	}
 	f := store.KnowledgeListFilter{
+		PaletteOnly:        q.PaletteOnly,
 		Categories:         q.Categories,
 		Brands:             q.Brands,
 		Query:              q.Query,
@@ -240,6 +246,11 @@ func (s *Service) ListKnowledge(ctx context.Context, q KnowledgeListQuery) (Know
 		Sort:               q.Sort,
 		Limit:              limit,
 		Offset:             offset,
+	}
+	if q.PublishedOnly && !q.HomeCareOnly && (len(q.ProductIDs) > 0 || len(q.ProductCategoryIDs) > 0) {
+		if err := s.expandProductFilters(ctx, &f); err != nil {
+			return empty, err
+		}
 	}
 	fetchAll := shouldRankKnowledge(q) || q.HomeCareOnly || strings.TrimSpace(q.AudienceKind) != ""
 	if fetchAll {

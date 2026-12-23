@@ -78,6 +78,20 @@ afterEach(() => {
 })
 
 describe('KnowledgeListPage search', () => {
+  it('does not inject an unrelated brand when choosing a category during search', async () => {
+    renderHub()
+    fireEvent.change(await screen.findByTestId('kb-search'), { target: { value: 'Otium' } })
+    const catalog = await screen.findByTestId('kb-catalog-tree')
+    fireEvent.click(catalog.querySelector('button')!)
+    await waitFor(() => {
+      expect(mockedRequest.mock.calls.some(([path]) => {
+        const url = new URL(path, 'http://x')
+        return url.pathname === '/v1/knowledge' && !url.searchParams.has('brand') &&
+          url.searchParams.get('category') === 'Уход за волосами' && url.searchParams.get('q') === 'Otium'
+      })).toBe(true)
+    })
+  })
+
   it('debounces title search into the URL and shows a result count', async () => {
     renderHub('/knowledge')
     const input = await screen.findByTestId('kb-search')

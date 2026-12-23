@@ -79,6 +79,33 @@ func knowledgeListDTO(a domain.KnowledgeArticle) map[string]any {
 	return dto
 }
 
+// Keep the mobile palette small. Only the manufacturer's sheet metadata is needed here.
+func paletteDTO(a domain.KnowledgeArticle) map[string]any {
+	var doc struct {
+		Content []struct {
+			Type  string `json:"type"`
+			Attrs struct {
+				Series    string `json:"series"`
+				ShadeCode string `json:"shadeCode"`
+				ShadeName string `json:"shadeName"`
+				SKU       string `json:"sku"`
+			} `json:"attrs"`
+		} `json:"content"`
+	}
+	if json.Unmarshal([]byte(a.Content), &doc) == nil {
+		for _, node := range doc.Content {
+			if node.Type == "productSheet" && node.Attrs.ShadeCode != "" {
+				return map[string]any{
+					"id": a.ID, "title": a.Title, "brand": a.Brand, "category": a.Category,
+					"author_org_id": a.AuthorOrgID, "author_name": a.AuthorName,
+					"cover_media_id": a.CoverMediaID, "product_sheet": node.Attrs,
+				}
+			}
+		}
+	}
+	return nil
+}
+
 func knowledgeRecommendationDTO(a domain.KnowledgeArticle, context string) map[string]any {
 	var productID any
 	if a.ProductID != nil {
@@ -162,6 +189,7 @@ func (a *API) listKnowledge(w http.ResponseWriter, r *http.Request) {
 	}
 	q.PublishedOnly = true
 	q.HomeCareOnly = knowledgeHomeCareOnly(r)
+	q.PaletteOnly = r.URL.Query().Get("palette") == "1"
 	if claims, ok := httpx.ClaimsFrom(r.Context()); ok {
 		q.ViewerID = &claims.UserID
 	}
@@ -172,9 +200,15 @@ func (a *API) listKnowledge(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]map[string]any, 0, len(res.Items))
 	for _, item := range res.Items {
+		if q.PaletteOnly {
+			if dto := paletteDTO(item); dto != nil {
+				out = append(out, dto)
+			}
+			continue
+		}
 		out = append(out, knowledgeListDTO(item))
 	}
-	httpx.JSON(w, http.StatusOK, map[string]any{"items": out, "total": res.Total, "limit": res.Limit, "offset": res.Offset})
+	httpx.JSON(w, http.StatusOK, map[string]any{"items": out, "total": res.Total, "limit": res.Limit, "offset": res.Offset, "scanned": len(res.Items)})
 }
 
 func (a *API) listMyKnowledge(w http.ResponseWriter, r *http.Request) {
@@ -395,12 +429,9 @@ func parseKnowledgeListQuery(r *http.Request) (service.KnowledgeListQuery, error
 		Query: values.Get("q"),
 		Sort:  values.Get("sort"),
 	}
-	if cats := collectQueryValues(values["category"]); len(cats) > 0 {
-		q.Categories = cats
-	}
-	if brands := collectQueryValues(values["brand"]); len(brands) > 0 {
-		q.Brands = brands
-	}
+	// Facet values may contain commas. The UI sends one repeated parameter per value.
+	q.Categories = values["category"]
+	q.Brands = values["brand"]
 	suppliers, err := parseRepeatUUIDs(values, "supplier", "supplier_id")
 	if err != nil {
 		return q, apperr.Validation("invalid supplier")

@@ -49,6 +49,9 @@ export function KnowledgeRecommendations({
           {emptyRecommendationMessage(query.data.empty_reason, emptyKind)}
         </p>
       )}
+      {emptyKind === 'service' && (
+        <Link className="btn btn-ghost btn-compact" to="/knowledge">Открыть справочник</Link>
+      )}
       {query.data && query.data.items.length > 0 && (
         <div className="list">
           {query.data.items.map((it) => (

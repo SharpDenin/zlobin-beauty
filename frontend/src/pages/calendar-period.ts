@@ -11,11 +11,6 @@ function civilDate(ymd: string) {
   return new Date(`${ymd}T12:00:00Z`)
 }
 
-export function calendarWeekStart(ymd: string) {
-  const weekday = civilDate(ymd).getUTCDay()
-  return addDaysYmd(ymd, -((weekday + 6) % 7))
-}
-
 export function shiftCalendarDate(anchor: Date, timezone: string, view: CalendarViewId, delta: number): Date {
   const ymd = ymdInTimezone(anchor, timezone)
   if (view === 'dayGridMonth') {
@@ -35,6 +30,5 @@ export function formatCalendarPeriod(ymd: string, view: CalendarViewId) {
     : { day: 'numeric', month: 'short' }
   const formatter = new Intl.DateTimeFormat('ru-RU', { ...options, timeZone: 'UTC' })
   if (view === 'timeGridDay' || view === 'dayGridMonth') return formatter.format(civilDate(ymd))
-  const start = calendarWeekStart(ymd)
-  return formatter.formatRange(civilDate(start), civilDate(addDaysYmd(start, 6)))
+  return formatter.formatRange(civilDate(ymd), civilDate(addDaysYmd(ymd, 6)))
 }

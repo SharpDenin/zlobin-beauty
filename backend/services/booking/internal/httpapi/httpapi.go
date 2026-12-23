@@ -71,6 +71,7 @@ func (a *API) Routes(mux *http.ServeMux, jwtSecret string) {
 	mux.Handle("GET /v1/appointments/{id}/scheme", auth(http.HandlerFunc(a.getScheme)))
 	mux.Handle("GET /v1/appointments/{id}/scheme-template", auth(http.HandlerFunc(a.getSchemeTemplate)))
 	mux.Handle("GET /v1/planner/blocks", auth(http.HandlerFunc(a.listPlannerBlocks)))
+	mux.Handle("GET /v1/planner/titles", auth(http.HandlerFunc(a.plannerTitles)))
 	mux.Handle("POST /v1/planner/blocks", auth(http.HandlerFunc(a.createPlannerBlock)))
 	mux.Handle("PATCH /v1/planner/blocks/{id}", auth(http.HandlerFunc(a.movePlannerBlock)))
 	mux.Handle("DELETE /v1/planner/blocks/{id}", auth(http.HandlerFunc(a.deletePlannerBlock)))
@@ -149,12 +150,12 @@ func (a *API) internalBranchClose(w http.ResponseWriter, r *http.Request) {
 		unlink = append(unlink, id.String())
 	}
 	httpx.JSON(w, http.StatusOK, map[string]any{
-		"cancelled_count":          out.CancelledCount,
-		"private_master_user_ids":  priv,
-		"unlink_master_user_ids":   unlink,
-		"chairs_deactivated":       out.ChairsDeactivated,
-		"intervals_cleared":        out.IntervalsCleared,
-		"occurrences_cancelled":    out.OccurrencesCancelled,
+		"cancelled_count":         out.CancelledCount,
+		"private_master_user_ids": priv,
+		"unlink_master_user_ids":  unlink,
+		"chairs_deactivated":      out.ChairsDeactivated,
+		"intervals_cleared":       out.IntervalsCleared,
+		"occurrences_cancelled":   out.OccurrencesCancelled,
 	})
 }
 
@@ -546,16 +547,16 @@ func parseInt(dst *int, s string) (int, error) {
 func (a *API) create(w http.ResponseWriter, r *http.Request) {
 	claims, _ := httpx.ClaimsFrom(r.Context())
 	var req struct {
-		MasterID      string    `json:"master_id"`
-		ServiceID     string    `json:"service_id"`
-		StartsAt      time.Time `json:"starts_at"`
-		OccurrenceID  string    `json:"occurrence_id"`
-		DistrictID    string    `json:"district_id"`
-		ClientUserID  string    `json:"client_user_id"`
-		BookedForNote string    `json:"booked_for_note"`
-		BookedForOther bool     `json:"booked_for_other"`
-		Source        string    `json:"source"`
-		CompleteNow   bool      `json:"complete_now"`
+		MasterID       string    `json:"master_id"`
+		ServiceID      string    `json:"service_id"`
+		StartsAt       time.Time `json:"starts_at"`
+		OccurrenceID   string    `json:"occurrence_id"`
+		DistrictID     string    `json:"district_id"`
+		ClientUserID   string    `json:"client_user_id"`
+		BookedForNote  string    `json:"booked_for_note"`
+		BookedForOther bool      `json:"booked_for_other"`
+		Source         string    `json:"source"`
+		CompleteNow    bool      `json:"complete_now"`
 	}
 	if err := httpx.DecodeJSON(r, &req); err != nil {
 		httpx.WriteError(w, r, a.log, apperr.Validation("invalid json body"))
@@ -775,9 +776,9 @@ func (a *API) viewClientCard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.JSON(w, http.StatusOK, map[string]any{
-		"client_card_id":      cardID.String(),
-		"client_card_viewed":  true,
-		"appointment_id":      id.String(),
+		"client_card_id":     cardID.String(),
+		"client_card_viewed": true,
+		"appointment_id":     id.String(),
 	})
 }
 
@@ -1469,8 +1470,8 @@ func appointmentDTO(a domain.Appointment) map[string]any {
 		"work_mode_interval_id": uuidOrNil(a.WorkModeIntervalID), "chair_id": uuidOrNil(a.ChairID),
 		"onsite_city_id": uuidOrNil(a.OnsiteCityID), "onsite_district_id": uuidOrNil(a.OnsiteDistrictID),
 		"visit_group_id": uuidOrNil(a.VisitGroupID),
-		"source": a.Source, "booked_for_note": a.BookedForNote,
-		"created_at":     a.CreatedAt, "updated_at": a.UpdatedAt,
+		"source":         a.Source, "booked_for_note": a.BookedForNote,
+		"created_at": a.CreatedAt, "updated_at": a.UpdatedAt,
 	}
 }
 
@@ -1559,6 +1560,34 @@ func plannerDTO(b store.PlannerBlock) map[string]any {
 		"starts_at": b.StartsAt, "ends_at": b.EndsAt, "timezone": b.Timezone, "color": b.Color,
 		"organization_id": org,
 	}
+}
+
+func (a *API) plannerTitles(w http.ResponseWriter, r *http.Request) {
+	claims, _ := httpx.ClaimsFrom(r.Context())
+	var orgID *uuid.UUID
+	if raw := r.URL.Query().Get("organization_id"); raw != "" {
+		id, err := uuid.Parse(raw)
+		if err != nil || id == uuid.Nil {
+			httpx.WriteError(w, r, a.log, apperr.Validation("invalid organization_id"))
+			return
+		}
+		orgID = &id
+	}
+	var serviceMaster *uuid.UUID
+	if raw := r.URL.Query().Get("service_master_id"); raw != "" {
+		id, err := uuid.Parse(raw)
+		if err != nil || id == uuid.Nil {
+			httpx.WriteError(w, r, a.log, apperr.Validation("invalid service_master_id"))
+			return
+		}
+		serviceMaster = &id
+	}
+	items, err := a.svc.RecentPlannerTitles(r.Context(), claims.UserID, orgID, serviceMaster)
+	if err != nil {
+		httpx.WriteError(w, r, a.log, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
 func (a *API) listPlannerBlocks(w http.ResponseWriter, r *http.Request) {

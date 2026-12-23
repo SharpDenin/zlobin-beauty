@@ -7,6 +7,7 @@ import { formatMoney } from '@/shared/lib/money'
 import { appointmentStatusLabel } from '@/shared/lib/status'
 import { formatLocalInTimezone, isoToDatetimeLocal } from '@/shared/lib/time'
 import { ErrorBanner } from '@/shared/ui/ErrorBanner'
+import { CalendarClientSearch } from '@/pages/CalendarClientSearch'
 import { Modal } from '@/shared/ui/Modal'
 import { bookingStartIso, type BookingClient, type BookingMaster } from '@/pages/calendar-booking'
 
@@ -54,9 +55,10 @@ export function CalendarBookingDialog({
 }: Props) {
   const qc = useQueryClient()
   const [serviceId, setServiceId] = useState('')
+  const [serviceQuery, setServiceQuery] = useState('')
+  const [showServices, setShowServices] = useState(false)
   const [masterId, setMasterId] = useState(initialMasterUserId ?? (masters.length === 1 ? masters[0].userId : ''))
-  const [chosenClient, setChosenClient] = useState<string | null>(null)
-  const [clientSearch, setClientSearch] = useState('')
+  const [chosenClient, setChosenClient] = useState<BookingClient | null>()
   const [note, setNote] = useState('')
   const [start, setStart] = useState(initialStart)
   const retry = useRef<{ payload: string; key: string } | null>(null)
@@ -80,6 +82,23 @@ export function CalendarBookingDialog({
       && (!managed || service.organization_id === managed.organizationId))
   const service = services.find((item) => item.id === serviceId)
   const duration = service?.duration_minutes
+  const serviceHistory = useQuery({
+    queryKey: ['calendar-service-history', master?.userId, managed?.organizationId],
+    queryFn: () => {
+      const params = new URLSearchParams({ service_master_id: master!.userId })
+      if (managed) params.set('organization_id', managed.organizationId)
+      return apiRequest<{ items: string[] }>(`/v1/planner/titles?${params}`, { token })
+    },
+    enabled: Boolean(token && canBookMaster),
+    retry: false,
+  })
+  // Only rank the current bookable catalog. A historical title cannot bring
+  // back a removed service or change the service id, price or duration.
+  const recent = new Map((serviceHistory.data?.items ?? []).map((name, index) => [name.toLocaleLowerCase('ru'), index]))
+  const rank = (name: string) => recent.get(name.trim().toLocaleLowerCase('ru')) ?? Infinity
+  const serviceMatches = services.filter(item =>
+    item.name.toLocaleLowerCase('ru').includes(serviceQuery.trim().toLocaleLowerCase('ru')))
+    .sort((a, b) => rank(a.name) - rank(b.name))
 
   const fromList = clients.find((client) => clientCardId && (client.id === clientCardId || client.user_id === clientCardId))
   const card = useQuery({
@@ -92,15 +111,10 @@ export function CalendarBookingDialog({
   const initialClient = linkedClient?.user_id && (!managed || linkedClient.organization_id === managed.organizationId
     || (fromList && !linkedClient.organization_id))
     ? linkedClient : undefined
-  const availableClients = [...new Map([...clients, ...(initialClient ? [initialClient] : [])]
-    .filter((client) => client.user_id && client.user_id !== master?.userId
-      && (!managed || !client.organization_id || client.organization_id === managed.organizationId))
-    .map((client) => [client.user_id, client])).values()]
-  const clientId = chosenClient ?? initialClient?.user_id ?? ''
-  const selectedClient = availableClients.find((client) => client.user_id === clientId)
-  const clientNeedle = clientSearch.trim().toLocaleLowerCase('ru')
-  const shownClients = availableClients.filter((client) =>
-    client.user_id === selectedClient?.user_id || client.display_name.toLocaleLowerCase('ru').includes(clientNeedle))
+  const availableClients = clients.filter(client => !managed || !client.organization_id || client.organization_id === managed.organizationId)
+  const candidate = chosenClient === undefined ? initialClient : chosenClient
+  const selectedClient = candidate && candidate.user_id !== master?.userId ? candidate : undefined
+  const clientId = selectedClient?.user_id ?? ''
 
   const startsAt = bookingStartIso(start, timezone)
   const startsFuture = Boolean(startsAt && Date.parse(startsAt) > Date.now())
@@ -145,6 +159,7 @@ export function CalendarBookingDialog({
     onSuccess: () => {
       ambiguousWrite.current = null
       void qc.invalidateQueries({ queryKey: ['calendar-appointments'] })
+      void qc.invalidateQueries({ queryKey: ['calendar-service-history', master?.userId] })
       void qc.invalidateQueries({ queryKey: ['appointments'] })
       void qc.invalidateQueries({ queryKey: ['owner-start-appointments'] })
       void qc.invalidateQueries({ queryKey: ['slots'] })
@@ -181,7 +196,13 @@ export function CalendarBookingDialog({
             <div className="field">
               <label htmlFor="calendar-booking-master">Мастер *</label>
               <select id="calendar-booking-master" value={master?.userId ?? ''} required disabled={submit.isPending}
-                onChange={(event) => { setMasterId(event.target.value); setServiceId(''); submit.reset() }}>
+                onChange={(event) => {
+                  setMasterId(event.target.value)
+                  setServiceId('')
+                  setServiceQuery('')
+                  setShowServices(false)
+                  submit.reset()
+                }}>
                 <option value="">Выберите мастера</option>
                 {masters.map((item) => <option key={item.userId} value={item.userId}>{item.name}</option>)}
               </select>
@@ -197,33 +218,58 @@ export function CalendarBookingDialog({
               <button type="button" className="btn btn-secondary" onClick={retryClients}>Повторить загрузку клиентов</button>
             </div>
           ) : null}
-          {clientCardId && !clientsLoading && !card.isLoading && !initialClient && (
-            <p className="muted" role="status">Клиент из карточки недоступен для этой записи. Выберите клиента из списка.</p>
+          {clientCardId && !clientsLoading && !card.isLoading && !initialClient && !selectedClient && (
+            <p className="muted" role="status">Клиент из карточки недоступен для этой записи. Воспользуйтесь поиском.</p>
           )}
-          {availableClients.length > 1 && (
-            <div className="field">
-              <label htmlFor="calendar-booking-client-search">Поиск клиента</label>
-              <input id="calendar-booking-client-search" type="search" value={clientSearch}
-                onChange={(event) => setClientSearch(event.target.value)} />
-            </div>
-          )}
-          <div className="field">
-            <label htmlFor="calendar-booking-client">Клиент *</label>
-            <select id="calendar-booking-client" data-testid={manual ? 'manual-client' : undefined}
-              value={selectedClient?.user_id ?? ''} onChange={(event) => { setChosenClient(event.target.value); submit.reset() }}
-              disabled={submit.isPending || !shownClients.length} required>
-              <option value="">{clientsLoading || card.isLoading ? 'Загружаем клиентов…' : shownClients.length ? 'Выберите клиента' : 'Нет доступных клиентов'}</option>
-              {shownClients.map((client) => <option key={client.user_id} value={client.user_id}>{client.display_name}</option>)}
-            </select>
-          </div>
-          <div className="field">
+          <CalendarClientSearch
+            clients={availableClients} masterId={master?.userId} selected={selectedClient}
+            manual={manual} loading={clientsLoading || card.isLoading} disabled={submit.isPending}
+            onSelect={client => { setChosenClient(client); submit.reset() }}
+          />
+          <div className="field" onBlur={event => {
+            if (!event.currentTarget.contains(event.relatedTarget)) setShowServices(false)
+          }}>
             <label htmlFor="calendar-booking-service">Услуга *</label>
-            <select id="calendar-booking-service" data-testid={manual ? 'manual-service' : undefined} value={service?.id ?? ''}
-              onChange={(event) => { setServiceId(event.target.value); submit.reset() }}
-              disabled={submit.isPending || !services.length} required>
-              <option value="">{catalog.isLoading ? 'Загружаем услуги…' : 'Выберите услугу'}</option>
-              {services.map((service) => <option key={service.id} value={service.id}>{service.name}</option>)}
-            </select>
+            <div className="calendar-search-line">
+              <input id="calendar-booking-service" data-testid={manual ? 'manual-service' : undefined}
+                type="search" autoComplete="off" disabled={submit.isPending || !services.length} required
+                placeholder={catalog.isLoading ? 'Загружаем услуги…' : 'Название услуги'} value={service?.name ?? serviceQuery}
+                onFocus={event => {
+                  if (service) event.currentTarget.select()
+                  setShowServices(true)
+                }}
+                onClick={() => setShowServices(true)}
+                onChange={event => {
+                  setServiceId('')
+                  setServiceQuery(event.target.value)
+                  setShowServices(true)
+                  submit.reset()
+                }} />
+              <button type="button" className="btn btn-secondary btn-compact" aria-expanded={showServices}
+                aria-label="Показать услуги" disabled={submit.isPending || !services.length}
+                onMouseDown={event => event.preventDefault()} onClick={() => {
+                  if (serviceQuery) setServiceQuery('')
+                  setShowServices(!showServices || Boolean(serviceQuery))
+                }}>Все</button>
+            </div>
+            {showServices && (serviceMatches.length ? (
+              <div className="calendar-choice-list" role="group" aria-label="Доступные услуги">
+                {serviceMatches.map(item => (
+                  <button type="button" className="btn btn-ghost" key={item.id} disabled={submit.isPending}
+                    onMouseDown={event => event.preventDefault()} onClick={() => {
+                      setServiceId(item.id)
+                      setServiceQuery('')
+                      setShowServices(false)
+                      submit.reset()
+                    }}>
+                    <span>{item.name}
+                      {item.duration_minutes ? ` · ${item.duration_minutes} мин` : ''}
+                      {Number.isFinite(rank(item.name)) && <small className="muted"> · Недавно</small>}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            ) : <small className="muted" role="status">Такой услуги у мастера нет.</small>)}
           </div>
           <div className="field">
             <label htmlFor="calendar-booking-start">Дата и время *</label>

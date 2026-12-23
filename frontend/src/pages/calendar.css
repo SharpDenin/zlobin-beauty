@@ -13,6 +13,52 @@
   overflow-x: clip;
 }
 
+.calendar-shell[data-calendar-theme="light"] {
+  color: var(--color-text-primary);
+  --glass-work-fill: #fff;
+}
+
+.calendar-shell :is(.fc-scroller, .cal-masters-scroll, .cal-masters-week-scroll, .cal-mobile-body) {
+  touch-action: pan-x pan-y;
+  overflow-anchor: none;
+}
+
+.calendar-shell.is-nav-swipe :is(.fc-scroller, .cal-mobile-body, .calendar-chrome) {
+  touch-action: pan-y;
+}
+
+.calendar-search-line {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  min-width: 0;
+}
+.calendar-search-line input {
+  flex: 1 1 0;
+  min-width: 0;
+  font-size: 16px;
+}
+.calendar-choice-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  max-height: min(220px, 30dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--glass-fill-subtle);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-md);
+}
+.calendar-choice-list .btn {
+  justify-content: flex-start;
+  min-height: 44px;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.calendar-choice-list .btn + .btn {
+  border-top: 1px solid var(--glass-border);
+}
+
 .calendar-shell.is-embedded {
   height: 100%;
   max-height: 100%;
@@ -563,7 +609,6 @@
 }
 
 .cal-slot-row {
-  --cal-slot-row-h: 52px;
   display: grid;
   grid-template-columns: 64px minmax(0, 1fr);
   gap: 10px;
@@ -1070,7 +1115,7 @@
 /* Narrow week grid: one shared min-width for header + body sync tables. */
 @media (max-width: 599px) {
   .calendar-shell.is-fc-week .calendar-wrap .fc {
-    --cal-week-col-min: 44px;
+    --cal-week-col-min: 38px;
   }
   .calendar-shell.is-mobile-fc.is-fc-week .calendar-wrap .fc .fc-scrollgrid-sync-table,
   .calendar-shell.is-mobile-fc.is-fc-week .calendar-wrap .fc .fc-col-header,

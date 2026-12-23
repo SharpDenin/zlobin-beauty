@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useState } from 'react'
 
 type Props = {
   id: string
@@ -10,7 +10,7 @@ type Props = {
   required?: boolean
 }
 
-/** Text input with ghost completion: Tab / click accepts the first matching suggestion. */
+/** Show recent titles explicitly, or filter them as the user types. */
 export function TitleSuggestInput({
   id,
   label,
@@ -20,61 +20,50 @@ export function TitleSuggestInput({
   autoFocus,
   required,
 }: Props) {
-  const [focused, setFocused] = useState(false)
-
-  const match = useMemo(() => {
-    const q = value.trim().toLocaleLowerCase('ru')
-    if (!q) return null
-    const hit = suggestions.find((s) => {
-      const low = s.toLocaleLowerCase('ru')
-      return low.startsWith(q) && low !== q
-    })
-    return hit ?? null
-  }, [suggestions, value])
-
-  const suffix = match && value.length > 0 ? match.slice(value.trim().length) : ''
+  const [mode, setMode] = useState<'all' | 'matching' | null>(null)
+  const query = value.trim().toLocaleLowerCase('ru')
+  const matches = mode === 'all' ? suggestions : suggestions.filter(title => title.toLocaleLowerCase('ru').includes(query))
+  const prefix = query && matches.find(title => title.toLocaleLowerCase('ru').startsWith(query) && title.length > query.length)
+  function apply(title: string) {
+    onChange(title)
+    setMode(null)
+  }
 
   return (
-    <div className="field title-suggest" data-testid={`${id}-suggest`}>
+    <div className="field title-suggest" data-testid={`${id}-suggest`} onBlur={event => {
+      if (!event.currentTarget.contains(event.relatedTarget)) setMode(null)
+    }}>
       <label htmlFor={id}>{label}</label>
-      <div className="title-suggest-wrap" style={{ position: 'relative' }}>
+      <div className="calendar-search-line">
         <input
           id={id}
           value={value}
           autoFocus={autoFocus}
           aria-required={required}
           autoComplete="off"
-          onFocus={() => setFocused(true)}
-          onBlur={() => setFocused(false)}
-          onChange={(e) => onChange(e.target.value)}
+          placeholder="Название события"
+          onChange={(e) => {
+            onChange(e.target.value)
+            setMode('matching')
+          }}
           onKeyDown={(e) => {
-            if ((e.key === 'Tab' || e.key === 'ArrowRight') && match && !e.shiftKey) {
+            if (mode === 'matching' && (e.key === 'Tab' || e.key === 'ArrowRight') && prefix && !e.shiftKey) {
               e.preventDefault()
-              onChange(match)
+              apply(prefix)
             }
           }}
         />
-        {focused && match && (
-          <button
-            type="button"
-            className="btn btn-ghost btn-compact title-suggest-chip"
-            data-testid={`${id}-suggestion`}
-            tabIndex={-1}
-            onMouseDown={(e) => {
-              e.preventDefault()
-              onChange(match)
-            }}
-            style={{ marginTop: 6 }}
-          >
-            {value.trim()}
-            <span className="muted">{suffix}</span>
-          </button>
-        )}
+        <button type="button" className="btn btn-secondary btn-compact" aria-expanded={mode !== null && matches.length > 0}
+          aria-label="Недавние названия" onMouseDown={event => event.preventDefault()}
+          onClick={() => setMode(mode === 'all' ? null : 'all')}>Недавние</button>
       </div>
-      {focused && match && (
-        <p className="muted" style={{ margin: '4px 0 0' }}>
-          Tab — подставить «{match}»
-        </p>
+      {mode && matches.length > 0 && (
+        <div className="calendar-choice-list" role="group" aria-label="Подсказки">
+          {matches.map(title => (
+            <button type="button" key={title} className="btn btn-ghost" onMouseDown={event => event.preventDefault()}
+              onClick={() => apply(title)}>{title}</button>
+          ))}
+        </div>
       )}
     </div>
   )

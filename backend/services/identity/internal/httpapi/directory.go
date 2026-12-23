@@ -19,12 +19,13 @@ func (a *API) registerDirectoryRoutes(mux *http.ServeMux, internal func(http.Han
 }
 
 func (a *API) internalUsersSearch(w http.ResponseWriter, r *http.Request) {
-	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	query := r.URL.Query()
+	q := strings.TrimSpace(query.Get("q"))
 	limit := 10
-	if n, err := strconv.Atoi(r.URL.Query().Get("limit")); err == nil {
+	if n, err := strconv.Atoi(query.Get("limit")); err == nil {
 		limit = n
 	}
-	items, err := a.svc.SearchDirectory(r.Context(), q, limit)
+	items, err := a.svc.SearchDirectory(r.Context(), q, limit, query.Get("clients_only") == "true")
 	if err != nil {
 		httpx.WriteError(w, r, a.log, err)
 		return

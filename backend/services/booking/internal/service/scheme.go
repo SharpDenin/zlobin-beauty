@@ -364,6 +364,22 @@ func (s *Service) CreatePlannerBlock(ctx context.Context, actor uuid.UUID, title
 	return &b, nil
 }
 
+func (s *Service) RecentPlannerTitles(ctx context.Context, actor uuid.UUID, orgID, serviceMaster *uuid.UUID) ([]string, error) {
+	if orgID == nil && serviceMaster != nil && *serviceMaster != actor {
+		return nil, apperr.Forbidden("cannot read another master's personal history")
+	}
+	if orgID != nil {
+		if err := s.requireMembership(ctx, *orgID, actor, "owner", "admin"); err != nil {
+			return nil, err
+		}
+	}
+	items, err := s.store.RecentPlannerTitles(ctx, actor, orgID, serviceMaster)
+	if err != nil {
+		return nil, apperr.Internal(err)
+	}
+	return items, nil
+}
+
 func (s *Service) ListPlannerBlocks(ctx context.Context, actor uuid.UUID, from, to time.Time, orgID *uuid.UUID) ([]store.PlannerBlock, error) {
 	if to.Before(from) {
 		return nil, apperr.Validation("invalid range")

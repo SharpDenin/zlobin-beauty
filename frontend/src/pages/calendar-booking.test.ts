@@ -1,6 +1,21 @@
 import { describe, expect, it } from 'vitest'
 import type { BranchCard, OrgItem } from '@/shared/lib/commerce'
-import { bookingStartIso, calendarSlotDate, calendarViewFromQuery, defaultBookingStart, managedBookingBranch } from './calendar-booking'
+import { bookingClientResults, bookingStartIso, calendarSlotDate, calendarViewFromQuery, defaultBookingStart, managedBookingBranch } from './calendar-booking'
+import { clampCalendarZoom } from './calendar-zoom'
+
+describe('calendar controls', () => {
+  it('combines matching cards with client accounts, excluding the master and duplicate users', () => {
+    const cards = [{ user_id: 'known', display_name: 'Анна' }, { user_id: 'other', display_name: 'Ирина' }]
+    const hits = ['known', 'external', 'master'].map(id => ({ id, display_name: 'Анна', roles: ['client'] }))
+    const result = bookingClientResults(cards, [...hits, { id: 'rep', display_name: 'Анна', roles: ['supplier_rep'] }], 'аН', 'master')
+    expect(result.map(item => item.user_id)).toEqual(['known', 'external'])
+    expect(bookingClientResults([], hits, 'Анна', 'master')).toHaveLength(2)
+  })
+
+  it('clamps a pinch without reducing touch targets below the default', () => {
+    expect([0.1, 1.456, 7, NaN].map(clampCalendarZoom)).toEqual([1, 1.46, 3, 1])
+  })
+})
 
 const timezone = 'Asia/Krasnoyarsk'
 

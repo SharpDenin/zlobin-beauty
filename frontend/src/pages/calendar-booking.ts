@@ -7,6 +7,24 @@ export type BookingClient = {
   user_id: string
   display_name: string
   organization_id?: string
+  city?: string
+}
+
+export type DirectoryHit = { id: string; display_name: string; city?: string; roles: string[] }
+
+export function bookingClientResults(clients: BookingClient[], directory: DirectoryHit[], query: string, masterId?: string) {
+  const needle = query.trim().toLocaleLowerCase('ru')
+  const matches = new Map<string, BookingClient>()
+  for (const client of clients) {
+    if (client.user_id && client.user_id !== masterId && client.display_name?.toLocaleLowerCase('ru').includes(needle)) {
+      matches.set(client.user_id, client)
+    }
+  }
+  for (const hit of directory) {
+    if (!hit.id || hit.id === masterId || !hit.display_name || !hit.roles?.includes('client')) continue
+    matches.set(hit.id, { user_id: hit.id, display_name: hit.display_name, city: hit.city })
+  }
+  return [...matches.values()]
 }
 
 export type BookingMaster = { userId: string; name: string }

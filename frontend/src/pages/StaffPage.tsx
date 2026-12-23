@@ -286,7 +286,7 @@ function StaffWorkspace() {
           <p className="muted" data-testid="staff-branch-context">{buyerOrg?.organization.name}{cabinet.selectedBranch ? ` · ${cabinet.selectedBranch.name}` : ''}</p>
         </div>
         <div className="row gap wrap">
-          <Link className="btn btn-secondary" to="/calendar?view=week">Календарь команды</Link>
+          <Link className="btn btn-secondary" to="/calendar?view=week&scope=salon">Календарь команды</Link>
           <button className="btn btn-primary" type="button" data-testid="open-invite-master" onClick={openInvite}>
             Пригласить
           </button>

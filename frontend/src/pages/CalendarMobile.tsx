@@ -30,12 +30,11 @@ import {
   type ResizeEdge,
 } from '@/pages/calendar-event-resize'
 
-const MOBILE_SLOT_PX = 52
-
 type HoursItem = { weekday: number; start_minute: number; end_minute: number }
 type ExceptionItem = { id: string; day: string; is_day_off: boolean; start_minute?: number | null; end_minute?: number | null }
 
 type Props = {
+  slotPx?: number
   events: EventInput[]
   timezone: string
   selectedDate: Date
@@ -76,6 +75,7 @@ function defaultCanResize(e: EventInput) {
 }
 
 export function CalendarMobile({
+  slotPx = 56,
   events,
   timezone,
   selectedDate,
@@ -200,9 +200,10 @@ export function CalendarMobile({
   }
 
   function armLongPress(onFire: () => void) {
-    clearLongPress()
+    if (longPressTimer.current != null) window.clearTimeout(longPressTimer.current)
     longPressFired.current = false
     longPressTimer.current = window.setTimeout(() => {
+      if (rootRef.current?.closest('[data-zooming]')) return
       longPressFired.current = true
       navigator.vibrate?.(10)
       onFire()
@@ -269,7 +270,7 @@ export function CalendarMobile({
         startMin,
         endMin,
         originY: e.clientY,
-        slotPx: MOBILE_SLOT_PX,
+        slotPx,
         captureTarget: captureEl,
       },
       {
@@ -390,6 +391,7 @@ export function CalendarMobile({
       className={`cal-mobile cal-mobile--day${resizeDraft ? ' is-cal-resizing' : ''}`}
       data-testid="calendar-mobile"
       data-day-list="true"
+      style={{ '--cal-slot-row-h': `${slotPx}px` } as CSSProperties}
     >
       {showDayStrip && <div className="cal-mobile-chrome">
         <div className="cal-day-strip" ref={stripRef} role="listbox" aria-label="Дни">
@@ -539,7 +541,7 @@ export function CalendarMobile({
                     </time>
                     <div
                       className={`cal-slot-event-shell${isResizing ? ' is-resizing' : ''}${
-                        isShortResizeShell(Math.max(MOBILE_SLOT_PX / 2, span * MOBILE_SLOT_PX - 8)) ? ' is-short' : ''
+                        isShortResizeShell(Math.max(slotPx / 2, span * slotPx - 8)) ? ' is-short' : ''
                       }`}
                     >
                       {showResizeHandles ? (

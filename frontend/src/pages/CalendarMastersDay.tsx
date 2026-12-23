@@ -31,6 +31,7 @@ import {
 export type MasterCol = { userId: string; name: string; photoUrl?: string | null }
 
 type Props = {
+  zoom?: number
   masters: MasterCol[]
   events: EventInput[]
   timezone: string
@@ -90,6 +91,7 @@ function defaultCanResize(e: EventInput) {
 }
 
 export function CalendarMastersDay({
+  zoom = 1,
   masters,
   events,
   timezone,
@@ -105,7 +107,7 @@ export function CalendarMastersDay({
   onMasterClick,
   compact,
 }: Props) {
-  const slotPx = compact ? 48 : 44
+  const slotPx = Math.round((compact ? 48 : 44) * zoom)
   const longPressTimer = useRef<number | null>(null)
   const longPressFired = useRef(false)
   const resizeJustFinished = useRef(false)
@@ -173,9 +175,10 @@ export function CalendarMastersDay({
   }
 
   function armLongPress(onFire: () => void) {
-    clearLongPress()
+    if (longPressTimer.current != null) window.clearTimeout(longPressTimer.current)
     longPressFired.current = false
     longPressTimer.current = window.setTimeout(() => {
+      if (rootRef.current?.closest('[data-zooming]')) return
       longPressFired.current = true
       navigator.vibrate?.(10)
       onFire()

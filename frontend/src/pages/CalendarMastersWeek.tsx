@@ -2,7 +2,6 @@ import { useMemo, type CSSProperties } from 'react'
 import type { EventInput } from '@fullcalendar/core'
 import { initials } from '@/shared/lib/initials'
 import { addDaysYmd } from '@/shared/lib/time'
-import { calendarDateFromYmd, calendarWeekStart } from '@/pages/calendar-period'
 import {
   appointmentToneClass,
   calendarColorClass,
@@ -19,7 +18,7 @@ type Props = {
   masters: MasterCol[]
   events: EventInput[]
   timezone: string
-  /** Monday (or week start) of the visible week in wall time. */
+  /** Selected first day of the rolling seven-day period. */
   weekStart: Date
   loading?: boolean
   onEventClick: (id: string) => void
@@ -28,7 +27,7 @@ type Props = {
   canCreateDay?: (masterUserId: string) => boolean
 }
 
-const WEEKDAY_LABELS = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'] as const
+const WEEKDAY_LABELS = ['Вс', 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб'] as const
 
 function eventMasterUserId(e: EventInput): string | null {
   const p = e.extendedProps as { masterUserId?: string; ownerUserId?: string } | undefined
@@ -53,8 +52,13 @@ function eventClasses(e: EventInput): string {
   return ''
 }
 
-export function weekStartFromDate(d: Date, timezone: string) {
-  return calendarDateFromYmd(calendarWeekStart(zonedYmd(d, timezone)), timezone)
+export function calendarWeekDays(date: Date, timezone: string) {
+  const start = zonedYmd(date, timezone)
+  const firstDay = new Date(start).getUTCDay()
+  return Array.from({ length: 7 }, (_, i) => ({
+    ymd: addDaysYmd(start, i),
+    label: WEEKDAY_LABELS[(firstDay + i) % 7],
+  }))
 }
 
 export function CalendarMastersWeek({
@@ -68,13 +72,7 @@ export function CalendarMastersWeek({
   onCreateDay,
   canCreateDay,
 }: Props) {
-  const days = useMemo(() => {
-    const start = zonedYmd(weekStart, timezone)
-    return Array.from({ length: 7 }, (_, i) => {
-      const ymd = addDaysYmd(start, i)
-      return { ymd, label: WEEKDAY_LABELS[i] }
-    })
-  }, [weekStart, timezone])
+  const days = useMemo(() => calendarWeekDays(weekStart, timezone), [weekStart, timezone])
 
   const eventsByMasterDay = useMemo(() => {
     const map = new Map<string, EventInput[]>()

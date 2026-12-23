@@ -108,6 +108,42 @@ type PlannerBlock struct {
 	UpdatedAt      time.Time
 }
 
+// Only explicitly salon-tagged blocks contribute to the salon history.
+// The personal history is restricted to the authenticated user's own blocks.
+func (s *Store) RecentPlannerTitles(ctx context.Context, actor uuid.UUID, orgID, serviceMaster *uuid.UUID) ([]string, error) {
+	source := `SELECT title, updated_at FROM planner_blocks
+WHERE ($2::uuid IS NULL AND owner_user_id = $1) OR organization_id = $2`
+	args := []any{actor, orgID}
+	if serviceMaster != nil {
+		source = `SELECT service_name AS title, created_at AS updated_at FROM appointments a
+WHERE master_user_id = $3 AND ($2::uuid IS NULL OR organization_id = $2)
+  AND NOT EXISTS (SELECT 1 FROM appointment_user_hides h WHERE h.appointment_id = a.id AND h.user_id = $1)`
+		args = append(args, *serviceMaster)
+	}
+	rows, err := s.pool.Query(ctx, `
+SELECT title FROM (
+  SELECT DISTINCT ON (lower(btrim(title))) btrim(title) AS title, updated_at
+  FROM (`+source+`) scoped
+  WHERE btrim(title) <> ''
+  ORDER BY lower(btrim(title)), updated_at DESC
+) recent
+ORDER BY updated_at DESC, title
+LIMIT 100`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	titles := make([]string, 0)
+	for rows.Next() {
+		var title string
+		if err := rows.Scan(&title); err != nil {
+			return nil, err
+		}
+		titles = append(titles, title)
+	}
+	return titles, rows.Err()
+}
+
 func (s *Store) ListPlannerBlocks(ctx context.Context, owner uuid.UUID, from, to time.Time) ([]PlannerBlock, error) {
 	rows, err := s.pool.Query(ctx, `
 SELECT id, owner_user_id, organization_id, title, category, starts_at, ends_at, timezone, color, created_at, updated_at

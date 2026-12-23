@@ -68,7 +68,8 @@ import {
 } from '@/pages/calendar-helpers'
 import { CalendarAvailability } from '@/pages/CalendarAvailability'
 import { CalendarMastersDay, type MasterCol } from '@/pages/CalendarMastersDay'
-import { CalendarMastersWeek, weekStartFromDate } from '@/pages/CalendarMastersWeek'
+import { CalendarMastersWeek } from '@/pages/CalendarMastersWeek'
+import { useCalendarZoom } from '@/pages/calendar-zoom'
 import { CalendarOwnerMasterFilter } from '@/pages/CalendarOwnerMasterFilter'
 import { CalendarDateNav } from '@/pages/CalendarDateNav'
 import { calendarDateFromYmd, shiftCalendarDate } from '@/pages/calendar-period'
@@ -269,6 +270,12 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
   const fcGestureUnlock = useRef<(() => void) | null>(null)
   const suppressSelect = useRef(false)
   const suppressEventClick = useRef(false)
+  const shellRef = useRef<HTMLDivElement | null>(null)
+  const { zoom, resetZoom } = useCalendarZoom(shellRef, calendarRef, () => {
+    swipeStart.current = null
+    suppressSelect.current = true
+    suppressEventClick.current = true
+  })
   const compact = useCompactCalendar()
   const wasCompact = useRef(compact)
   const isRepPlanner = cabinet.kind === 'supplier_rep' || Boolean(overlayRepId)
@@ -278,11 +285,12 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
   const salonBranches = cabinet.selectedOrg?.branches ?? []
   const canViewSalon = !isRepPlanner && managesSalonBookings(cabinet.selectedOrg, cabinet.kind)
   const canViewPersonal = cabinet.kind !== 'client' && cabinet.capabilities.isMaster
-  const [personalSelected, setPersonalSelected] = useState(false)
   const panelParam = !embedded ? searchParams.get('panel') : null
   const routePanel = panelParam === 'schedule' || panelParam === 'pending' || panelParam === 'archive' ? panelParam : null
   const personalPanel = routePanel === 'archive' || (routePanel === 'pending' && searchParams.get('scope') === 'personal')
-  const ownerMode = canViewSalon && !(canViewPersonal && (personalSelected || personalPanel))
+  const salonRequested = !embedded && (searchParams.get('scope') === 'salon' || searchParams.has('master')
+    || ((panelParam === 'booking' || panelParam === 'pending') && searchParams.get('scope') !== 'personal'))
+  const ownerMode = canViewSalon && (!canViewPersonal || (salonRequested && !personalPanel))
   const calendarOrgID = ownerMode ? orgID : undefined
   const blockWriteOrgID = isRepPlanner ? orgID : calendarOrgID
   const canUseOwnSchedule = canViewPersonal || cabinet.capabilities.isPlatformAdmin
@@ -297,7 +305,8 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
   const [savedView, setSavedView] = usePreference<string>(viewPrefKey, defaultView)
   const [displayRangePref, setDisplayRangePref] = usePreference<DisplayRange>('calendar.displayRange', DEFAULT_DISPLAY_RANGE)
   const [rememberedInterval, setRememberedInterval] = usePreference<DisplayRange | null>('calendar.rememberedInterval', null)
-  const [navModePref, setNavModePref] = usePreference<CalendarNavMode>('calendar.navMode', 'buttons')
+  const [lightCalendar, setLightCalendar] = usePreference('calendar.light', false)
+  const [navModePref, setNavModePref] = usePreference<CalendarNavMode>('calendar.navMode', 'swipe')
   const navMode: CalendarNavMode = isCalendarNavMode(navModePref) ? navModePref : 'buttons'
   const [rangeDraft, setRangeDraft] = useState<DisplayRange>(displayRangePref)
   const [rangeError, setRangeError] = useState<string | null>(null)
@@ -359,7 +368,7 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
   const [intervalMode, setIntervalMode] = useState(false)
   const [intervalStartMin, setIntervalStartMin] = useState<number | null>(null)
   const [intervalEndMin, setIntervalEndMin] = useState<number | null>(null)
-  const scrolledOnce = useRef(false)
+  const scrolledOnce = useRef<ReturnType<FullCalendar['getApi']> | null>(null)
 
   useEffect(() => {
     return () => {
@@ -562,13 +571,22 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
   })
 
   const blocks = useQuery({
-    queryKey: ['planner-blocks', range.from, range.to, calendarOrgID ?? ''],
+    queryKey: ['planner-blocks', range.from, range.to, calendarOrgID ?? '', user?.id],
     queryFn: () => apiRequest<{ items: PlannerBlock[] }>(
       `/v1/planner/blocks?from=${encodeURIComponent(range.from)}&to=${encodeURIComponent(range.to)}${calendarOrgID ? `&organization_id=${calendarOrgID}` : ''}`,
       { token: accessToken },
     ),
     enabled: Boolean(accessToken),
-    placeholderData: (data, previous) => previous?.queryKey[3] === (calendarOrgID ?? '') ? data : undefined,
+    placeholderData: (data, previous) => previous?.queryKey[3] === (calendarOrgID ?? '') && previous?.queryKey[4] === user?.id ? data : undefined,
+  })
+  const recentTitles = useQuery({
+    queryKey: ['planner-blocks', 'titles', user?.id, calendarOrgID ?? ''],
+    queryFn: () => apiRequest<{ items: string[] }>(
+      `/v1/planner/titles${calendarOrgID ? `?organization_id=${encodeURIComponent(calendarOrgID)}` : ''}`,
+      { token: accessToken },
+    ),
+    enabled: Boolean(accessToken && (editorOpen || selected?.kind === 'block')),
+    retry: false,
   })
   const fieldTasks = useQuery({
     queryKey: ['planner-field-tasks', orgID, overlayRepId],
@@ -712,6 +730,7 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
     setSearchParams((previous) => {
       const next = new URLSearchParams(previous)
       next.delete('master')
+      next.set('scope', 'salon')
       return next
     }, { replace: true })
   }, [requestedMaster, ownerMode, branchMasterCols, orgID, branchFilter, setSearchParams])
@@ -1152,7 +1171,7 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
   }
 
   function captureScroll() {
-    const scroller = wrapRef.current?.querySelector('.fc-scroller-liquid-absolute, .fc-scroller') as HTMLElement | null
+    const scroller = wrapRef.current?.querySelector('.fc-scroller-liquid-absolute, .fc-scroller-liquid') as HTMLElement | null
     if (scroller) scrollPreserve.current = scroller.scrollTop
   }
 
@@ -1160,7 +1179,7 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
     const top = scrollPreserve.current
     if (top == null) return
     requestAnimationFrame(() => {
-      const scroller = wrapRef.current?.querySelector('.fc-scroller-liquid-absolute, .fc-scroller') as HTMLElement | null
+      const scroller = wrapRef.current?.querySelector('.fc-scroller-liquid-absolute, .fc-scroller-liquid') as HTMLElement | null
       if (scroller) scroller.scrollTop = top
     })
   }
@@ -1217,6 +1236,10 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
     }
     const onDown = (event: PointerEvent) => {
       if (event.pointerType === 'mouse' && event.button !== 0) return
+      if (event.pointerType === 'touch' && !event.isPrimary) {
+        clear()
+        return
+      }
       suppressSelect.current = false
       suppressEventClick.current = false
       const target = event.target as HTMLElement | null
@@ -1450,9 +1473,9 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
       next.set('panel', panel)
       if (panel === 'pending' && canViewSalon && !ownerMode) next.set('scope', 'personal')
     } else {
-      if (canViewPersonal && personalPanel) setPersonalSelected(true)
       next.delete('panel')
-      next.delete('scope')
+      if (ownerMode && canViewPersonal) next.set('scope', 'salon')
+      else next.delete('scope')
     }
     setSearchParams(next, { replace: true })
   }
@@ -1558,8 +1581,9 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
   function goToDate(date: Date) {
     selectedDateRef.current = date
     setSelectedDate(date)
-    ensureRangeCovers(date)
-    calendarRef.current?.getApi().gotoDate(date)
+    const api = calendarRef.current?.getApi()
+    if (api) api.gotoDate(date)
+    else ensureRangeCovers(date)
   }
 
   function flashSwipe() {
@@ -1569,13 +1593,7 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
   }
 
   function shiftPeriod(delta: number) {
-    const api = calendarRef.current?.getApi()
-    if (api) {
-      if (delta > 0) api.next()
-      else api.prev()
-    } else {
-      goToDate(shiftCalendarDate(selectedDateRef.current, salonTimezone, currentView, delta))
-    }
+    goToDate(shiftCalendarDate(selectedDateRef.current, salonTimezone, currentView, delta))
     flashSwipe()
   }
 
@@ -1587,6 +1605,7 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
 
   function openCreateAt(date: Date, masterUserId?: string) {
     if (readOnlyOverlay) return
+    setBlockTitle('')
     setCreateOwnerUserId(masterUserId?.trim() || '')
     const ymd = zonedYmd(date, salonTimezone)
     const [year, month, day] = ymd.split('-').map(Number)
@@ -1633,6 +1652,7 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
     const next = new URLSearchParams(searchParams)
     next.delete('client')
     if (panelParam === 'booking') next.delete('panel')
+    if (ownerMode && canViewPersonal) next.set('scope', 'salon')
     setSearchParams(next, { replace: true })
   }
 
@@ -1641,7 +1661,7 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
   }
 
   function selectCalendar(personal: boolean) {
-    if (personal === personalSelected) return
+    if (personal === !ownerMode) return
     // Keep the selected civil date when changing to a calendar in another time zone.
     const date = calendarDateFromYmd(zonedYmd(selectedDateRef.current, salonTimezone), personal ? personalTimezone : salonTimezoneForBranch)
     selectedDateRef.current = date
@@ -1654,7 +1674,11 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
     setBlockEnd('')
     setBlockCat(CALENDAR_SERVICE_OTHER)
     setError(null)
-    setPersonalSelected(personal)
+    const next = new URLSearchParams(searchParams)
+    next.delete('master')
+    if (personal) next.delete('scope')
+    else next.set('scope', 'salon')
+    setSearchParams(next, { replace: true })
   }
 
   function selectBranch(id: string) {
@@ -1706,14 +1730,16 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
     if (navMode !== 'swipe') return
     if (e.pointerType === 'mouse') return
     const target = e.target as HTMLElement | null
+    const board = target?.closest<HTMLElement>('.cal-masters-scroll, .cal-masters-week-scroll')
     if (
+      !e.isPrimary || (board && board.scrollWidth > board.clientWidth + 1) ||
       target?.closest('[data-overlay]') ||
       target?.closest('.fc-event') ||
       target?.closest('.fc-event-resizer') ||
       target?.closest('.cal-resize-handle') ||
       target?.closest('.cal-slot-event-shell') ||
       target?.closest('.cal-masters-event-shell') ||
-      target?.closest('button') ||
+      target?.closest('button:not(.cal-slot-body, .cal-slot-time, .cal-masters-week-day-head)') ||
       target?.closest('a') ||
       target?.closest('input') ||
       target?.closest('select') ||
@@ -1748,6 +1774,7 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
     if (Date.now() - start.t > 600) return
     const dir = detectHorizontalSwipe(e.clientX - start.x, e.clientY - start.y)
     if (!dir) return
+    suppressSelect.current = true
     if (swipeStep(currentView, compact) === 'day') {
       shiftDay(dir === 'left' ? 1 : -1)
     } else {
@@ -1916,21 +1943,19 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
   }, [embedded, showFullCalendar, currentView])
 
   useEffect(() => {
-    if (scrolledOnce.current || loading || !showFullCalendar) return
-    scrolledOnce.current = true
-    requestAnimationFrame(() => {
-      const wrap = wrapRef.current
-      if (!wrap) return
-      const now = new Date()
-      const hh = String(Math.max(0, Math.floor((minutesFromMidnight(now, salonTimezone) - 30) / 60))).padStart(2, '0')
-      const mm = String(Math.floor(((minutesFromMidnight(now, salonTimezone) - 30) % 60 + 60) % 60 / 15) * 15).padStart(2, '0')
-      const slot =
-        wrap.querySelector(`.fc-timegrid-slot-lane[data-time^="${hh}:${mm}"]`) ||
-        wrap.querySelector('.fc-timegrid-now-indicator-line') ||
-        wrap.querySelector('.fc-event')
-      slot?.scrollIntoView({ block: 'start', behavior: prefersReducedMotion() ? 'auto' : 'smooth' })
+    if (loading || !showFullCalendar || !currentView.startsWith('timeGrid')) return
+    const calendar = calendarRef.current?.getApi()
+    if (!calendar || scrolledOnce.current === calendar) return
+    // FullCalendar can position 15-minute offsets between its 30-minute rows.
+    // scrollIntoView would also move the surrounding page and toolbar.
+    const frame = requestAnimationFrame(() => {
+      if (calendarRef.current?.getApi() !== calendar) return
+      scrolledOnce.current = calendar
+      const minutes = Math.max(0, minutesFromMidnight(new Date(), salonTimezone) - 30)
+      calendar.scrollToTime({ minutes: Math.floor(minutes / 15) * 15 })
     })
-  }, [loading, showFullCalendar, salonTimezone])
+    return () => cancelAnimationFrame(frame)
+  }, [loading, showFullCalendar, salonTimezone, currentView, calendarOrgID])
 
   const titleSuggestions = useMemo(() => {
     const fromCats = palette.map((c) => c.label)
@@ -1938,14 +1963,15 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
     const defaults = ['Личное время', 'Перерыв', 'Задача', 'Доставка', 'Встреча']
     const seen = new Set<string>()
     const out: string[] = []
-    for (const t of [...defaults, ...fromCats, ...fromHistory]) {
+    const services = (calendarServices.data ?? []).map(service => service.name)
+    for (const t of [...(recentTitles.data?.items ?? []), ...fromHistory, ...services, ...fromCats, ...defaults]) {
       const key = t.toLocaleLowerCase('ru')
       if (!t || seen.has(key)) continue
       seen.add(key)
       out.push(t)
     }
     return out
-  }, [palette, blocks.data?.items])
+  }, [recentTitles.data, palette, blocks.data?.items, calendarServices.data])
 
   const colorTokenPicker = (value: string, onPick: (token: string) => void) => (
     <div className="calendar-color-token-grid" role="listbox" aria-label="Цвет">
@@ -2244,9 +2270,19 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
         </button>
       ) : null}
 
+      <div className="row wrap gap">
+        <button type="button" className="btn btn-secondary" aria-pressed={lightCalendar}
+          data-testid="calendar-light" onClick={() => setLightCalendar(value => !value)}>
+          {lightCalendar ? '✓ ' : ''}Светлый календарь
+        </button>
+        {zoom !== 1 && <button type="button" className="btn btn-secondary" onClick={resetZoom}>
+          Сбросить масштаб ({Math.round(zoom * 100)}%)
+        </button>}
+      </div>
       <div className="cal-settings-heading">
         <strong>Навигация</strong>
-        <p className="muted">Свайп листает день / неделю / месяц. По умолчанию — кнопки, чтобы не мешать прокрутке и перетаскиванию.</p>
+        <p className="muted">Разведите два пальца на сетке, чтобы увеличить высоту часа.</p>
+        <p className="muted">В режиме недели свайп сдвигает календарь на 7 дней от выбранной даты.</p>
       </div>
       <div className="segmented segmented--2" role="radiogroup" aria-label="Навигация календаря" data-testid="calendar-nav-mode">
         <label className={navMode === 'buttons' ? 'is-active' : undefined}>
@@ -2274,7 +2310,8 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
   const body = (
     <div
       className={`stack calendar-shell ${showMobileDayList ? 'is-mobile-day' : ''} ${showMobileFc ? 'is-mobile-fc' : ''} ${showMastersDay ? 'is-masters-day' : ''} ${showMastersWeek ? 'is-masters-week' : ''} ${currentView === 'timeGridWeek' && !showMastersWeek ? 'is-fc-week' : ''} ${embedded ? 'is-embedded' : ''} ${swipeFlash ? 'is-swipe-transition' : ''} ${navMode === 'swipe' ? 'is-nav-swipe' : 'is-nav-buttons'}`}
-      style={{ touchAction: 'pan-y' }}
+      data-calendar-theme={lightCalendar ? 'light' : undefined}
+      ref={shellRef}
       onPointerDown={onPointerDownSwipe}
       onPointerMove={onPointerMoveSwipe}
       onPointerUp={onPointerUpSwipe}
@@ -2321,12 +2358,6 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
         </div>
       </div>
 
-      {canAccessWorkPanel && (
-        <div className="calendar-work-actions">
-          <button type="button" className="btn btn-secondary btn-compact" data-testid="calendar-pending"
-            aria-haspopup="dialog" onClick={() => setWorkPanel('pending')}>Ожидают подтверждения</button>
-        </div>
-      )}
       {!routePanelOpen && requestedBooking && !canBook && cabinet.ready && !ownerNeedsBranch && !staff.isLoading && !masters.isLoading && (
         <p className="state-box" role="status">Нельзя открыть новую запись: нет доступного мастера в выбранном календаре.</p>
       )}
@@ -2340,6 +2371,7 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
 
       {showMobileDayList ? (
         <CalendarMobile
+          slotPx={Math.round(56 * zoom)}
           events={events}
           timezone={salonTimezone}
           selectedDate={selectedDate}
@@ -2394,6 +2426,7 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
 
       {showMastersDay ? (
         <CalendarMastersDay
+          zoom={zoom}
           masters={masterCols}
           events={events}
           timezone={salonTimezone}
@@ -2422,7 +2455,7 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
           masters={masterCols}
           events={events}
           timezone={salonTimezone}
-          weekStart={weekStartFromDate(selectedDate, salonTimezone)}
+          weekStart={selectedDate}
           loading={loading || appointments.isFetching}
           onEventClick={(id) => {
             openEventById(id)
@@ -2454,13 +2487,17 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
         className="calendar-wrap"
         ref={wrapRef}
         aria-busy={loading || undefined}
-        style={{ ['--cal-slot-min-height' as string]: compact ? '44px' : '3.25em' } as CSSProperties}
+        style={{ ['--cal-slot-min-height' as string]: `${Math.round((compact ? 44 : 52) * zoom)}px` } as CSSProperties}
       >
         <FullCalendar
           key={`${salonTimezone}-${calendarOrgID ?? 'self'}`}
           ref={calendarRef}
           plugins={[dayGridPlugin, timeGridPlugin, listPlugin, interactionPlugin, luxonPlugin]}
           initialView={currentView}
+          views={{
+            timeGridWeek: { dateAlignment: 'day', dateIncrement: { days: 7 } },
+            listWeek: { dateAlignment: 'day', dateIncrement: { days: 7 } },
+          }}
           initialDate={selectedDate}
           headerToolbar={false}
           dayHeaderFormat={compact ? { weekday: 'short', day: 'numeric' } : undefined}
@@ -2475,6 +2512,7 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
           eventResizableFromStart
           snapDuration="00:15:00"
           slotDuration="00:30:00"
+          scrollTimeReset={false}
           eventDragMinDistance={16}
           selectMinDistance={16}
           dragScroll={false}
@@ -2539,6 +2577,7 @@ export function CalendarPage({ embedded = false, overlayRepId }: { embedded?: bo
             delete document.body.dataset.calGestureLockSource
           }}
           selectAllow={() => {
+            if (suppressSelect.current) return false
             interacting.current = true
             return true
           }}

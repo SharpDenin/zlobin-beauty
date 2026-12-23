@@ -99,7 +99,8 @@ func (a *API) createContact(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) searchContacts(w http.ResponseWriter, r *http.Request) {
 	claims, _ := httpx.ClaimsFrom(r.Context())
-	items, err := a.svc.SearchContactsDirectory(r.Context(), claims.UserID, r.URL.Query().Get("q"))
+	query := r.URL.Query()
+	items, err := a.svc.SearchContactsDirectory(r.Context(), claims.UserID, query.Get("q"), query.Get("clients_only") == "true")
 	if err != nil {
 		httpx.WriteError(w, r, a.log, err)
 		return

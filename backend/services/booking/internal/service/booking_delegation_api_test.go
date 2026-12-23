@@ -210,6 +210,42 @@ func (f *bookingDelegationFixture) createBody(profile, serviceID uuid.UUID, at t
 	return map[string]any{"master_id": profile, "service_id": serviceID, "client_user_id": f.client, "starts_at": at}
 }
 
+func TestPlannerTitlesProtectSalonHistory(t *testing.T) {
+	f := newBookingDelegationFixture(t, nil)
+	for _, tc := range []struct {
+		name  string
+		actor uuid.UUID
+		org   string
+		want  int
+	}{
+		{"anonymous", uuid.Nil, f.salon.String(), http.StatusUnauthorized},
+		{"invalid organization", f.owner, "invalid", http.StatusBadRequest},
+		{"zero organization", f.owner, uuid.Nil.String(), http.StatusBadRequest},
+		{"client", f.client, f.salon.String(), http.StatusForbidden},
+		{"staff", f.master, f.salon.String(), http.StatusForbidden},
+		{"other organization", f.owner, f.foreignOrg.String(), http.StatusForbidden},
+		{"another master", f.owner, "&service_master_id=" + f.master.String(), http.StatusForbidden},
+		{"invalid master", f.master, "&service_master_id=invalid", http.StatusBadRequest},
+		{"another salon's history", f.admin, f.foreignOrg.String() + "&service_master_id=" + f.master.String(), http.StatusForbidden},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/v1/planner/titles?organization_id="+tc.org, nil)
+			if tc.actor != uuid.Nil {
+				token, _, err := auth.IssueAccessToken(bookingDelegationJWT, tc.actor, uuid.New(), []string{"client"}, time.Now())
+				if err != nil {
+					t.Fatal(err)
+				}
+				req.Header.Set("Authorization", "Bearer "+token)
+			}
+			res := httptest.NewRecorder()
+			f.api.ServeHTTP(res, req)
+			if res.Code != tc.want {
+				t.Fatalf("got HTTP %d, want %d: %s", res.Code, tc.want, res.Body)
+			}
+		})
+	}
+}
+
 func TestDelegatedCreateRejectsUnmanagedTargets(t *testing.T) {
 	// All these requests must fail before touching the booking store.
 	f := newBookingDelegationFixture(t, nil)

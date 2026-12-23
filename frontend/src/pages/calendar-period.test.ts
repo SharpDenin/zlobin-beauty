@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { calendarDateFromYmd, calendarWeekStart, shiftCalendarDate } from '@/pages/calendar-period'
+import { calendarDateFromYmd, formatCalendarPeriod, shiftCalendarDate } from '@/pages/calendar-period'
 import { ymdInTimezone } from '@/shared/lib/time'
 
 describe('calendar period navigation', () => {
@@ -19,8 +19,12 @@ describe('calendar period navigation', () => {
     expect(ymdInTimezone(nextWeek, timezone)).toBe('2027-01-18')
   })
 
-  it('starts on Monday, including weeks that cross the year boundary', () => {
-    expect(calendarWeekStart('2027-01-03')).toBe('2026-12-28')
-    expect(calendarWeekStart('2027-01-04')).toBe('2027-01-04')
+  it('keeps the selected Thursday when the seven days cross the year boundary', () => {
+    const thursday = calendarDateFromYmd('2026-12-31', timezone)
+    const next = shiftCalendarDate(thursday, timezone, 'timeGridWeek', 1)
+    expect(ymdInTimezone(next, timezone)).toBe('2027-01-07')
+    expect(shiftCalendarDate(next, timezone, 'timeGridWeek', -1)).toEqual(thursday)
+    expect(formatCalendarPeriod('2026-12-31', 'timeGridWeek')).toMatch(/^31.*6\D/)
+    expect(formatCalendarPeriod('2027-01-07', 'listWeek')).toMatch(/^7.*13\D/)
   })
 })

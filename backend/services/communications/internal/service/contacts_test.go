@@ -1,6 +1,9 @@
 package service
 
 import (
+	"context"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -9,6 +12,32 @@ import (
 	"github.com/zlobin/zlobin-beauty/backend/services/communications/internal/domain"
 	"github.com/zlobin/zlobin-beauty/backend/shared/apperr"
 )
+
+func TestIdentitySearchOnlyFiltersCalendarClients(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		clientsOnly bool
+		wantFilter  string
+	}{
+		{"contacts", false, ""},
+		{"calendar", true, "true"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				query := r.URL.Query()
+				if query.Get("clients_only") != tc.wantFilter || query.Get("q") != "Анна" || query.Get("limit") != "10" {
+					t.Errorf("unexpected directory query: %v", query)
+				}
+				_, _ = w.Write([]byte(`{"items":[]}`))
+			}))
+			defer server.Close()
+			s := Service{identityURL: server.URL, internalToken: "test", httpClient: server.Client()}
+			if _, err := s.identitySearch(context.Background(), "Анна", 10, tc.clientsOnly); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
 
 func TestClampContactPagination(t *testing.T) {
 	l, o := ClampContactPagination(0, -5)

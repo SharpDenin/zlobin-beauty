@@ -3,10 +3,10 @@ package service_test
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"net/http"
 	"os"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -41,28 +41,38 @@ func TestModelRequestInterestsAPI(t *testing.T) {
 		}
 		return out.AccessToken
 	}
-	do := func(method, path, token string, body any) (int, []byte) {
-		t.Helper()
-		var rdr *bytes.Reader
+	send := func(method, path, token string, body any) (int, []byte, error) {
+		var rdr io.Reader
 		if body != nil {
-			b, _ := json.Marshal(body)
+			b, err := json.Marshal(body)
+			if err != nil {
+				return 0, nil, err
+			}
 			rdr = bytes.NewReader(b)
-		} else {
-			rdr = bytes.NewReader(nil)
 		}
-		req, _ := http.NewRequest(method, base+path, rdr)
+		req, err := http.NewRequestWithContext(t.Context(), method, base+path, rdr)
+		if err != nil {
+			return 0, nil, err
+		}
 		req.Header.Set("Authorization", "Bearer "+token)
 		if body != nil {
 			req.Header.Set("Content-Type", "application/json")
 		}
 		res, err := http.DefaultClient.Do(req)
 		if err != nil {
+			return 0, nil, err
+		}
+		defer res.Body.Close()
+		raw, err := io.ReadAll(res.Body)
+		return res.StatusCode, raw, err
+	}
+	do := func(method, path, token string, body any) (int, []byte) {
+		t.Helper()
+		status, raw, err := send(method, path, token, body)
+		if err != nil {
 			t.Fatalf("%s %s: %v", method, path, err)
 		}
-		buf := new(bytes.Buffer)
-		_, _ = buf.ReadFrom(res.Body)
-		res.Body.Close()
-		return res.StatusCode, buf.Bytes()
+		return status, raw
 	}
 
 	createPublished := func(masterToken, title, starts, ends string, capacity int) string {
@@ -88,32 +98,36 @@ func TestModelRequestInterestsAPI(t *testing.T) {
 
 	client := login("client1@demo.local")
 	master := login("master1@demo.local")
-	// Unique day+suffix avoids collisions with leftover interests from prior runs.
+	// Pick a free day without deleting pre-existing interests on the seed account.
 	runTag := time.Now().UTC().Format("150405.000")
 	day := time.Now().UTC().Add(96 * time.Hour).Truncate(24 * time.Hour)
+	var existing struct {
+		Items []struct {
+			StartsAt time.Time `json:"starts_at"`
+			EndsAt   time.Time `json:"ends_at"`
+		} `json:"items"`
+	}
+	st, raw := do(http.MethodGet, "/v1/model-requests/interests", client, nil)
+	if st != http.StatusOK || json.Unmarshal(raw, &existing) != nil {
+		t.Fatalf("list existing interests: %d %s", st, raw)
+	}
+	// The API returns interests in ascending start time.
+	for _, item := range existing.Items {
+		if item.StartsAt.Before(day.Add(24*time.Hour)) && item.EndsAt.After(day) {
+			day = item.EndsAt.UTC().Truncate(24 * time.Hour).Add(24 * time.Hour)
+		}
+	}
 	mk := func(h, m, durH int) (string, string) {
 		start := day.Add(time.Duration(h)*time.Hour + time.Duration(m)*time.Minute)
 		end := start.Add(time.Duration(durH) * time.Hour)
 		return start.Format(time.RFC3339), end.Format(time.RFC3339)
-	}
-	// Clear prior interests for this client so overlap checks are deterministic.
-	if st, raw := do(http.MethodGet, "/v1/model-requests/interests", client, nil); st == 200 {
-		var existing struct {
-			Items []struct {
-				RequestID string `json:"request_id"`
-			} `json:"items"`
-		}
-		_ = json.Unmarshal(raw, &existing)
-		for _, it := range existing.Items {
-			_, _ = do(http.MethodDelete, "/v1/model-requests/"+it.RequestID+"/interest", client, nil)
-		}
 	}
 
 	s1, e1 := mk(10, 0, 2)
 	idA := createPublished(master, "Interest A "+runTag, s1, e1, 2)
 
 	// 1. Add one interest
-	st, raw := do(http.MethodPost, "/v1/model-requests/"+idA+"/interest", client, nil)
+	st, raw = do(http.MethodPost, "/v1/model-requests/"+idA+"/interest", client, nil)
 	if st != 201 {
 		t.Fatalf("add interest: %d %s", st, raw)
 	}
@@ -350,59 +364,62 @@ func TestModelRequestInterestsAPI(t *testing.T) {
 	sP2, eP2 := mk(7, 0, 2)
 	idP1 := createPublished(master, "Race1 "+runTag, sP1, eP1, 1)
 	idP2 := createPublished(master, "Race2 "+runTag, sP2, eP2, 1)
-	// clear any leftover overlapping interests for race window
-	for _, id := range []string{idA, idB, idTouch, idC, idTZ, idResp} {
-		_, _ = do(http.MethodDelete, "/v1/model-requests/"+id+"/interest", client, nil)
+	ids := []string{idP1, idP2}
+	type result struct {
+		status int
+		raw    []byte
+		err    error
 	}
-
-	postInterest := func(id string) int {
-		req, _ := http.NewRequest(http.MethodPost, base+"/v1/model-requests/"+id+"/interest", nil)
-		req.Header.Set("Authorization", "Bearer "+client)
-		res, err := http.DefaultClient.Do(req)
-		if err != nil {
-			return 0
-		}
-		defer res.Body.Close()
-		return res.StatusCode
-	}
-	var okCount, failCount atomic.Int32
+	results := make([]result, len(ids))
+	start := make(chan struct{})
 	var wg sync.WaitGroup
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		st := postInterest(idP1)
-		if st == 201 {
-			okCount.Add(1)
-		} else if st == 409 {
-			failCount.Add(1)
-		}
-	}()
-	go func() {
-		defer wg.Done()
-		st := postInterest(idP2)
-		if st == 201 {
-			okCount.Add(1)
-		} else if st == 409 {
-			failCount.Add(1)
-		}
-	}()
+	for i, id := range ids {
+		wg.Go(func() {
+			<-start
+			results[i].status, results[i].raw, results[i].err = send(http.MethodPost, "/v1/model-requests/"+id+"/interest", client, nil)
+		})
+	}
+	close(start)
 	wg.Wait()
+	var winner, loser string
+	for i, result := range results {
+		var response struct {
+			RequestID  string `json:"request_id"`
+			Interested bool   `json:"interested"`
+			Error      struct {
+				Code string `json:"code"`
+			} `json:"error"`
+		}
+		if result.err != nil || json.Unmarshal(result.raw, &response) != nil {
+			t.Fatalf("race %s: invalid response %d %s: %v", ids[i], result.status, result.raw, result.err)
+		}
+		switch {
+		case result.status == http.StatusCreated && response.Interested && response.RequestID == ids[i]:
+			winner = ids[i]
+		case result.status == http.StatusConflict && response.Error.Code == "model_interest_overlap":
+			loser = ids[i]
+		default:
+			t.Fatalf("race %s: unexpected response %d %s", ids[i], result.status, result.raw)
+		}
+	}
+	if winner == "" || loser == "" {
+		t.Fatalf("race: expected one 201 and one 409 model_interest_overlap, got %d and %d", results[0].status, results[1].status)
+	}
 	st, raw = do(http.MethodGet, "/v1/model-requests/interests", client, nil)
-	_ = json.Unmarshal(raw, &listed)
-	var winner string
+	if st != http.StatusOK || json.Unmarshal(raw, &listed) != nil {
+		t.Fatalf("list after race: %d %s", st, raw)
+	}
 	n := 0
 	for _, it := range listed.Items {
-		if it.RequestID == idP1 || it.RequestID == idP2 {
+		if it.RequestID == loser {
+			t.Fatalf("race: losing request %s persisted", loser)
+		}
+		if it.RequestID == winner {
 			n++
-			winner = it.RequestID
 		}
 	}
 	if n != 1 {
-		t.Fatalf("race: want exactly 1 interest among pair, got %d (ok=%d fail=%d)", n, okCount.Load(), failCount.Load())
-	}
-	loser := idP1
-	if winner == idP1 {
-		loser = idP2
+		t.Fatalf("race: expected winning request %s once, got %d", winner, n)
 	}
 	// Losing request must still be refused with overlap code while winner is held.
 	st, raw = do(http.MethodPost, "/v1/model-requests/"+loser+"/interest", client, nil)
@@ -426,5 +443,9 @@ func TestModelRequestInterestsAPI(t *testing.T) {
 	st, raw = do(http.MethodPost, "/v1/model-requests/"+loser+"/interest", client, nil)
 	if st != 201 {
 		t.Fatalf("add loser after cancel: %d %s", st, raw)
+	}
+	st, raw = do(http.MethodDelete, "/v1/model-requests/"+loser+"/interest", client, nil)
+	if st != http.StatusOK {
+		t.Fatalf("remove test interest: %d %s", st, raw)
 	}
 }

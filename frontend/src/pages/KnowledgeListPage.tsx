@@ -62,17 +62,17 @@ function KnowledgeHub({ token, professional }: { token: string | null; professio
     const next = search.trim()
     if (next === filters.q) return
     const t = window.setTimeout(() => {
-      setParams(filtersToSearch({ ...filters, q: next }), { replace: true })
+      setParams(filtersToSearch({ ...filters, q: next }, params), { replace: true })
     }, 300)
     return () => window.clearTimeout(t)
-  }, [search, filters, setParams])
+  }, [search, filters, params, setParams])
 
-  function setFilters(next: KnowledgeFilters) {
+  function setFilters(next: KnowledgeFilters, preservePalette = false) {
     setSearch(next.q)
-    setParams(filtersToSearch(next), { replace: false })
+    setParams(filtersToSearch(next, preservePalette ? params : undefined), { replace: false })
   }
   function patch(partial: Partial<KnowledgeFilters>) {
-    setFilters({ ...filters, q: search.trim(), ...partial })
+    setFilters({ ...filters, q: search.trim(), ...partial }, true)
   }
 
   const facets = useQuery({
@@ -174,6 +174,15 @@ function KnowledgeHub({ token, professional }: { token: string | null; professio
   const productCats = productCategories.data?.items ?? []
 
   const activeChips: Array<{ key: string; label: string; clear: () => void }> = []
+  for (const key of ['tone', 'tone_sort']) {
+    const value = params.get(key)
+    if (!value) continue
+    activeChips.push({ key, label: key === 'tone' ? value : 'Сортировка оттенков', clear: () => {
+      const next = new URLSearchParams(params)
+      next.delete(key)
+      setParams(next, { replace: true })
+    } })
+  }
   if (filters.q) activeChips.push({ key: 'q', label: `«${filters.q}»`, clear: () => patch({ q: '' }) })
   if (filters.favorites) activeChips.push({ key: 'fav', label: 'Избранное', clear: () => patch({ favorites: false }) })
   if (filters.sort === 'new') activeChips.push({ key: 'new', label: 'Новое', clear: () => patch({ sort: '' }) })
@@ -360,7 +369,7 @@ function KnowledgeHub({ token, professional }: { token: string | null; professio
       {list.isError && <ErrorBanner error={list.error} fallbackTitle="Не удалось загрузить базу знаний" />}
 
       {facets.isError && <ErrorBanner error={facets.error} fallbackTitle="Не удалось загрузить фильтры" />}
-      {professional && <DyePalette key={params.toString()} filters={filters} token={token} />}
+      {professional && <DyePalette filters={filters} token={token} />}
 
       {catalogTree.length > 0 && (
         <CatalogTreeAccordion

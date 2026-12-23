@@ -26,7 +26,7 @@ const mockedRequest = vi.mocked(apiRequest)
 
 function UrlProbe() {
   const [params] = useSearchParams()
-  return <div data-testid="url-q">{params.get('q') ?? ''}</div>
+  return <div data-testid="url-q" data-query={params.toString()}>{params.get('q') ?? ''}</div>
 }
 
 function renderHub(path = '/knowledge') {
@@ -78,6 +78,21 @@ afterEach(() => {
 })
 
 describe('KnowledgeListPage search', () => {
+  it('keeps the palette in the URL during search, excludes it from API requests and clears it on reset', async () => {
+    renderHub('/knowledge?tone=Пепельный&tone_sort=asc')
+    const query = () => new URLSearchParams(screen.getByTestId('url-q').dataset.query)
+    fireEvent.change(await screen.findByTestId('kb-search'), { target: { value: '8.1' } })
+    await waitFor(() => expect(query().get('q')).toBe('8.1'), { timeout: 2000 })
+    expect(query().get('tone')).toBe('Пепельный')
+    expect(query().get('tone_sort')).toBe('asc')
+    await screen.findByText('Hit 8.1')
+    for (const [path] of mockedRequest.mock.calls) {
+      expect(path).not.toMatch(/[?&]tone(_sort)?=/)
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Сбросить всё' }))
+    await waitFor(() => expect(query().toString()).toBe(''))
+  })
+
   it('does not inject an unrelated brand when choosing a category during search', async () => {
     renderHub()
     fireEvent.change(await screen.findByTestId('kb-search'), { target: { value: 'Otium' } })

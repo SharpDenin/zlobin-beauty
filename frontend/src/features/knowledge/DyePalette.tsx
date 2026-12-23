@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useLayoutEffect, useMemo, useRef } from 'react'
 import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { apiRequest } from '@/shared/api/client'
@@ -40,12 +40,16 @@ async function loadPalette(filters: KnowledgeFilters, token: string | null, sign
 export function DyePalette({ filters, token }: { filters: KnowledgeFilters; token: string | null }) {
   const { search } = useLocation()
   const [params, setParams] = useSearchParams()
+  // The next select can fire before React Router commits the previous change.
+  const pending = useRef(params)
+  useLayoutEffect(() => { pending.current = params }, [params])
   const direction = params.get('tone') ?? ''
   const order = params.get('tone_sort') ?? ''
   const select = (name: string, value: string) => {
-    const next = new URLSearchParams(params)
+    const next = new URLSearchParams(pending.current)
     if (value) next.set(name, value)
     else next.delete(name)
+    pending.current = next
     setParams(next, { replace: true })
   }
   const query = useQuery({
@@ -82,7 +86,7 @@ export function DyePalette({ filters, token }: { filters: KnowledgeFilters; toke
       {lines.map((line, i) => {
         const first = line.tones[0].shades[0]
         return (
-          <details className="kb-line" key={line.key + direction + order} open={i === 0 || Boolean(direction || filters.q)}>
+          <details className="kb-line" key={line.key + direction} open={i === 0 || Boolean(direction || filters.q)}>
             <summary>
               <ShadeImage shade={first} token={token} tube />
               <span>

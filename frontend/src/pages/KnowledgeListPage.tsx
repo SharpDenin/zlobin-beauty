@@ -1,5 +1,5 @@
 import { Link, useSearchParams } from 'react-router-dom'
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type InfiniteData } from '@tanstack/react-query'
 import { DyePalette } from '@/features/knowledge/DyePalette'
 import { apiRequest } from '@/shared/api/client'
@@ -49,6 +49,14 @@ export function KnowledgeListPage() {
 function KnowledgeHub({ token, professional }: { token: string | null; professional: boolean }) {
   const qc = useQueryClient()
   const [params, setParams] = useSearchParams()
+  // A second change can arrive before the router has rendered the first.
+  // All controls, including the palette, must merge with the same pending URL.
+  const pending = useRef(params)
+  useLayoutEffect(() => { pending.current = params }, [params])
+  const commitParams = useCallback((next: URLSearchParams, replace: boolean) => {
+    pending.current = next
+    setParams(next, { replace })
+  }, [setParams])
   const filters = useMemo(() => filtersFromSearch(params), [params])
   const [search, setSearch] = useState(filters.q)
   const [drawer, setDrawer] = useState(false)
@@ -62,17 +70,24 @@ function KnowledgeHub({ token, professional }: { token: string | null; professio
     const next = search.trim()
     if (next === filters.q) return
     const t = window.setTimeout(() => {
-      setParams(filtersToSearch({ ...filters, q: next }, params), { replace: true })
+      const current = pending.current
+      commitParams(filtersToSearch({ ...filtersFromSearch(current), q: next }, current), true)
     }, 300)
     return () => window.clearTimeout(t)
-  }, [search, filters, params, setParams])
+  }, [search, filters, commitParams])
 
   function setFilters(next: KnowledgeFilters, preservePalette = false) {
     setSearch(next.q)
-    setParams(filtersToSearch(next, preservePalette ? params : undefined), { replace: false })
+    commitParams(filtersToSearch(next, preservePalette ? pending.current : undefined), false)
   }
   function patch(partial: Partial<KnowledgeFilters>) {
-    setFilters({ ...filters, q: search.trim(), ...partial }, true)
+    setFilters({ ...filtersFromSearch(pending.current), q: search.trim(), ...partial }, true)
+  }
+  function selectTone(key: 'tone' | 'tone_sort', value: string) {
+    const next = new URLSearchParams(pending.current)
+    if (value) next.set(key, value)
+    else next.delete(key)
+    commitParams(next, true)
   }
 
   const facets = useQuery({
@@ -174,14 +189,10 @@ function KnowledgeHub({ token, professional }: { token: string | null; professio
   const productCats = productCategories.data?.items ?? []
 
   const activeChips: Array<{ key: string; label: string; clear: () => void }> = []
-  for (const key of ['tone', 'tone_sort']) {
+  for (const key of ['tone', 'tone_sort'] as const) {
     const value = params.get(key)
     if (!value) continue
-    activeChips.push({ key, label: key === 'tone' ? value : 'Сортировка оттенков', clear: () => {
-      const next = new URLSearchParams(params)
-      next.delete(key)
-      setParams(next, { replace: true })
-    } })
+    activeChips.push({ key, label: key === 'tone' ? value : 'Сортировка оттенков', clear: () => selectTone(key, '') })
   }
   if (filters.q) activeChips.push({ key: 'q', label: `«${filters.q}»`, clear: () => patch({ q: '' }) })
   if (filters.favorites) activeChips.push({ key: 'fav', label: 'Избранное', clear: () => patch({ favorites: false }) })
@@ -369,7 +380,7 @@ function KnowledgeHub({ token, professional }: { token: string | null; professio
       {list.isError && <ErrorBanner error={list.error} fallbackTitle="Не удалось загрузить базу знаний" />}
 
       {facets.isError && <ErrorBanner error={facets.error} fallbackTitle="Не удалось загрузить фильтры" />}
-      {professional && <DyePalette filters={filters} token={token} />}
+      {professional && <DyePalette filters={filters} token={token} params={params} select={selectTone} />}
 
       {catalogTree.length > 0 && (
         <CatalogTreeAccordion

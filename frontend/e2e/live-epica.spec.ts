@@ -37,7 +37,8 @@ test('EPICA · 217 оттенков, фильтры, фото и точный п
   await expect(palette.locator('.kb-shade')).toHaveCount(217, { timeout: 25000 })
   await palette.getByLabel('Фильтр по цвету').selectOption({ label: 'Пепельный' })
   await palette.getByLabel('Сортировка').selectOption('asc')
-  await expect(page).toHaveURL(url => url.searchParams.get('tone') === 'Пепельный' && url.searchParams.get('tone_sort') === 'asc')
+  await expect(page).toHaveURL(url => url.searchParams.get('brand') === brand
+    && url.searchParams.get('tone') === 'Пепельный' && url.searchParams.get('tone_sort') === 'asc')
   await expect(palette.getByLabel('Фильтр по цвету')).toHaveValue('Пепельный')
   await expect(palette.getByLabel('Сортировка')).toHaveValue('asc')
   const shade = palette.locator('.kb-shade').filter({ hasText: /^8\.1$/ }).and(page.getByRole('link', { name: /COLORSHADE 8\.1 /i }))

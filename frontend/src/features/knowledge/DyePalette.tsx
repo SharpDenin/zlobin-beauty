@@ -1,5 +1,5 @@
-import { useLayoutEffect, useMemo, useRef } from 'react'
-import { Link, useLocation, useSearchParams } from 'react-router-dom'
+import { useMemo } from 'react'
+import { Link, useLocation } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { apiRequest } from '@/shared/api/client'
 import { ErrorBanner } from '@/shared/ui/ErrorBanner'
@@ -37,21 +37,17 @@ async function loadPalette(filters: KnowledgeFilters, token: string | null, sign
   return items
 }
 
-export function DyePalette({ filters, token }: { filters: KnowledgeFilters; token: string | null }) {
+type PaletteProps = {
+  filters: KnowledgeFilters
+  token: string | null
+  params: URLSearchParams
+  select: (key: 'tone' | 'tone_sort', value: string) => void
+}
+
+export function DyePalette({ filters, token, params, select }: PaletteProps) {
   const { search } = useLocation()
-  const [params, setParams] = useSearchParams()
-  // The next select can fire before React Router commits the previous change.
-  const pending = useRef(params)
-  useLayoutEffect(() => { pending.current = params }, [params])
   const direction = params.get('tone') ?? ''
   const order = params.get('tone_sort') ?? ''
-  const select = (name: string, value: string) => {
-    const next = new URLSearchParams(pending.current)
-    if (value) next.set(name, value)
-    else next.delete(name)
-    pending.current = next
-    setParams(next, { replace: true })
-  }
   const query = useQuery({
     queryKey: ['knowledge-palette', filters],
     queryFn: ({ signal }) => loadPalette(filters, token, signal),

@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -202,12 +203,7 @@ func TestEmailVerifyFlow(t *testing.T) {
 	for _, p := range prefs {
 		if p.Key == "ui.email_verify_prompt" {
 			foundPrompt = true
-			if !strings.Contains(string(p.Value), `"status":"pending"`) {
-				t.Fatalf("prompt pref: %s", p.Value)
-			}
-			if !strings.Contains(string(p.Value), `"sent":true`) {
-				t.Fatalf("prompt must record sent=true: %s", p.Value)
-			}
+			checkEmailPrompt(t, p.Value, true)
 		}
 	}
 	if !foundPrompt {
@@ -233,6 +229,17 @@ func TestEmailVerifyFlow(t *testing.T) {
 	}
 }
 
+func checkEmailPrompt(t *testing.T, value []byte, sent bool) {
+	t.Helper()
+	var prompt struct {
+		Status string `json:"status"`
+		Sent   *bool  `json:"sent"`
+	}
+	if err := json.Unmarshal(value, &prompt); err != nil || prompt.Status != "pending" || prompt.Sent == nil || *prompt.Sent != sent {
+		t.Fatalf("expected pending verification prompt with sent=%v, got %s (%v)", sent, value, err)
+	}
+}
+
 func TestRegisterEmailVerifyMailerMissing(t *testing.T) {
 	svc, _ := identityTestService(t)
 	svc.mailer = mailer.NewMock(false)
@@ -250,10 +257,12 @@ func TestRegisterEmailVerifyMailerMissing(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, p := range prefs {
-		if p.Key == "ui.email_verify_prompt" && strings.Contains(string(p.Value), `"sent":true`) {
-			t.Fatalf("sent must be false: %s", p.Value)
+		if p.Key == "ui.email_verify_prompt" {
+			checkEmailPrompt(t, p.Value, false)
+			return
 		}
 	}
+	t.Fatal("missing verification prompt")
 }
 
 func TestEmailVerifyExpiredAndMailerMissing(t *testing.T) {

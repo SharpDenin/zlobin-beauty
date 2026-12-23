@@ -387,6 +387,7 @@ export function WarehousePage() {
 
       <section className="card stack saloni-warehouse-location">
         <h2>Место хранения</h2>
+        {locations.isLoading && <div className="skeleton skeleton-line" aria-label="Загрузка складов" aria-busy="true" />}
         {eligibleOrgs.length > 1 && (
           <label className="field">Организация
             <select value={orgId} onChange={event => setParams({ organization_id: event.target.value })}>
@@ -568,7 +569,8 @@ export function WarehousePage() {
             </select>
           </div>
         </div>
-        {!activeLoc && <EmptyState title="Выберите или создайте склад" />}
+        {locations.isSuccess && !activeLoc && locationsList.length > 0 && <EmptyState title="Выберите доступный склад" />}
+        {locations.isSuccess && !activeLoc && !locationsList.length && !repMode && <EmptyState title="Создайте склад для учёта остатков" />}
         {stock.isError && <ErrorBanner error={stock.error} fallbackTitle="Не удалось загрузить остатки" />}
         {stock.isLoading && <div className="skeleton skeleton-card" aria-busy="true" />}
         {stock.data && stock.data.items.length === 0 && <EmptyState title="Остатков нет" text="Выполните приёмку, чтобы увидеть позиции." />}

@@ -1,5 +1,5 @@
 import { Navigate, Outlet, Link, matchPath, useLocation, useNavigate } from 'react-router-dom'
-import { useEffect, useId, useState, type ReactNode } from 'react'
+import { Suspense, useEffect, useId, useState, type ReactNode } from 'react'
 import { hasMasterAccess, hasSalonAdmin, hasSupplierAccess, hasSupplierRepAccess, hasSystemAdmin, useAuth } from '@/features/auth/AuthProvider'
 import { useCabinet, type CabinetFeature, type NavLink } from '@/shared/lib/cabinet'
 import { NavHistoryTracker } from '@/shared/ui/BackButton'
@@ -338,7 +338,7 @@ function AppShellInner() {
           </div>
           {(homeRoute || location.pathname === '/admin') && <NotificationHistory />}
         </header>
-        {cabinet.ready ? <Outlet /> : <PageLoading label="Загрузка разделов" />}
+        {cabinet.ready ? <Suspense fallback={<PageLoading />}><Outlet /></Suspense> : <PageLoading label="Загрузка разделов" />}
       </div>
       <Drawer
         open={mobile && mobileSidebarOpen}

@@ -31,7 +31,6 @@ import { SupplierHomePage } from '@/pages/SupplierHomePage'
 import { SupplierProductsPage } from '@/pages/SupplierProductsPage'
 import { SupplierProductEditPage } from '@/pages/SupplierProductEditPage'
 import { SupplierOrdersPage } from '@/pages/SupplierOrdersPage'
-import { SalonReportsPage } from '@/pages/SalonReportsPage'
 import { ShopPage } from '@/pages/ShopPage'
 import { SalonPickupPage } from '@/pages/SalonPickupPage'
 import { SupplierClientOrdersPage } from '@/pages/SupplierClientOrdersPage'
@@ -69,10 +68,7 @@ import { CosmeticsOrdersPage } from '@/pages/CosmeticsOrdersPage'
 import { ServicesPage } from '@/pages/ServicesPage'
 import { KnowledgeListPage } from '@/pages/KnowledgeListPage'
 import { KnowledgeArticlePage } from '@/pages/KnowledgeArticlePage'
-import { KnowledgeEditorPage } from '@/pages/KnowledgeEditorPage'
-import { SupplierAnalyticsPage } from '@/pages/SupplierAnalyticsPage'
 import { SupplierTeamPage } from '@/pages/SupplierTeamPage'
-import { SupplierRepDetailPage } from '@/pages/SupplierRepDetailPage'
 import { RecurringPage } from '@/pages/RecurringPage'
 import { StaffPage } from '@/pages/StaffPage'
 import { InviteMasterPage } from '@/pages/InviteMasterPage'
@@ -92,7 +88,14 @@ import { ErrorBoundary } from '@/shared/ui/ErrorBoundary'
 import { ToastProvider } from '@/shared/ui/Toast'
 import { PwaProvider } from '@/features/pwa/PwaProvider'
 import { PageLoading } from '@/shared/ui/PageLoading'
-import type { ReactNode } from 'react'
+import { lazy, type ReactNode } from 'react'
+
+// Keep the editor and chart engines out of the startup bundle. Workbox still
+// precaches these route chunks with the rest of the installed app.
+const KnowledgeEditorPage = lazy(() => import('@/pages/KnowledgeEditorPage').then(m => ({ default: m.KnowledgeEditorPage })))
+const SalonReportsPage = lazy(() => import('@/pages/SalonReportsPage').then(m => ({ default: m.SalonReportsPage })))
+const SupplierAnalyticsPage = lazy(() => import('@/pages/SupplierAnalyticsPage').then(m => ({ default: m.SupplierAnalyticsPage })))
+const SupplierRepDetailPage = lazy(() => import('@/pages/SupplierRepDetailPage').then(m => ({ default: m.SupplierRepDetailPage })))
 
 function PublicOnly({ children }: { children: ReactNode }) {
   const { user, loading } = useAuth()

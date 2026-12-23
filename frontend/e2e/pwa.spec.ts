@@ -91,11 +91,15 @@ test.describe('PWA', () => {
         await expect(page.getByRole('heading', { name: 'Вход' })).toBeVisible()
         if (process.env.SALON_X_QA === '1') {
           expect(shell?.headers()['content-security-policy']).toContain("default-src 'self'")
-          expect(await page.evaluate(async () => {
+          const cachedPaths = await page.evaluate(async () => {
             const cachesInUse = await Promise.all((await caches.keys()).map(key => caches.open(key)))
             const requests = (await Promise.all(cachesInUse.map(cache => cache.keys()))).flat()
-            return requests.filter(req => /^\/(?:api|v1)\//.test(new URL(req.url).pathname)).length
-          })).toBe(0)
+            return requests.map(req => new URL(req.url).pathname)
+          })
+          expect(cachedPaths.filter(path => /^\/(?:api|v1)\//.test(path))).toEqual([])
+          for (const route of ['KnowledgeEditorPage', 'SalonReportsPage', 'SupplierAnalyticsPage', 'SupplierRepDetailPage']) {
+            expect(cachedPaths.some(path => path.startsWith('/assets/' + route + '-') && path.endsWith('.js')), route).toBe(true)
+          }
         }
       } finally {
         await page.context().setOffline(false)

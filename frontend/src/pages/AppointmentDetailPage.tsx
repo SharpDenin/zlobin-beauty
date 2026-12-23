@@ -18,7 +18,7 @@ import { EmptyState } from '@/shared/ui/EmptyState'
 import { MediaImage } from '@/shared/ui/MediaImage'
 import { Modal } from '@/shared/ui/Modal'
 import { useToast } from '@/shared/ui/Toast'
-import { ServiceSchemeForm, buildCategoryFields } from '@/features/scheme/ServiceSchemeForm'
+import { ServiceSchemeForm, buildCategoryFields, emptySchemeDose } from '@/features/scheme/ServiceSchemeForm'
 import { VisitSchemeSummary } from '@/features/scheme/VisitSchemeSummary'
 import { hasColorFormulaInput } from '@/shared/lib/visit-visibility'
 import { AppointmentMaterialsForm } from '@/pages/MasterInventoryPage'
@@ -91,9 +91,7 @@ function AppointmentDetail({ id }: { id?: string }) {
   const [technique, setTechnique] = useState('')
   const [schemeFields, setSchemeFields] = useState<Record<string, string>>({})
   const [notes, setNotes] = useState('')
-  const [productName, setProductName] = useState('')
-  const [productQty, setProductQty] = useState('')
-  const [proportion, setProportion] = useState('')
+  const [doses, setDoses] = useState(() => [emptySchemeDose()])
   const [skipScheme, setSkipScheme] = useState(false)
   const [skipConfirmed, setSkipConfirmed] = useState(false)
   const [omitFormula, setOmitFormula] = useState(false)
@@ -192,8 +190,9 @@ function AppointmentDetail({ id }: { id?: string }) {
         qc.invalidateQueries({ queryKey: ['owner-start-appointments'] }),
         qc.invalidateQueries({ queryKey: ['slots'] }),
       ])
-      if (vars.path.includes('complete')) {
-        await qc.invalidateQueries({ queryKey: ['clients'] })
+      if (action === 'complete') {
+        await Promise.all(['clients', 'client-formulas', 'client-visits', 'me-inventory', 'repeat-options']
+          .map(key => qc.invalidateQueries({ queryKey: [key] })))
       }
     },
     onError: (e) => {
@@ -255,7 +254,9 @@ function AppointmentDetail({ id }: { id?: string }) {
       && ['master', 'owner', 'admin'].includes(member.role)))
   const canConfirm = a.status === 'pending_confirmation' && (isMaster || canConfirmForSalon)
   const needsCardView = isMaster && Boolean(a.requires_client_card_view)
-  const hasFormula = hasColorFormulaInput(schemeFields, productName)
+  const components = doses.filter(dose => dose.name.trim())
+  const missingDoseName = doses.some(dose => !dose.name.trim() && (dose.brand.trim() || dose.qty.trim() || dose.proportion.trim()))
+  const hasFormula = hasColorFormulaInput(schemeFields, 'product' in schemeFields ? '' : components[0]?.name)
   const canOmitFormula = isPremium && hasFormula
   const timezone = resolveServiceTimezone(a.location_timezone, a.location_city)
   const start = formatLocalInTimezone(a.starts_at, timezone, { hour: '2-digit', minute: '2-digit' })
@@ -514,13 +515,10 @@ function AppointmentDetail({ id }: { id?: string }) {
                 onTechniqueChange={setTechnique}
                 notes={notes}
                 onNotesChange={setNotes}
-                productName={productName}
-                onProductNameChange={setProductName}
-                productQty={productQty}
-                onProductQtyChange={setProductQty}
-                proportion={proportion}
-                onProportionChange={setProportion}
+                doses={doses}
+                onDosesChange={setDoses}
               />
+              {missingDoseName && <p role="alert" className="error">Укажите продукт для каждой заполненной дозировки.</p>}
               {canSkipScheme && (
                 <label className="field-check">
                   <input
@@ -552,7 +550,7 @@ function AppointmentDetail({ id }: { id?: string }) {
                     checked={omitFormula}
                     onChange={(e) => setOmitFormula(e.target.checked)}
                   />
-                  <span>Не указывать формулу</span>
+                  <span>Скрыть формулу от клиента и других мастеров</span>
                 </label>
               )}
               <p className="muted saloni-only-mobile">После сохранения визит будет отмечен завершённым.</p>
@@ -560,7 +558,7 @@ function AppointmentDetail({ id }: { id?: string }) {
                 className="btn btn-primary"
                 type="button"
                 data-testid="complete-appointment"
-                disabled={act.isPending || (skipScheme && !skipConfirmed)}
+                disabled={act.isPending || missingDoseName || (skipScheme && !skipConfirmed)}
                 onClick={() =>
                   act.mutate({
                     path: `/v1/appointments/${a.id}/complete`,
@@ -570,7 +568,7 @@ function AppointmentDetail({ id }: { id?: string }) {
                       technique,
                       notes,
                       category_fields: buildCategoryFields(undefined, schemeFields, technique),
-                      components: productName ? [{ name: productName, qty: productQty, proportion, unit: 'г' }] : [],
+                      components,
                     },
                   })
                 }

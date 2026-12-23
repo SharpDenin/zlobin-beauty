@@ -41,14 +41,18 @@ func TestVisitTechnicalViewFreePeerHidesBoth(t *testing.T) {
 	}
 }
 
-func TestVisitTechnicalViewClientKeepsExistingRules(t *testing.T) {
-	open := VisitTechnicalView(false, true, false, true, false)
-	if !open.RevealScheme || !open.RevealFormula {
-		t.Fatalf("client should see unskipped scheme and formula: %+v", open)
-	}
-	skipped := VisitTechnicalView(false, true, true, false, true)
-	if skipped.RevealScheme || !skipped.RevealFormula {
-		t.Fatalf("client should not see skipped scheme: %+v", skipped)
+func TestVisitTechnicalViewClientRespectsBothPrivacyFlags(t *testing.T) {
+	for _, owner := range []bool{false, true} {
+		for _, paid := range []bool{false, true} {
+			for _, skip := range []bool{false, true} {
+				for _, omit := range []bool{false, true} {
+					v := VisitTechnicalView(owner, true, skip, omit, paid)
+					if v.RevealScheme != !skip || v.RevealFormula != !omit {
+						t.Fatalf("client owner=%v premium=%v skip=%v omit=%v: %+v", owner, paid, skip, omit, v)
+					}
+				}
+			}
+		}
 	}
 }
 

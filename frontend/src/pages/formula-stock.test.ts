@@ -10,6 +10,14 @@ const recipe: ColorRecipe = { id: 'r', created_at: '2026-01-02', brand: 'EPICA',
   components: [{ label: '8.1 30g' }, { name: 'E-081', qty: '15,5', unit: 'г' }] }
 
 describe('повтор состава окрашивания', () => {
+  it('показывает ошибку для старых повреждённых записей и не заказывает их', () => {
+    for (const components of [{}, [null], [{ label: 81, qty: '5 г' }], [{ label: '8.1', brand: {}, qty: 1 }]]) {
+      const result = compareFormula({ ...recipe, components } as ColorRecipe, [row])
+      expect(result.order).toEqual([])
+      expect(result.unresolved).toHaveLength(1)
+      expect(result.unresolved[0].message).toContain('Не удалось прочитать')
+    }
+  })
   it('сначала суммирует дозы, учитывает резерв и остаток поставки один раз', () => {
     const { lines, order } = compareFormula(recipe, [row])
     expect(lines[0]).toMatchObject({ required: 45.5, available: 30, incoming: 5 })

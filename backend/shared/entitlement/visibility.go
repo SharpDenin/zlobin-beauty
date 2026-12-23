@@ -20,16 +20,16 @@ type TechnicalView struct {
 // VisitTechnicalView evaluates skip_service_scheme, omit_formula and subscription independently.
 //
 // isOwner — assigned master of this visit (always sees own stored data).
-// isClient — the client of this visit (existing client rules; omit_formula does not hide from them).
+// isClient — the client of this visit, even if they also manage the salon.
 // skipScheme — skip_service_scheme was set at completion (do not disclose scheme to others).
-// omitFormula — formula is withheld from other professionals.
+// omitFormula — formula is withheld from the client and other professionals.
 // viewerPremium — effective paid/trial plan of the viewer.
 func VisitTechnicalView(isOwner, isClient, skipScheme, omitFormula, viewerPremium bool) TechnicalView {
+	if isClient {
+		return TechnicalView{RevealScheme: !skipScheme, RevealFormula: !omitFormula}
+	}
 	if isOwner {
 		return TechnicalView{RevealScheme: true, RevealFormula: true}
-	}
-	if isClient {
-		return TechnicalView{RevealScheme: !skipScheme, RevealFormula: true}
 	}
 	if !viewerPremium {
 		return TechnicalView{RevealScheme: false, RevealFormula: false}

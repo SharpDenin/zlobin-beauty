@@ -431,13 +431,67 @@ func (s *Service) AddNote(ctx context.Context, cardID, actor, visitID uuid.UUID,
 	}))
 }
 
+// Older recipes use free-text entries or a label and an amount. Newer visits
+// store a structured dose. Both forms must be safe to render and match to stock.
+func validFormulaComponents(raw json.RawMessage) bool {
+	var parts []any
+	if err := json.Unmarshal(raw, &parts); err != nil || parts == nil {
+		return false
+	}
+	for _, part := range parts {
+		switch v := part.(type) {
+		case string:
+			if strings.TrimSpace(v) == "" {
+				return false
+			}
+		case map[string]any:
+			named := false
+			for _, key := range []string{"name", "label", "code", "product_id", "brand", "unit", "proportion"} {
+				value, exists := v[key]
+				if !exists {
+					continue
+				}
+				text, ok := value.(string)
+				if !ok {
+					return false
+				}
+				if key == "product_id" && text != "" {
+					if id, err := uuid.Parse(text); err != nil || id == uuid.Nil {
+						return false
+					}
+				}
+				if (key == "label" || key == "name" || key == "code" || key == "product_id") && strings.TrimSpace(text) != "" {
+					named = true
+				}
+			}
+			if !named {
+				return false
+			}
+			for _, key := range []string{"qty", "grams", "amount"} {
+				switch v[key].(type) {
+				case nil, string, float64:
+				default:
+					return false
+				}
+			}
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 func (s *Service) AddFormula(ctx context.Context, cardID, actor uuid.UUID, name, brand string, components json.RawMessage, oxidizer, ratio, comment string, visitID *uuid.UUID, omitFormula bool) (*domain.ColorFormula, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return nil, apperr.Validation("name is required")
 	}
-	if _, err := s.GetCard(ctx, cardID, actor); err != nil {
+	card, err := s.GetCard(ctx, cardID, actor)
+	if err != nil {
 		return nil, err
+	}
+	if actor == uuid.Nil || card.UserID == actor {
+		return nil, apperr.Forbidden("clients cannot add formulas to their own card")
 	}
 	if omitFormula {
 		snap, err := s.entitlementSnapshot(ctx, actor)
@@ -453,11 +507,14 @@ func (s *Service) AddFormula(ctx context.Context, cardID, actor uuid.UUID, name,
 		if visit == nil || visit.ClientCardID != cardID {
 			return nil, apperr.Validation("visit_id does not belong to this card")
 		}
+		if visit.MasterUserID != actor {
+			return nil, apperr.Forbidden("only the assigned master can record this visit's formula")
+		}
 	}
 	if len(components) == 0 {
 		components = json.RawMessage("[]")
-	} else if !json.Valid(components) {
-		return nil, apperr.Validation("components must be valid json")
+	} else if !validFormulaComponents(components) {
+		return nil, apperr.Validation("invalid formula components")
 	}
 	f := domain.ColorFormula{
 		ID: ids.New(), ClientCardID: cardID, VisitID: visitID, Name: name, Brand: strings.TrimSpace(brand),

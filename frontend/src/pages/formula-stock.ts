@@ -3,7 +3,17 @@ import type { InventoryItem } from './inventory-helpers'
 
 export type FormulaPart = string | {
   product_id?: string; brand?: string; label?: string; name?: string; code?: string
-  amount?: string; grams?: number | string; qty?: string | number; unit?: string; proportion?: string
+  amount?: number | string; grams?: number | string; qty?: string | number; unit?: string; proportion?: string
+}
+
+// Legacy records could contain arbitrary JSON, including null entries.
+export function isFormulaPart(value: unknown): value is FormulaPart {
+  if (typeof value === 'string') return Boolean(value.trim())
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const row = value as Record<string, unknown>
+  return ['name', 'label', 'code', 'product_id'].some(key => typeof row[key] === 'string' && row[key].trim())
+    && ['name', 'label', 'code', 'product_id', 'brand', 'unit', 'proportion'].every(key => row[key] == null || typeof row[key] === 'string')
+    && ['qty', 'grams', 'amount'].every(key => row[key] == null || typeof row[key] === 'number' || typeof row[key] === 'string')
 }
 
 export type ColorRecipe = {
@@ -68,7 +78,12 @@ export function compareFormula(recipe: ColorRecipe, items: InventoryItem[], over
   const totals = new Map<string, StockLine>()
   const unresolved: Array<{ index: number; part: Ingredient; message: string; needsProduct?: boolean }> = []
   if (recipe.redacted) return { lines: [], unresolved, order: [] }
-  for (const [index, raw] of (recipe.components ?? []).entries()) {
+  const components = recipe.components ?? []
+  for (const [index, raw] of (Array.isArray(components) ? components : [null]).entries()) {
+    if (!isFormulaPart(raw)) {
+      unresolved.push({ index, part: readIngredient('Компонент ' + (index + 1)), message: 'Не удалось прочитать дозировку. Проверьте состав.' })
+      continue
+    }
     const part = readIngredient(raw, recipe.brand)
     const row = resolveStock({ ...part, id: overrides[index] || part.id }, items)
     if (!(Number.isFinite(part.qty) && part.qty > 0) || !part.unit) {

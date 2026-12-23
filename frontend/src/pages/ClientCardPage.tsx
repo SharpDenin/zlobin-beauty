@@ -10,6 +10,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { VisitSchemeSummary } from '@/features/scheme/VisitSchemeSummary'
 import { RepeatOffer } from '@/pages/RepeatOffer'
 import { FormulaStock, RepeatPreference } from './FormulaStock'
+import { isFormulaPart, type ColorRecipe, type FormulaPart } from './formula-stock'
 import { Hint } from '@/shared/ui/Hint'
 import { toast } from '@/shared/ui/Toast'
 import { Modal } from '@/shared/ui/Modal'
@@ -62,19 +63,11 @@ type VisitNote = {
   completed_at: string
 }
 
-type Formula = {
-  id: string
-  repeat_requested?: boolean
-  visit_id?: string
-  name?: string
-  brand?: string
+type Formula = ColorRecipe & {
   oxidizer?: string
   ratio?: string
   comment?: string
-  created_at: string
-  redacted?: boolean
   omit_formula?: boolean
-  components?: Array<{ label?: string; amount?: string; name?: string; code?: string; grams?: number | string; qty?: string; unit?: string; proportion?: string } | string>
 }
 
 type CardConsultation = {
@@ -115,18 +108,8 @@ const formulaSchema = z.object({
   comment: z.string().optional(),
 })
 
-type FormulaComponent = {
-  label?: string
-  name?: string
-  code?: string
-  amount?: string
-  grams?: number | string
-  qty?: string
-  unit?: string
-  proportion?: string
-}
-
-export function formatFormulaComponent(component: FormulaComponent | string): string {
+export function formatFormulaComponent(component: FormulaPart): string {
+  if (!isFormulaPart(component)) return 'Компонент не распознан'
   if (typeof component === 'string') return component.trim()
   const name = [component.label, component.name, component.code].find((part) => part && String(part).trim()) ?? ''
   const grams = component.grams != null && String(component.grams).trim() !== '' ? `${component.grams} г` : ''
@@ -134,11 +117,11 @@ export function formatFormulaComponent(component: FormulaComponent | string): st
     .map((part) => (part == null ? '' : String(part).trim()))
     .filter(Boolean)
     .join(' ')
-  return [String(name).trim(), amount].filter(Boolean).join(' · ')
+  return [component.brand?.trim(), String(name).trim(), amount].filter(Boolean).join(' · ')
 }
 
 function formulaComponents(f: Formula): string[] {
-  if (!f.components || f.components.length === 0) return []
+  if (!Array.isArray(f.components)) return []
   return f.components.map((c) => formatFormulaComponent(c)).filter(Boolean)
 }
 
@@ -584,7 +567,7 @@ export function ClientCardPage() {
             </button>
           )}
           {canBook && (
-            <Link className="btn btn-primary" to={`/calendar?client=${encodeURIComponent(card.id)}`} data-testid="client-book-cta">
+            <Link className="btn btn-primary" to={`/calendar?client=${encodeURIComponent(card.id)}${managesCard ? '&scope=salon' : ''}`} data-testid="client-book-cta">
               Записать на приём
             </Link>
           )}
@@ -982,7 +965,7 @@ export function ClientCardPage() {
                 )
               })}
             </div>
-            {canMaster && (
+            {canMaster && !isCardOwner && (
               <form className="card stack" onSubmit={formulaForm.handleSubmit((v) => saveFormula.mutate(v))}>
                 <h3>Новый состав</h3>
                 <div className="field">
@@ -1017,7 +1000,7 @@ export function ClientCardPage() {
                       checked={omitFormula}
                       onChange={(e) => setOmitFormula(e.target.checked)}
                     />
-                    <span>Не указывать формулу</span>
+                    <span>Скрыть формулу от клиента и других мастеров</span>
                   </label>
                 )}
                 <button className="btn btn-primary btn-block" type="submit" disabled={saveFormula.isPending}>

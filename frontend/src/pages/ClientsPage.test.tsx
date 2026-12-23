@@ -147,10 +147,48 @@ describe('client directory', () => {
     renderClientRoute()
     fireEvent.click(await screen.findByRole('link', { name: /Яна Орлова.*Активные/ }))
 
-    expect(await screen.findByTestId('client-book-cta')).toHaveAttribute('href', '/calendar?client=known-card')
+    expect(await screen.findByTestId('client-book-cta')).toHaveAttribute('href', '/calendar?client=known-card&scope=salon')
     expect(screen.getByRole('link', { name: 'Позвонить' })).toHaveAttribute('href', 'tel:+79991234567')
     expect(screen.getByRole('button', { name: 'Редактировать' })).toBeVisible()
     fireEvent.click(screen.getByTestId('client-tab-history'))
     expect(await screen.findByTestId('client-tab-history-panel')).toBeVisible()
+  })
+
+  it('keeps repeat private for a client who is also a master', async () => {
+    mocks.auth.mockReturnValue({ accessToken: 'token', user: { id: knownCard.user_id, roles: ['master', 'client'] } })
+    mocks.api.mockImplementation(async (path: string) => {
+      if (path === '/v1/clients/id/known-card') return { ...knownCard, preferences: '' }
+      if (path.endsWith('/formulas')) return { items: [
+        { id: 'hidden', created_at: '2026-03-01', redacted: true, repeat_requested: true },
+      ] }
+      return { items: [] }
+    })
+    renderClientRoute('/clients/known-card')
+    expect(await screen.findByRole('checkbox', { name: 'Как в прошлый раз' })).toBeChecked()
+    fireEvent.click(screen.getByTestId('client-tab-analyses'))
+    expect(screen.getByTestId('formula-redacted')).toBeVisible()
+    expect(screen.queryByText('Новый состав')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('formula-stock')).not.toBeInTheDocument()
+    expect(mocks.api.mock.calls.some(([path]) => path.includes('/inventory'))).toBe(false)
+  })
+
+  it('never substitutes the first active salon for the card’s former salon', async () => {
+    mocks.auth.mockReturnValue({ accessToken: 'token', user: { id: 'master', roles: ['master'] } })
+    mocks.cabinet.mockReturnValue({
+      ...ownerContext, kind: 'private_master', selectedOrg: null, selectedBranch: null,
+      master: { id: 'master-profile' }, capabilities: { isMaster: true },
+    })
+    mocks.api.mockImplementation(async (path: string) => {
+      if (path === '/v1/clients/id/known-card') return { ...knownCard, organization_id: 'former', preferences: '' }
+      if (path === '/v1/organizations/mine') return { items: [salon] }
+      if (path.endsWith('/formulas')) return { items: [
+        { id: 'visible', created_at: '2026-03-01', repeat_requested: true, components: ['8.1 15 г'] },
+      ] }
+      return { items: [] }
+    })
+    renderClientRoute('/clients/known-card')
+    expect(await screen.findByText('Склад недоступен')).toBeVisible()
+    expect(screen.getByTestId('client-book-cta')).toHaveAttribute('href', '/calendar?client=known-card')
+    expect(mocks.api.mock.calls.some(([path]) => path.includes('/inventory'))).toBe(false)
   })
 })

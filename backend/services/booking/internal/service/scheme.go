@@ -284,7 +284,10 @@ func (s *Service) GetVisitScheme(ctx context.Context, appointmentID, actor uuid.
 	view.FormulaRedacted = !vis.RevealFormula
 	if vis.RevealScheme {
 		view.Technique = item.Technique
-		view.Notes = item.Notes
+		// The same notes are also stored as the private formula comment.
+		if !item.OmitFormula || vis.RevealFormula {
+			view.Notes = item.Notes
+		}
 	}
 	view.CategoryFields = projectCategoryFields(item.CategoryFields, vis.RevealScheme, vis.RevealFormula)
 	if vis.RevealFormula {
@@ -590,7 +593,10 @@ func hasFormulaContent(scheme *VisitSchemeInput) bool {
 			return true
 		}
 	}
-	fields := parseCategoryFields(scheme.CategoryFields)
+	return hasFormulaFields(parseCategoryFields(scheme.CategoryFields))
+}
+
+func hasFormulaFields(fields map[string]string) bool {
 	for _, key := range entitlement.FormulaFieldKeys {
 		if strings.TrimSpace(fields[key]) != "" {
 			return true
@@ -631,6 +637,12 @@ func (s *Service) persistColorFormula(ctx context.Context, a *domain.Appointment
 	if scheme == nil || (!hasFormulaContent(scheme) && !scheme.OmitFormula) {
 		return
 	}
+	fields := parseCategoryFields(scheme.CategoryFields)
+	// A care product is part of the service scheme. It must not replace the
+	// client's last colour recipe or clear their pending repeat request.
+	if domain.ResolveSchemeCategory(a.ServiceName) != domain.SchemeCategoryColoring && !hasFormulaFields(fields) {
+		return
+	}
 	if s.clientsURL == "" || s.internalToken == "" {
 		slog.Warn("persist color formula skipped: clients URL or internal token missing", "appointment_id", a.ID)
 		return
@@ -638,7 +650,6 @@ func (s *Service) persistColorFormula(ctx context.Context, a *domain.Appointment
 	// CompleteVisit already authorized omit_formula. Do not second-guess here:
 	// dropping the flag would leak the formula through the clients list endpoint.
 	omit := scheme.OmitFormula
-	fields := parseCategoryFields(scheme.CategoryFields)
 	name := strings.TrimSpace(fields["formula"])
 	if name == "" {
 		name = strings.TrimSpace(fields["dye"])
@@ -655,11 +666,14 @@ func (s *Service) persistColorFormula(ctx context.Context, a *domain.Appointment
 			"label": c.Name, "brand": c.Brand, "qty": c.Qty, "unit": c.Unit, "proportion": c.Proportion,
 		})
 	}
-	if dye := strings.TrimSpace(fields["dye"]); dye != "" {
-		comps = append(comps, map[string]string{"label": dye})
-	}
-	if shades := strings.TrimSpace(fields["shades"]); shades != "" {
-		comps = append(comps, map[string]string{"label": shades})
+	// The template repeats the dye and shade as free text. Treat them as
+	// ingredients only when the master hasn't provided individual doses.
+	if len(comps) == 0 {
+		for _, key := range []string{"dye", "shades"} {
+			if label := strings.TrimSpace(fields[key]); label != "" {
+				comps = append(comps, map[string]string{"label": label})
+			}
+		}
 	}
 	compJSON, _ := json.Marshal(comps)
 	var compsAny any

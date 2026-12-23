@@ -43,12 +43,10 @@ export function RepeatPreference({ cardId, token, recipe }: Props) {
 }
 
 export function FormulaStock({ token, recipe, organizationId }: Omit<Props, 'cardId'> & { organizationId: string }) {
-  const { orgs, buyerOrgId } = useInventoryBuyer()
+  const { orgs, buyerOrgId: orgId, buyerOrg } = useInventoryBuyer(organizationId)
   const navigate = useNavigate()
   const [overrides, setOverrides] = useState<Record<number, string>>({})
-  const orgId = orgs.data?.items.find(org => org.organization.id === organizationId
-    && org.roles.some(role => ['owner', 'admin', 'master'].includes(role)))?.organization.id ?? buyerOrgId
-  const warehouse = orgs.data?.items.find(org => org.organization.id === orgId)?.organization.name
+  const warehouse = buyerOrg?.organization.name
   const inventory = useQuery({
     queryKey: ['me-inventory', orgId],
     queryFn: () => apiRequest<{ items: InventoryItem[] }>(`/v1/me/inventory?organization_id=${orgId}`, { token }),

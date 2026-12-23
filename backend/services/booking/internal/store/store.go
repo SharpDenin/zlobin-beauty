@@ -167,13 +167,34 @@ ORDER BY starts_at`, masterUserID, from, to)
 }
 
 func (s *Store) CreateAppointment(ctx context.Context, a domain.Appointment) error {
-	return insertAppointment(ctx, s.pool, a)
+	return retryAppointmentWrite(ctx, func() error { return insertAppointment(ctx, s.pool, a) })
+}
+
+// Two inserts can wait on each other while checking appointments_no_overlap.
+// Only retry a transaction PostgreSQL explicitly aborted. A lost connection
+// during commit is ambiguous, and notifications must stay outside the retry.
+func retryAppointmentWrite(ctx context.Context, write func() error) error {
+	for attempt := 0; attempt < 3; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		err := write()
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) || (pgErr.Code != pgerrcode.DeadlockDetected && pgErr.Code != pgerrcode.SerializationFailure) {
+			return err
+		}
+	}
+	return apperr.ConflictCode(apperr.CodeAppointmentConcurrent, "Расписание изменилось. Обновите календарь и повторите попытку.")
 }
 
 func (s *Store) CreateAppointments(ctx context.Context, items []domain.Appointment) error {
 	if len(items) == 0 {
 		return nil
 	}
+	return retryAppointmentWrite(ctx, func() error { return s.createAppointmentsOnce(ctx, items) })
+}
+
+func (s *Store) createAppointmentsOnce(ctx context.Context, items []domain.Appointment) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -328,6 +349,10 @@ VALUES ($1,$2,$3,$4,$5,$6,$7)`, idsNew(), id, from, to, actor, reason, at); err 
 }
 
 func (s *Store) Reschedule(ctx context.Context, id uuid.UUID, fromStatus string, starts, ends time.Time, actor uuid.UUID, at time.Time) error {
+	return retryAppointmentWrite(ctx, func() error { return s.rescheduleOnce(ctx, id, fromStatus, starts, ends, actor, at) })
+}
+
+func (s *Store) rescheduleOnce(ctx context.Context, id uuid.UUID, fromStatus string, starts, ends time.Time, actor uuid.UUID, at time.Time) error {
 	duration := int(ends.Sub(starts).Minutes())
 	if duration < 1 {
 		duration = 1

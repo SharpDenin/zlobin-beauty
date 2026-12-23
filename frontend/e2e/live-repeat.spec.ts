@@ -145,6 +145,37 @@ test('QA · Общий поиск нового клиента по имени и
   }
 })
 
+test('QA · Два клиента одновременно бронируют одно время через Gateway', async ({ request, baseURL }) => {
+  expect(baseURL).toBe(ui)
+  expect(process.env.VITE_API_BASE_URL).toBe(gateway)
+  const master = await authenticate(request, 'master1@demo.local')
+  const clients = await Promise.all(['client1@demo.local', clientEmail].map(email => authenticate(request, email)))
+  const profile = await master.api<{ master: { id: string }; services: { id: string; name: string }[] }>('/v1/me/master')
+  const service = profile.services.find(item => item.name === 'Окрашивание')
+  if (!service) throw new Error('В демоданных мастера отсутствует услуга «Окрашивание»')
+  const [first] = await findSlots(master)
+  const attempts = await Promise.all(clients.map(client => request.post(gateway + '/v1/appointments', {
+    headers: { Authorization: 'Bearer ' + client.access_token, 'Idempotency-Key': randomUUID() },
+    data: { master_id: profile.master.id, service_id: service.id, starts_at: first }, maxRedirects: 0,
+  })))
+  try {
+    expect(attempts.map(r => r.status()).sort()).toEqual([201, 409])
+    const winner = attempts.findIndex(r => r.status() === 201)
+    const booking = await attempts[winner].json()
+    expect(booking.client_user_id).toBe(clients[winner].user.id)
+    expect(Date.parse(booking.starts_at)).toBe(Date.parse(first))
+    expect(await attempts[1 - winner].json()).toMatchObject({ error: { code: 'appointment_time_conflict' } })
+    expect(await findSlots(master)).not.toContain(first)
+  } finally {
+    for (const [index, response] of attempts.entries()) {
+      if (response.status() !== 201) continue
+      const { id } = await response.json()
+      await clients[index].api('/v1/appointments/' + id + '/cancel', { reason: 'Проверка конкуренции QA' })
+    }
+  }
+  expect((await findSlots(master))[0]).toBe(first)
+})
+
 test('QA · Календарь, скрытая формула, повторное окрашивание и заказ недостачи', async ({
   page, browser, request, baseURL,
 }, testInfo) => {
